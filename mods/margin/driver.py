@@ -141,15 +141,23 @@ class Driver(Pane):
             return False
         try:
             self.backend.start(self.session)
-        except OSError as e:
+        except Exception as e:      # a remote backend may raise its own errors
             self.failures = [now] * 3
-            prog = self.backend.program or "it"
-            self.error = (f"{self.backend.name} isn't installed here: no `{prog}` on PATH. Install it, then press ⏎ to try again."
-                          if isinstance(e, FileNotFoundError) else f"{self.backend.name} can't start: {e.strerror or e}.")
+            self.error = self.backend.start_error(e)
             self.note(self.error, MINUS)
             return False
         self.started, self.error = now, None
         return True
+
+    def call(self, fn, *a, **kw):
+        """One call into the backend. Whatever it raises (a remote backend
+        has errors of its own) is the agent stopping, never a dead driver:
+        None, and an exit event, so the turn ends and Retry can follow."""
+        try:
+            return fn(*a, **kw)
+        except Exception as e:
+            self.on({"kind": "exit", "code": 1, "error": f"{self.backend.name} failed: {e or type(e).__name__}."})
+            return None
 
     def new_turn(self, tid, cid=None):
         return {"id": tid, "comment": cid, "about": cid and first_words(self.record.quote(cid)), "texts": [], "tools": {}, "edits": [], "count": 0, "started": time.time(), "activity": None, "out": 0}
@@ -160,7 +168,7 @@ class Driver(Pane):
         thread (pump), so a crash can still find its answer."""
         tid = tid or str(uuid.uuid4())
         msg = {"turn": tid, "ask": ask} if ask else {"turn": tid, "text": text}
-        if not self.ensure() or not self.backend.send(msg):
+        if not self.ensure() or not self.call(self.backend.send, msg):
             why = self.error or f"{self.backend.name} isn't running."
             if cid:
                 self.record.fail(cid, tid, why)
@@ -361,7 +369,7 @@ class Driver(Pane):
         if t["activity"] == "Interrupting" and t["id"] and not t.get("begun") and time.time() - t["started"] > 3:
             self.finish({"kind": "turn_end", "reason": "interrupted", "text": "", "turns": [t["id"]]})
             return
-        if self.backend.alive() and self.backend.interrupt():
+        if self.backend.alive() and self.call(self.backend.interrupt):
             t["activity"] = "Interrupting"
 
     def handoff(self):
@@ -567,7 +575,7 @@ class Driver(Pane):
                     break
             # A backend with nothing to wait on (a remote one without a wakeup pipe) is read every pass.
             if not fds or any(k.data == "agent" for k, _ in ready) or not self.backend.alive():
-                for ev in self.backend.read():
+                for ev in self.call(self.backend.read) or []:
                     self.on(ev)
             if time.time() - last_poll > 0.3:
                 last_poll = time.time()
@@ -628,8 +636,10 @@ def echo(ask, passage=None):
     return text, head, passage if reply else quote
 
 
-class Stop(Exception):
-    """SIGTERM or SIGHUP: the pane closed or someone asked us to stop."""
+class Stop(BaseException):
+    """SIGTERM or SIGHUP: the pane closed or someone asked us to stop.
+    BaseException, so no `except Exception` on the way (an event, a draw)
+    turns it into a note and keeps the driver running."""
 
 
 def raw_tty():

@@ -152,6 +152,9 @@ class Claude(Process):
     def new_session(self):
         return str(uuid.uuid4())        # Claude takes --session-id; it must be a UUID
 
+    def mode_label(self, mode):
+        return "manual" if mode == "default" else mode     # Claude reports manual as "default"
+
     def label(self, model):
         """claude-opus-5-5 -> opus 5.5"""
         return re.sub(r"-(\d+)-(\d+)$", r" \1.\2", (model or "").replace("claude-", ""))

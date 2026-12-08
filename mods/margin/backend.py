@@ -11,7 +11,9 @@ a way to run that here, or that part of its prompt dropped.
 
 Calls the driver makes:
 
-  start(session)                start or resume that conversation (OSError: can't run)
+  start(session)                start or resume that conversation; raises when it can't
+                                (start_error words why). Any call may raise: the driver
+                                takes that as the agent stopping, never crashes
   send(msg) -> bool             one message, bound to a turn id the driver made:
                                   {turn, text}  typed by the person
                                   {turn, ask}   a margin comment, as data (below)
@@ -44,6 +46,8 @@ Calls the driver makes:
   cleanup(previous, session)    after a crash: end what the dead driver left
                                 running; PREVIOUS is its last state.json
   label(model) -> str           a model id as people read it
+  mode_label(mode) -> str       a permission mode as the footer names it
+  start_error(e) -> str         why start() failed, in words
   new_session() -> id | None    an id for a new conversation, if the agent takes ours
 
 A backend is made with (cwd, doc, script, mode, allow, args): the folder,
@@ -220,6 +224,16 @@ class Backend:
 
     def label(self, model):
         return model or ""
+
+    def mode_label(self, mode):
+        """A permission mode as the footer names it."""
+        return mode
+
+    def start_error(self, e):
+        """Why start() failed (E, what it raised), in words for the pane."""
+        if isinstance(e, FileNotFoundError) and self.program:
+            return f"{self.name} isn't installed here: no `{self.program}` on PATH. Install it, then press ⏎ to try again."
+        return f"{self.name} can't start: {getattr(e, 'strerror', None) or e}."
 
     def new_session(self):
         """An id for a new conversation, when the agent takes one from us;

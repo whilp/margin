@@ -101,7 +101,7 @@ class Pane:
             return False
         shown = p is self.perm_focus()
         del self.perms[p["id"]]
-        self.backend.answer(p, decision, message=message, answers=answers)
+        self.call(self.backend.answer, p, decision, message=message, answers=answers)
         if p.get("questions") and answers and decision != "deny":
             self.picked(p, answers)
         said = {"allow": "Allowed", "always": "Allowed for the rest of this session", "deny": "Denied"}[decision]
@@ -519,7 +519,7 @@ class Pane:
         if (self.cost or 0) >= 0.01:
             right.append(f"${self.cost:.2f}")
         if self.mode:   # always named; a mode that asks first is plain, one that doesn't stands out
-            name = "manual" if self.mode == "default" else self.mode
+            name = self.backend.mode_label(self.mode)
             right.append(name if self.mode in self.backend.quiet_modes else f"{WARN}{name}{GREY}")
         right = " · ".join(right)
         room = w - cells(right) - 2

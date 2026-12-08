@@ -924,5 +924,25 @@ class Mapping(unittest.TestCase):
         self.d.sync()
         self.assertIn("couldn't handle", self.d.chat.out.getvalue())
 
+    def test_a_backend_that_raises_ends_the_turn_not_the_driver(self):
+        def boom(*a, **kw):
+            raise RuntimeError("connection reset")
+        self.be.send = boom
+        self.d.pump()
+        self.assertEqual(self.threads()["c1"]["status"], "error")
+        self.be.start = boom
+        self.be.up = False
+        self.d.failures = []
+        self.assertFalse(self.d.ensure())
+        self.assertIn("connection reset", self.d.error)
+
+    def test_stop_is_not_swallowed_by_event_handling(self):
+        import driver
+        def stop(ev, raw=None):
+            raise driver.Stop()
+        self.d.handle = stop
+        with self.assertRaises(driver.Stop):
+            self.d.on({"kind": "text", "text": "x"})
+
 if __name__ == "__main__":
     unittest.main()
