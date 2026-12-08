@@ -186,6 +186,8 @@ class Claude:
                 return [{"kind": "notice", "text": short(e.get("message") or e.get("error") or "Retrying the API…", 200)}]
             return []
         if t == "assistant":
+            if (e.get("message") or {}).get("model") == "<synthetic>":
+                return []        # a local /command's output: its result carries the same text
             out = []
             for b in (e.get("message") or {}).get("content") or []:
                 if b.get("type") == "text" and b.get("text", "").strip():
@@ -232,7 +234,7 @@ class Claude:
             return []
         name, inp = req.get("tool_name", "?"), req.get("input") or {}
         self.suggest[rid] = req.get("permission_suggestions") or None
-        ev = {"kind": "permission", "id": rid, "tool": name, "input": inp, "title": self.title(name, inp),
+        ev = {"kind": "permission", "id": rid, "tool": name, "tool_id": req.get("tool_use_id"), "input": inp, "title": self.title(name, inp),
               "always": bool(req.get("permission_suggestions"))}
         if name == "AskUserQuestion":
             ev["questions"] = [{"question": q.get("question", ""), "options": [o.get("label", "") for o in q.get("options") or []]}

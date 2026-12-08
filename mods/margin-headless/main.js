@@ -882,7 +882,9 @@ export default class Margin extends View {
         .child(div().flex_1().text_size(12).text_color(t.blocked).child(`${n} needs you${on ? ` · ${on.id}` : ""}`)))
       .child(div().text_size(13).text_color(t.foreground).child(p.question ? `${n} has a question` : `Allow ${p.title}?`))
       .when(Boolean(p.detail), (el) => el.child(div().max_h(160).overflow_hidden().px(8).py(6).rounded(6).bg(t.background)
-        .font_family("JetBrains Mono").text_size(11.5).text_color(t.muted).whitespace_normal().child(p.detail.slice(0, 600))))
+        .font_family("JetBrains Mono").text_size(11.5).text_color(t.muted).whitespace_normal()
+        .children(p.detail.slice(0, 600).split("\n").slice(0, 10).map((l) => div()
+          .text_color(l.startsWith("- ") ? t.ansi1 : l.startsWith("+ ") ? t.ansi2 : t.muted).child(l || " ")))))
       .child(p.question
         ? h_flex().gap(8).items_center().text_size(12).text_color(t.dim).child(div().flex_1().child("Answer it in the terminal below."))
           .child(div().id("perm-open").px(10).py(4).rounded(6).cursor_pointer().bg(t.solid).text_color(t.solid_foreground)

@@ -28,7 +28,7 @@ Claude's place:
 
 Events are dicts with a "kind": ready {session, model}, text {text},
 tool {id, name, title, edit?: {path, pairs, whole}}, tool_done {id, ok, output},
-permission {id, tool, title, input, always, questions?}, permission_cancel {id},
+permission {id, tool, tool_id, title, input, always, questions?}, permission_cancel {id},
 activity {text}, notice {text}, turn_end {reason: done|interrupted|error,
 text, error?, cost?, local}, exit {code, error}.
 """
@@ -37,6 +37,7 @@ import base64
 import codecs
 import json
 import os
+import re
 import selectors
 import signal
 import subprocess
@@ -99,7 +100,7 @@ class Driver:
         self.started = 0
         self.ctrl_c = 0
         self.quit = False
-        self.side_sig = None
+        self.previewed = set()    # tool calls whose diff the permission prompt already showed
 
     # ------------------------------------------------------------ threads file
 
@@ -190,6 +191,9 @@ class Driver:
         mine = [m for m in nxt.get("thread", []) if m.get("who") == "you"]
         w = self.screen.size()[0] - 4
         quote = " ".join(nxt.get("quote", "").split())
+        if nxt.get("point"):
+            img = quote.rsplit("(", 1)[-1].rstrip(")").split()[0] if "](" in quote else "the image"
+            quote = f"{img}, at {round(nxt['point']['x'] * 100)}% across, {round(nxt['point']['y'] * 100)}% down"
         head = f"{ACCENT}◆{RESET} {BOLD}Margin{RESET} {GREY}{nxt['id']} · {'reply' if len(mine) > 1 else 'comment'}{RESET}"
         quoted = [] if len(mine) > 1 else [f"  {GREY}▎ {ITALIC}{x}{RESET}" for x in wrap(quote if len(quote) < 160 else quote[:159] + "…", w)]
         said = [f"  {x}" for line in (mine[-1]["text"] if mine else msg).split("\n") for x in wrap(line, w)]
@@ -216,19 +220,24 @@ class Driver:
             w = self.screen.size()[0] - 6
             if not ev["ok"]:
                 first = (ev["output"].strip().split("\n") or [""])[0].replace("<tool_use_error>", "").replace("</tool_use_error>", "")
-                self.emit([f"  {GREY}⎿{RESET}  {MINUS}{first[:w]}{RESET}"])
+                self.emit([f"  {GREY}└{RESET}  {MINUS}{first[:w]}{RESET}"])
             elif edit:
                 if edit["path"] == self.doc:
                     t["count"] += len(edit["pairs"])
                     t["edits"] += [n.strip() for _, n in edit["pairs"] if not edit["whole"] and len(n.strip()) > 2]
                 rows = diff(edit["pairs"], w, whole=edit["whole"])
-                self.emit([f"  {GREY}⎿{RESET}  " + (rows[0] if rows else f"{GREY}no change{RESET}")] + [f"     {r}" for r in rows[1:]])
+                if ev["id"] in self.previewed:      # the diff was just shown with the permission prompt
+                    n = len(edit["pairs"])
+                    rows = [f"{GREY}Updated {os.path.relpath(edit['path'], os.path.dirname(self.doc))}"
+                            f" ({'written' if edit['whole'] else f'{n} change' + ('s' if n > 1 else '')}){RESET}"]
+                self.emit([f"  {GREY}└{RESET}  " + (rows[0] if rows else f"{GREY}no change{RESET}")] + [f"     {r}" for r in rows[1:]])
             else:
                 out = ev["output"].strip().split("\n")
                 summary = (out[0][:w - 12] + (f" {GREY}(+{len(out) - 1} lines){RESET}" if len(out) > 1 else "")) if out[0] else "done"
-                self.emit([f"  {GREY}⎿  {summary}{RESET}"])
+                self.emit([f"  {GREY}└  {summary}{RESET}"])
         elif k == "permission":
             self.perm = dict(ev, chosen=[])
+            self.previewed.add(ev.get("tool_id"))
             self.emit(["", f"{WARN}◆{RESET} {self.backend.name} asks to use {BOLD}{ev['title']}{RESET}"] + self.perm_detail(ev))
         elif k == "permission_cancel":
             if self.perm and self.perm["id"] == ev["id"]:
@@ -271,12 +280,12 @@ class Driver:
         if ev.get("cost") is not None:
             self.cost = ev["cost"]
         if ev.get("local") and ev.get("text"):
-            self.emit([f"  {GREY}⎿{RESET}  " + l if i == 0 else "     " + l for i, l in enumerate(
+            self.emit([f"  {GREY}└{RESET}  " + l if i == 0 else "     " + l for i, l in enumerate(
                 x for line in ev["text"].strip().split("\n") for x in wrap(line, self.screen.size()[0] - 6))])
         if ev["reason"] == "interrupted":
-            self.emit([f"  {GREY}⎿  Interrupted.{RESET}"])
+            self.emit([f"  {GREY}└  Interrupted.{RESET}"])
         elif ev["reason"] == "error":
-            self.emit([f"  {GREY}⎿{RESET}  {MINUS}{ev.get('error') or 'Something went wrong.'}{RESET}"])
+            self.emit([f"  {GREY}└{RESET}  {MINUS}{ev.get('error') or 'Something went wrong.'}{RESET}"])
         took = time.time() - t["started"] if t else 0
         if took > 60:
             self.emit([f"  {GREY}✻ {elapsed(took)}{RESET}"])
@@ -361,7 +370,7 @@ class Driver:
             q = p["questions"][len(p["chosen"])]
             if k.isdigit() and 1 <= int(k) <= len(q["options"]):
                 p["chosen"].append(q["options"][int(k) - 1])
-                self.emit([f"  {GREY}⎿  {q['question']} {RESET}{p['chosen'][-1]}"])
+                self.emit([f"  {GREY}└  {q['question']} {RESET}{p['chosen'][-1]}"])
                 if len(p["chosen"]) == len(p["questions"]):
                     self.decide("allow", "pane", answers={x["question"]: a for x, a in zip(p["questions"], p["chosen"])})
             elif k in ("escape", "n"):
@@ -380,7 +389,7 @@ class Driver:
             p["answers"] = answers
         self.backend.answer(p, decision)
         said = {"allow": "Allowed", "always": "Allowed for the rest of this session", "deny": "Denied"}[decision]
-        self.emit([f"  {GREY}⎿  {said}{' from the margin' if where == 'margin' else ''}.{RESET}"])
+        self.emit([f"  {GREY}└  {said}{' from the margin' if where == 'margin' else ''}.{RESET}"])
         self.sync()
 
     def interrupt(self):
@@ -495,6 +504,7 @@ class Driver:
         if t and not p:
             spin = SPIN[int(time.time() * 8) % len(SPIN)]
             what = t["activity"] or ("Answering " + t["comment"] if t["comment"] else "Working")
+            out.append("")
             out.append(f"{ACCENT}{spin}{RESET} {what}… {GREY}({elapsed(time.time() - t['started'])} · esc to interrupt){RESET}")
         if self.queue:
             out.append(f"{GREY}  {len(self.queue)} message{'s' if len(self.queue) > 1 else ''} queued{RESET}")
@@ -518,7 +528,8 @@ class Driver:
         left = f"{GREY}⏎ send · ctrl-j newline · F2 {self.backend.name}'s screen · /help{RESET}"
         if self.error and not self.backend.alive():
             left = f"{MINUS}{self.error}{RESET}"
-        right = " · ".join(x for x in [(self.model or "").replace("claude-", ""), f"${self.cost:.2f}" if self.cost else ""] if x)
+        model = re.sub(r"-(\d+)-(\d+)$", r" \1.\2", (self.model or "").replace("claude-", ""))
+        right = " · ".join(x for x in [model, f"${self.cost:.2f}" if (self.cost or 0) >= 0.01 else ""] if x)
         gap = cols - 1 - cells(left) - cells(right)
         out.append(left + (" " * gap + f"{GREY}{right}{RESET}" if gap > 1 and right else ""))
         return out, (top + cur[0], 2 + cur[1])

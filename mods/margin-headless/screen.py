@@ -248,7 +248,7 @@ KEYS = {
     "\x1bb": "alt-b", "\x1bf": "alt-f", "\x1b[1;5D": "ctrl-left", "\x1b[1;5C": "ctrl-right",
     "\x1bOQ": "f2", "\x1b[12~": "f2", "\x1b[1;2Q": "f2",
 }
-SEQ = re.compile(r"\x1b\[200~.*?\x1b\[201~|\x1b\[[0-9;?]*[~A-Za-z]|\x1bO.|\x1b.|\x1b|.", re.S)
+SEQ = re.compile(r"\x1b\[200~.*?\x1b\[201~|\x1b\[[0-9;?]*[~A-Za-z]|\x1bO.|\x1b(?:\r|[^\x00-\x1f\x1b])|\x1b|.", re.S)
 
 
 def keys(data):
