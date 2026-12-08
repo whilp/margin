@@ -141,8 +141,16 @@ class Driver(Pane):
         and are followed (the thread moves to the new text)."""
         if os.path.realpath(edit["path"]) == self.doc_real:    # /tmp and /private/tmp are one file
             t["count"] += len(edit["pairs"])
-            t["edits"] += [n.strip() for _, n in edit["pairs"] if not edit["whole"] and len(n.strip()) > 2]
             t["pairs"] += [(o, n, edit["whole"]) for o, n in edit["pairs"]]
+            if not edit.get("diffed"):
+                # Tools still running were snapshotted before this edit:
+                # put it in their snapshots so their diffs don't count it again.
+                before = t.get("before", {})
+                for k, text in before.items():
+                    for o, n in edit["pairs"]:
+                        if text is not None:
+                            text = n if edit["whole"] else text.replace(o, n, 1)
+                    before[k] = text
 
     # ------------------------------------------------------------ agent
 
@@ -184,7 +192,7 @@ class Driver(Pane):
         """CIDS: every comment the turn carries (a batch); CID the first."""
         cids = cids or ([cid] if cid else [])
         about = (f"{len(cids)} comments" if len(cids) > 1 else cid and first_words(self.record.quote(cid)))
-        return {"id": tid, "comment": cids[0] if cids else None, "comments": cids, "about": about, "texts": [], "tools": {}, "edits": [], "pairs": [], "count": 0,
+        return {"id": tid, "comment": cids[0] if cids else None, "comments": cids, "about": about, "texts": [], "tools": {}, "pairs": [], "count": 0,
                 "started": time.time(), "activity": None, "out": 0}
 
     def begin(self, text=None, cs=None, tid=None):
@@ -280,9 +288,11 @@ class Driver(Pane):
             edit = ev.get("edit")
             if t and raw_edit and not ev.get("outside"):    # outside: not this turn's change
                 t["tools"][ev["id"]] = raw_edit
-            elif t and not edit:
+            elif t and not edit and not ev.get("outside") and ev.get("input_size") is None:
                 # Any other tool (sed through Bash, a script) may change the
                 # document too: what it changed is diffed when it's done.
+                # Only the complete call: a streaming one may still turn out
+                # to be an Edit, which counts by itself.
                 t.setdefault("before", {}).setdefault(ev["id"], self.doc_text())
             if t:
                 t["activity"] = f"Preparing {ev['title']}" if ev.get("input_size") is not None else f"Running {ev['title']}"
@@ -298,7 +308,7 @@ class Driver(Pane):
                 after = self.doc_text()
                 pairs = line_pairs(before, after) if after is not None else []
                 if pairs:
-                    self.landed(t, {"path": self.doc, "pairs": pairs, "whole": False})
+                    self.landed(t, {"path": self.doc, "pairs": pairs, "whole": False, "diffed": True})
             self.chat.tool_done(ev["id"], ev["ok"], ev.get("output", ""))
         elif k == "permission":
             self.add_perm(ev)

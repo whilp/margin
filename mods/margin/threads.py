@@ -6,8 +6,8 @@ exactly that comment. margin.py does the safe read-modify-write (a lock
 for Python writers, compare-before-replace against the mod).
 
 A turn here is the driver's dict: {id, comment, comments, texts, count,
-edits, pairs, ...}; count is the edits to the document, edits their new
-text (follow), pairs each edit as (old, new, whole). comments lists every
+pairs, ...}; count is the edits to the document, pairs each edit as
+(old, new, whole). comments lists every
 comment the turn carries: one, or a batch the person sent together
 (comment is the first of them).
 """
@@ -115,31 +115,9 @@ class Threads:
         resolved. A turn already called interrupted or failed (the driver
         gave up on it) still lands when the agent took it up after all:
         Resend gives a comment a new turn id, so this never hits a resent one.
-        A batch (several comments in T) goes to settle()."""
+        One comment or a batch, settle() writes it."""
         ids = t.get("comments") or [t["comment"]]
-        if len(ids) > 1:
-            return self.change(lambda d: settle(d, t, ids, reason, text, error, self.agent), retry=True)
-        def go(d):
-            for c in d["comments"]:
-                if c.get("id") != ids[0] or c.get("turn") != t["id"] or c.get("status") not in ENDABLE:
-                    continue
-                if reason == "done":
-                    c["thread"] = c.get("thread", []) + [margin.said(text or "(No answer.)", self.agent, **({"edits": t["count"]} if t["count"] else {}))]
-                    if t["edits"]:
-                        c["follow"] = t["edits"]
-                    if c.get("status") != "resolved":
-                        c["status"] = "answered"
-                        c.pop("error", None)
-                elif c.get("status") != "resolved":
-                    c["status"] = reason          # interrupted or error: the mod offers Resend
-                    if t["count"]:                # edits that landed before it stopped still show
-                        c["changed"] = t["count"]
-                        c["follow"] = t["edits"]
-                    if error:
-                        c["error"] = error
-                return True
-            return False          # resent or deleted meanwhile: write nothing
-        self.change(go, retry=True)
+        self.change(lambda d: settle(d, t, ids, reason, text, error, self.agent), retry=True)
 
     def picked(self, t, text):
         """The person answered the agent's question during turn T: the
@@ -312,21 +290,30 @@ def settle(d, t, ids, reason, text, error, agent):
         if replies:               # it answered this one: that answer stands, whatever ended the turn
             if pairs:
                 replies[-1]["edits"] = len(pairs)
-            if c.get("status") != "resolved":
-                c["status"] = "answered"
-                c.pop("error", None)
+            end(c, "answered")
         elif reason == "done":
             c["thread"] = c.get("thread", []) + [margin.said(text or "(No answer.)", agent, **({"edits": len(pairs)} if pairs else {}))]
-            if c.get("status") != "resolved":
-                c["status"] = "answered"
-                c.pop("error", None)
-        elif c.get("status") != "resolved":
-            c["status"] = reason
-            if pairs:
+            end(c, "answered")
+        else:
+            end(c, reason)
+            if pairs and c.get("status") != "resolved":
                 c["changed"] = len(pairs)
-            if error:
+            if error and c.get("status") != "resolved":
                 c["error"] = error
     return True
+
+
+def end(c, status):
+    """Comment C's turn ended as STATUS. A thread resolved meanwhile stays
+    resolved; if it was resolved while its turn ran (was: sent), a reopen
+    brings back how the turn really ended."""
+    if c.get("status") == "resolved":
+        if c.get("was"):
+            c["was"] = status
+        return
+    c["status"] = status
+    if status == "answered":
+        c.pop("error", None)
 
 
 def touches(c, old):

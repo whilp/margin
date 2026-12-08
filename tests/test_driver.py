@@ -621,6 +621,45 @@ class Mapping(unittest.TestCase):
         self.assertEqual((len(self.be.sent), self.threads()["c2"]["status"]), (2, "sent"))
         self.assertEqual(self.be.sent[-1]["ask"]["text"], "why a cat?")
 
+    def test_a_streamed_edit_counts_once(self):
+        self.d.pump()
+        self.d.on({"kind": "turn_start", "turn": self.be.last()})
+        self.d.on({"kind": "tool", "id": "t1", "name": "Edit", "title": "Edit", "input_size": 10})   # still streaming
+        self.edit("t1", "the mat")
+        open(self.doc, "w").write("The cat sat on the mat.\n")
+        self.d.on({"kind": "tool_done", "id": "t1", "ok": True, "output": ""})
+        self.end([self.be.last()], text="Fixed.")
+        c1 = self.threads()["c1"]
+        self.assertEqual((c1["thread"][-1]["edits"], c1["follow"]), (1, ["the mat"]))
+
+    def test_an_edit_beside_a_running_command_counts_once(self):
+        self.d.pump()
+        self.d.on({"kind": "turn_start", "turn": self.be.last()})
+        self.d.on({"kind": "tool", "id": "b1", "name": "Bash", "title": "Bash(ls)"})
+        self.edit("t1", "the mat")
+        open(self.doc, "w").write("The cat sat on the mat.\n")
+        self.d.on({"kind": "tool_done", "id": "t1", "ok": True, "output": ""})
+        self.d.on({"kind": "tool_done", "id": "b1", "ok": True, "output": ""})
+        self.end([self.be.last()], text="Fixed.")
+        self.assertEqual(self.threads()["c1"]["thread"][-1]["edits"], 1)
+
+    def test_one_comment_the_agent_replied_to_keeps_its_reply(self):
+        self.d.pump()
+        tid = self.be.last()
+        self.d.on({"kind": "turn_start", "turn": tid})
+        margin.command(self.doc, ["reply", "c1", "Fixed the typo."], "Fake")
+        self.end([tid], reason="interrupted", text="")
+        c1 = self.threads()["c1"]
+        self.assertEqual((c1["status"], [m["text"] for m in c1["thread"] if m["who"] == "agent"]), ("answered", ["Fixed the typo."]))
+
+    def test_a_thread_resolved_while_its_turn_runs_reopens_as_it_ended(self):
+        self.d.pump()
+        tid = self.be.last()
+        margin.update(self.doc, lambda d: [c.update(status="resolved", was="sent") for c in d["comments"] if c["id"] == "c1"] and True)
+        self.end([tid], reason="interrupted", text="")
+        c1 = self.threads()["c1"]
+        self.assertEqual((c1["status"], c1["was"]), ("resolved", "interrupted"))
+
     def test_the_agents_own_turn_never_lands_on_a_comment(self):
         self.d.pump()
         tid = self.be.last()
