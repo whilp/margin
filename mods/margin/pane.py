@@ -85,7 +85,7 @@ class Pane:
             if self.error and not self.backend.alive():
                 self.failures, self.error = [], None    # the person asked: try again
             if not self.begin(text):
-                self.editor.text, self.editor.pos = text, len(text)   # keep what they wrote
+                self.editor.set(text)   # keep what they wrote
 
     def key(self, kind, k):
         if kind == "mouse":

@@ -459,6 +459,16 @@ class Mapping(unittest.TestCase):
         self.d.pump()
         self.assertEqual(self.be.sent[-1]["text"], "and again")
 
+    def test_queued_text_comes_back_when_it_cant_be_sent(self):
+        self.d.submit("first")
+        self.d.submit("second")
+        self.d.submit("third")
+        self.d.editor.set("draft")
+        self.be.send = lambda msg: False
+        self.end([self.be.last()], text="Hi.")
+        self.d.pump()
+        self.assertEqual((self.d.queue, self.d.editor.text), ([], "second\nthird\ndraft"))
+
     def test_interrupted_and_failed_turns(self):
         self.d.pump()
         self.d.key("key", "escape")

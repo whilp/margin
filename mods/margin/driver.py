@@ -186,7 +186,12 @@ class Driver(Pane):
         if self.turn or self.perms or self.handing:
             return
         if self.queue:
-            self.begin(self.queue.pop(0))
+            if not self.begin(self.queue[0]):
+                # Keep what they typed: back in the editor, ahead of any draft.
+                self.editor.set("\n".join(self.queue + [self.editor.text]).rstrip("\n"))
+                self.queue = []
+                return
+            self.queue.pop(0)
             return
         nxt = self.record.next_queued()
         if not nxt or (self.error and len(self.failures) >= 3):
