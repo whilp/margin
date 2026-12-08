@@ -1108,15 +1108,16 @@ export default class Margin extends View {
   permCard(t, p, i, inCard) {
     const n = this.agentName();
     const sent = this.answered.has(p.id);
-    const btn = (id, label, key, on, strong) => h_flex().id(id).gap(6).items_center().px(10).py(4).rounded(6).cursor_pointer()
-      .bg(strong ? t.solid : t.input).text_color(strong ? t.solid_foreground : t.foreground).hover((s) => s.opacity(0.85))
+    const btn = (id, label, key, on, strong) => h_flex().id(id).gap(6).items_center().px(8).py(3).rounded(5).cursor_pointer()
+      // Quiet buttons: words, with a soft fill only on the one to press (or the one picked).
+      .when(strong, (el) => el.bg(t.raised)).text_color(strong ? tintsOf(t).text : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { on(); cx.notify(); })
-      .child(div().child(label)).when(Boolean(key) && i === 0, (el) => el.child(div().text_size(12).opacity(0.6).font_family(mono()).child(key)));
+      .child(div().child(label)).when(Boolean(key) && i === 0, (el) => el.child(div().text_size(12).text_color(t.dim).font_family(mono()).child(key)));
     const got = this.picks[p.id] ?? {}, open = this.openQuestion(p);
     const question = (q, qi) => v_flex().gap(6)
-      .child(div().text_size(14).text_color(t.foreground).whitespace_normal().child(q.question))
-      .child(h_flex().flex_wrap().gap(6).text_size(13)
+      .child(div().text_size(14).text_color(tintsOf(t).text).whitespace_normal().child(q.question))
+      .child(h_flex().flex_wrap().ml(-8).gap(2).text_size(13)
         .children(q.options.map((o, oi) => {
           const chosen = q.multi ? (got[q.question] ?? []).includes(o.label) : got[q.question] === o.label;
           return btn(`perm-${p.id}-${qi}-${oi}`, (chosen && q.multi ? "✓ " : "") + o.label, q === open && oi < 9 ? String(oi + 1) : null,
@@ -1126,28 +1127,28 @@ export default class Margin extends View {
         .when(q.multi, (el) => el.child(btn(`perm-${p.id}-${qi}-done`, "Done", q === open && q.options.length + (q.other ? 1 : 0) < 9 ? String(q.options.length + 1 + (q.other ? 1 : 0)) : null,
           () => this.finishMulti(p, q), true))))
       .when(this.otherFor?.id === p.id && this.otherFor.question === q.question, (el) => el
-        .child(h_flex().px(8).py(4).rounded(6).bg(t.background).border_1().border_color(t.border)
+        .child(h_flex().px(8).py(4).rounded(6).bg(inCard ? t.surface : t.background)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(Input.new(this.other).flex_1().text_size(14).text_color(t.foreground))));
+          .child(Input.new(this.other).flex_1().text_size(14).text_color(tintsOf(t).text))));
     const asking = Boolean(p.questions?.length), lines = asking ? [] : previewLines(p);
     return v_flex().id(`perm-${p.id}`).gap(8).rounded(8)
-      .when(!inCard, (el) => el.p(12).rounded(10).bg(t.popover).border_1().border_color(t.blocked))
+      .when(!inCard, (el) => el.p(12).rounded(8).bg(t.popover))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(h_flex().gap(8).items_center()
         .child(div().size(7).rounded(4).bg(t.blocked))
         .child(div().flex_1().text_size(13).text_color(t.blocked).child(`${n} needs you`)))
-      .when(!asking, (el) => el.child(div().text_size(14).text_color(t.foreground).child(`Allow ${p.title}?`)))
+      .when(!asking, (el) => el.child(div().text_size(14).text_color(tintsOf(t).text).child(`Allow ${p.title}?`)))
       // Pre-formatted: long lines scroll sideways rather than wrap and lose their indentation.
-      .when(lines.length > 0, (el) => el.child(div().id(`perm-pre-${p.id}`).max_h(160).overflow_scrollbar().px(8).py(6).rounded(6).bg(t.background)
+      .when(lines.length > 0, (el) => el.child(div().id(`perm-pre-${p.id}`).max_h(160).overflow_scrollbar().px(8).py(6).rounded(6).bg(inCard ? t.surface : t.background)
         .font_family(mono()).text_size(13).text_color(t.muted).whitespace_nowrap()
         .children(lines.map((l) => div().flex_none()
           .text_color(l.startsWith("- ") ? t.ansi1 : l.startsWith("+ ") ? t.ansi2 : t.muted).child(l || " ")))))
       .child(sent ? div().text_size(13).text_color(t.dim).child("Sent…")
         : asking
-        ? v_flex().gap(10).children((p.questions ?? []).map(question))
-          .child(h_flex().gap(8).text_size(13)
+        ? v_flex().gap(6).children((p.questions ?? []).map(question))
+          .child(h_flex().ml(-8).gap(2).text_size(13)
             .child(btn(`perm-${p.id}-skip`, "Skip", "d", () => this.permit(p, "deny"))))
-        : h_flex().gap(8).text_size(13)
+        : h_flex().ml(-8).gap(2).text_size(13)
           .child(btn(`perm-${p.id}-allow`, "Allow", "y", () => this.permit(p, "allow"), true))
           .when(Boolean(p.always), (el) => el.child(btn(`perm-${p.id}-always`, "Always", "a", () => this.permit(p, "always"))))
           .child(btn(`perm-${p.id}-deny`, "Deny", "d", () => this.permit(p, "deny"))));
