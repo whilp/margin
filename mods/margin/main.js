@@ -8,7 +8,7 @@ import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles, shared, setShared,
 } from "herdr";
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans, readline, READLINE_KEYS, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "./doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows as tableRowSpans, readline, READLINE_KEYS, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "./doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
 // A message's own words for a one-line preview: a quote it replies to is left out.
 const ownWords = (m) => { if (!m) return ""; if (fromAgent(m)) return m.text ?? ""; const own = quoteParts(m.text).filter((p) => !p.quote).map((p) => p.text).join(" "); return own || (m.text ?? ""); };
@@ -69,6 +69,10 @@ const rgb = (c) => { const m = /^#([0-9a-f]{6})/i.exec(c ?? ""); return m ? [0, 
 const hex = (v) => "#" + v.map((x) => Math.round(x).toString(16).padStart(2, "0")).join("");
 const mix = (a, b, f) => hex(a.map((x, i) => x + (b[i] - x) * f));
 
+// A theme with a light background: Margin draws on it, not on its own dark BG.
+function isLight(t) { const bg = rgb(t.background); return Boolean(bg) && bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114 > 140; }
+const bgOf = (t) => isLight(t) ? hex(rgb(t.background)) : BG;
+
 // The tints for theme T: Pierre's own on a dark background, else mixed
 // from the theme's accent into its background so dark text stays readable.
 let tintsFor = null, tints = DARK;
@@ -76,8 +80,7 @@ function tintsOf(t) {
   if (tintsFor === t.background + t.accent) return tints;
   tintsFor = t.background + t.accent;
   const bg = rgb(t.background), ac = rgb(t.accent);
-  const light = bg && bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114 > 140;
-  tints = !light || !ac ? DARK : {
+  tints = !isLight(t) || !ac ? DARK : {
     mark: mix(bg, ac, 0.13), markHot: mix(bg, ac, 0.26), pending: hex(ac) + "55", changed: hex(ac) + "30", hint: mix(bg, ac, 0.4),
     text: t.foreground,
     syntax: { heading: t.foreground, strong: t.foreground, emphasis: t.foreground, code: t.ansi4, quote: t.muted,
@@ -254,9 +257,11 @@ export default class Margin extends View {
     cx.spawn(async (cx) => {
       let src, raw, folds;
       try {
-        [src, raw, folds] = await Promise.all([readTextFile(this.file), readTextFile(this.side), readTextFile(this.foldsFile()).catch(() => null)]);
-      } catch (e) {     // unreadable (not missing: that is null), maybe for a moment: say so and look again
-        this.banner = `Margin can’t read ${this.file.split("/").pop()}: ${e}`;
+        let which = this.file;      // whichever of the two failed, for the banner
+        [src, raw, folds] = await Promise.all([readTextFile(this.file), readTextFile(this.side).catch((e) => { which = this.side; throw e; }),
+          readTextFile(this.foldsFile()).catch(() => null)]).catch((e) => { throw { e, which }; });
+      } catch ({ e, which }) {     // unreadable (not missing: that is null), maybe for a moment: say so and look again
+        this.banner = `Margin can’t read ${which.split("/").pop()}: ${e}`;
         cx.timer.after(2000, (cx) => this.load(cx));
         cx.notify();
         return;
@@ -483,7 +488,7 @@ export default class Margin extends View {
   // The mod talks to the driver by dropping a file in its inbox.
   tell(msg) {
     const name = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`;
-    writeTextFile(`${this.channel}/inbox/${name}`, JSON.stringify(msg)).catch(() => { this.banner = "Couldn’t reach the terminal below; is it running?"; });
+    writeTextFile(`${this.channel}/inbox/${name}`, JSON.stringify(msg), null).catch(() => { this.banner = "Couldn’t reach the terminal below; is it running?"; });
   }
 
   // Answers one request; ANSWERS for a question: { question: label }.
@@ -970,6 +975,7 @@ export default class Margin extends View {
   key(e, cx) {
     const k = e.keystroke;
     if (this.hints) { this.hintKey(k, cx); return cx.stop_propagation(); }
+    if (k === "escape" && this.zPending) { this.zPending = false; cx.stop_propagation(); return cx.notify(); }
     if (k === "escape") { if (this.cancel(cx)) return cx.stop_propagation(); if (this.editing) { this.edit(false, cx); cx.stop_propagation(); } return; }
     if (this.readlineKey(k)) { cx.stop_propagation(); return cx.notify(); }
     this.killing = null;
@@ -979,11 +985,11 @@ export default class Margin extends View {
       if (this.composing && this.sel) { this.submitComment(cx, true); return cx.stop_propagation(); }
       if (!this.fieldOpen() && !this.editing && drafts(this.data).length) { this.sendDrafts(cx); return cx.stop_propagation(); }
     }
-    if (this.editing || this.fieldOpen() || !this.blocks.length) return;
+    if (this.editing || this.fieldOpen() || !this.blocks.length) { this.zPending = false; return; }
     if (this.sel?.point && this.nudge(k)) { this.kb = true; cx.stop_propagation(); return cx.notify(); }
     if (this.zPending) {
       this.zPending = false;
-      if (k !== "escape" && FOLD_KEYS[k]) { this.kb = true; FOLD_KEYS[k](this); }
+      if (FOLD_KEYS[k]) { this.kb = true; FOLD_KEYS[k](this); }
       cx.stop_propagation(); return cx.notify();
     }
     const act = KEYS[k];
@@ -1200,14 +1206,14 @@ export default class Margin extends View {
 
   hintsFor(mode, ch) {
     const vh = this.scroll.viewport_size().height, y = Math.abs(this.scroll.offset().y), tops = this.tops();
-    const seen = [];
-    this.blocks.forEach((b, i) => { const top = tops[i], bot = top + (this.bh[i] ?? 0); if (bot > y && top < y + vh && this.foldInfo().by[i] < 0) seen.push(...visibleWords(b)); });
+    const seen = [], { by } = this.foldInfo();
+    this.blocks.forEach((b, i) => { const top = tops[i], bot = top + (this.bh[i] ?? 0); if (bot > y && top < y + vh && by[i] < 0) seen.push(...visibleWords(b)); });
     const hits = seen.filter((w) => this.src[w.start].toLowerCase() === ch);
     if (!hits.length) return null;
     const from = this.sel ? (mode === "extend" ? this.sel.end : this.sel.start) : this.blocks[this.cursor].start;
     const order = [...hits].sort((p, q) => Math.abs(p.start - from) - Math.abs(q.start - from));
     const labels = hintLabels(order.length, ch);
-    return { mode, phase: "label", ch, typed: "", list: order.map((w, i) => ({ ...w, label: labels[i] })).sort((p, q) => p.start - q.start) };
+    return { mode, phase: "label", ch, typed: "", list: order.slice(0, labels.length).map((w, i) => ({ ...w, label: labels[i] })).sort((p, q) => p.start - q.start) };
   }
 
   pickWord(mode, w) {
@@ -1348,7 +1354,7 @@ export default class Margin extends View {
     // The comment box opens only once there is a picture to put in it.
     cx.spawn(async (cx) => {
       const im = await this.keepImage(["paste"], this.imageDir, "c");
-      if (im) { if (!this.composing) this.compose(); this.attachTo("draft", im); }
+      if (im && this.blocks.length) { if (!this.composing) this.compose(); this.attachTo("draft", im); }
       cx.notify();
     });
   }
@@ -1358,6 +1364,7 @@ export default class Margin extends View {
   drop(paths, cx) {
     if (this.editing) return this.pasteIntoDoc(null, cx, paths);
     if (!this.replyTo && !this.composing) this.compose();
+    if (!this.replyTo && !this.composing) return;
     const box = this.replyTo ? "reply" : "draft";
     cx.spawn(async (cx) => {
       for (const p of paths) { const im = await this.keepImage(["attach", p], this.imageDir, "c"); if (im) this.attachTo(box, { ...im, name: p.split("/").pop() }); }
@@ -1533,6 +1540,7 @@ export default class Margin extends View {
   }
 
   compose() {
+    if (!this.blocks.length) return;           // an empty document has nothing to comment on
     if (!this.sel && imageOf(this.blocks[this.cursor].text)) { this.pointAt(this.cursor, 0.5, 0.5); this.sel.point = null; }
     if (!this.sel) this.selectBlock();
     this.composing = true; this.replyTo = null;
@@ -1601,7 +1609,7 @@ export default class Margin extends View {
   frame(cx) {
     const t = theme();
     let root = v_flex().id("margin").key_context("Margin").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
-      .size_full().min_h(0).bg(BG).text_color(t.foreground).font_family(SANS)
+      .size_full().min_h(0).bg(bgOf(t)).text_color(t.foreground).font_family(SANS)
       .on_size_change((size, _cx) => { const z = herdrZoom(), h = size.height / z; if (this.self()?.zoomed) this.height = h; else this.fitNow(h); })
       .on_mouse_down("left", (_e, _cx) => { if (!this.editing && !this.sel && !this.replyTo) this.handle.focus(); })
       .on_drop((e, cx) => { if (this.src !== null && e.paths?.length) this.drop(e.paths, cx); });
@@ -1848,8 +1856,7 @@ export default class Margin extends View {
       for (const row of tbl.rows) {
         const c = row[j];
         if (md) md += "\\\n";
-        // A cell that would start a list, heading or quote is escaped.
-        if (/^([-+*#>]|\d+[.)])/.test(c.text)) md += "\\";
+        md += cellPrefix(c.text);       // a cell that would start a list, heading or quote stays text
         segs.push({ md: md.length, src: c.start, len: c.text.length });
         md += c.text || "\u00a0";
       }
@@ -1880,7 +1887,7 @@ export default class Margin extends View {
       const max = total - avail, x = Math.min(Math.max(this.tx[b.tix] ?? 0, 0), max), more = x < max - 1;
       FILL ??= PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
       const fade = (side) => div().absolute().top(0).h_full().w(side === "left" ? 24 : 48).when(side === "left", (el) => el.left(0)).when(side === "right", (el) => el.right(0))
-        .child(globalThis.window.paint_path(FILL, Background.linear_gradient(side === "left" ? 270 : 90, `${BG}00`, BG)).absolute().top(0).left(0).size_full());
+        .child(globalThis.window.paint_path(FILL, Background.linear_gradient(side === "left" ? 270 : 90, `${bgOf(t)}00`, bgOf(t))).absolute().top(0).left(0).size_full());
       body = div().id(`tbl-${i}`).relative().w(avail).overflow_x_hidden()
         .on_scroll_wheel((e, cx) => {
           let dx = e.delta.x;
@@ -1932,7 +1939,7 @@ export default class Margin extends View {
     // The tints each block draws: only the threads that touch it, and the
     // changed passages only of the thread whose "Changed" is pointed at.
     const tintsAt = this.blocks.map(() => []);
-    for (const c of tinted) for (let k = at.get(c.id), e = this.blockAt(c.end); k <= e; k++) tintsAt[k].push(c);
+    for (const c of tinted) for (let k = Math.max(0, at.get(c.id)), e = this.blockAt(c.end); k <= e; k++) tintsAt[k].push(c);
     const hotChanged = live.filter((c) => c.id === this.hoverChanged && c.follow);
     const win = (this.win = this.window());
     const hs = this.blocks.map((_b, i) => this.hgt(i, by)), tops = [];
@@ -1944,7 +1951,6 @@ export default class Margin extends View {
     const cy = tops[this.cursor] ?? 0, cb = cy + (hs[this.cursor] ?? 0);
     const inside = (i, lo, hi) => tops[i] + hs[i] >= lo && tops[i] <= hi;
     const near = (i) => !win || pin.has(i) || !this.measured(i) || inside(i, win.lo, win.hi) || inside(i, cy - win.vh, cb + win.vh);
-    this.drawn = 0;
     // The gutter: each card beside its passage, pushed down past the one above.
     const y = tops.length ? tops.at(-1) + hs.at(-1) : TOP;
     const items = shown.map((c) => ({ key: c.id, at: c.start, block: at.get(c.id), el: () => this.card(c, t) }));
@@ -1984,10 +1990,11 @@ export default class Margin extends View {
     const rows = this.blocks.map((b, i) => {
       if (by[i] >= 0) return null;
       if (!near(i)) return { spacer: this.bh[i] };
-      this.drawn++;
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
-      if (b.table && !this.hints) return this.tableRow(b, i, b.table, t, tintsAt[i], hotChanged, !pos.some((p, k) => p < tops[i] + hs[i] && p + h(items[k]) > tops[i]));
+      // A table shows as columns, unless jump labels land on its words (they need Herdr's own table).
+      const labelled = this.hints?.phase === "label" && this.hints.list.some((w) => w.start >= b.start && w.start <= b.end);
+      if (b.table && !labelled) return this.tableRow(b, i, b.table, t, tintsAt[i], hotChanged, !pos.some((p, k) => p < tops[i] + hs[i] && p + h(items[k]) > tops[i]));
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(9).line_height(LEADING)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);

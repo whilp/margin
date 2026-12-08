@@ -1,6 +1,6 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows, readline, linkedText, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, linkedText, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
@@ -134,6 +134,10 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("pipes in code and escaped pipes stay in the cell", t.rows.map((r) => r.map((c) => c.text)), [["a `x|y` b", "$2"], ["c", "\\| d"], ["e", ""]]);
   eq("cells keep their place in the source", t.rows[0].map((c) => src.slice(c.start, c.end)), ["a `x|y` b", "$2"]);
   eq("no pipes rows: not a table", tableOf("a\n---"), null);
+  eq("table: the delimiter row needs a cell per header cell (else a heading)", tableOf("a | b\n---"), null);
+  eq("table cells: only real markers are escaped", ["1.5", "2) x", "*bold* text", "**B**", "- x", "# h", "> q", "---", "1. x", "plain"].map(cellPrefix),
+    ["", "\u200b", "", "", "\\", "\\", "\\", "\\", "\u200b", ""]);
+  eq("sentences: a decimal point doesn't end one", sentences({ text: "Costs 3.5 ms. Next one.", start: 0 }).map((r) => [r.start, r.end]), [[0, 13], [14, 23]]);
   eq("a paragraph is not a table", tableOf("Just | text\nmore"), null);
   eq("no leading pipe", tableOf("a | b\n--|--\n1 | 2").rows[0].map((c) => c.text), ["1", "2"]);
 }

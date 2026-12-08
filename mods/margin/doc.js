@@ -41,7 +41,8 @@ export function splitBlocks(src) {
 export function sentences(b) {
   const out = [];
   const add = (body, at) => {
-    const re = /[^.!?]+(?:[.!?]+["'”’)\]*_]*|$)/g;
+    // A . ! or ? right before a letter or digit (3.5, e.g) doesn't end one.
+    const re = /(?:[^.!?]|[.!?](?=[\p{L}\p{N}]))+(?:[.!?]+["'”’)\]*_]*|$)/gu;
     for (let m; (m = re.exec(body)) && m[0];) {
       const t = m[0], l = t.length - t.trimStart().length, r = t.length - t.trimEnd().length;
       if (t.trim()) out.push({ start: at + m.index + l, end: at + m.index + t.length - r });
@@ -102,7 +103,7 @@ export function hintLabels(n, skip) {
   const k = Math.max(0, Math.floor((A * A - n) / (A - 1)));
   const out = [...keys.slice(0, k)];
   for (const p of keys.slice(k)) for (const q of keys) out.push(p + q);
-  return out.slice(0, n);
+  return out.slice(0, n);       // at most (A-1)²: callers label only that many
 }
 
 // Plain words (a message you typed) as Markdown that shows them as typed,
@@ -264,6 +265,17 @@ export function headingsAbove(blocks, i) {
 // A block that is a GFM pipe table: header cells, column alignment, body
 // rows. Each cell keeps its trimmed source range (offsets into the block),
 // so a selection or a comment inside a cell maps back to the file.
+// What goes before a table cell's text when cells stack as lines of one
+// Markdown column, so a cell that would start a list, heading or quote
+// stays text (or a rule, a setext underline, a fence): a backslash before the punctuation, a zero-width space
+// before a number ("1. x"; a backslash before a digit would show). Only a
+// real marker (one a space or the end follows): "1.5" and "*em*" stay.
+export function cellPrefix(text) {
+  if (/^([-+*](\s|$)|#{1,6}(\s|$)|>|`{3}|~{3})/.test(text) || /^([-=_*])[-=_* ]*$/.test(text)) return "\\";
+  if (/^\d+[.)](\s|$)/.test(text)) return "\u200b";
+  return "";
+}
+
 export function tableOf(text) {
   const lines = [];
   for (let off = 0, i = 0, parts = text.split("\n"); i < parts.length; off += parts[i].length + 1, i++) lines.push({ s: parts[i], off });
@@ -283,7 +295,8 @@ export function tableOf(text) {
     return out;
   };
   const head = cells(lines[0]);
-  if (!head.length || !/\|/.test(lines[0].s)) return null;
+  // GFM: the delimiter row has a cell for each header cell ("a | b" over "---" is a heading).
+  if (!head.length || !/\|/.test(lines[0].s) || cells(lines[1]).length !== head.length) return null;
   const align = cells(lines[1]).map((c) => c.text.endsWith(":") ? (c.text.startsWith(":") ? "center" : "right") : "left");
   const rows = lines.slice(2).map(cells).map((r) => head.map((_, j) => r[j] ?? { text: "", start: 0, end: 0 }));
   return { head, align: head.map((_, j) => align[j] ?? "left"), rows };
