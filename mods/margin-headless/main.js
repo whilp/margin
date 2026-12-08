@@ -346,8 +346,28 @@ export default class Margin extends View {
       this.tucked = true;
       if (!me.zoomed && cl.status !== "blocked") run("pane.zoom", { pane: me.pane });
     }
+    if (this.drv?.pid && Date.now() - (this.pidCheckedAt ?? 0) > 2500) this.checkDriver(cl, cx);
     if (this.editing && this.dirty && !this.saving && !this.conflict && Date.now() - this.editedAt > 700) this.save(cx);
     if (this.persistAnchors) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}); cx.notify(); }); }
+  }
+
+  // A driver killed outright leaves its pane behind as a shell, still
+  // showing its last status to Herdr. Close it and start a fresh driver,
+  // which marks the comment it was answering as interrupted.
+  checkDriver(cl, cx) {
+    this.pidCheckedAt = Date.now();
+    const pid = this.drv.pid;
+    cx.spawn(async (cx) => {
+      const r = await exec("kill", ["-0", String(pid)]).catch(() => null);
+      if (!r || r.code === 0 || this.drv?.pid !== pid) return;
+      this.drv = null; this.drvRaw = null;
+      if (cl) run("pane.close", { pane: cl.pane });
+      if (Date.now() - (this.restartedAt ?? 0) > 30000) {
+        this.restartedAt = Date.now();
+        cx.timer.after(800, (cx) => this.startAgent(cx));
+      } else this.banner = `${this.agentName()}'s terminal keeps stopping; press t to start it again.`;
+      cx.notify();
+    });
   }
 
   message(c, text, reply) {

@@ -124,6 +124,26 @@ class Driver:
                     fn(c)
         return self.change(go)
 
+    def orphan(self):
+        """An agent process an earlier driver left behind (it was killed
+        before it could stop it). Two processes on one session silently
+        lose turns, so it goes before ours starts."""
+        try:
+            with open(os.path.join(self.channel, "state.json"), encoding="utf-8") as f:
+                old = json.load(f)
+            pid = int(old.get("child") or 0)
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                mine = self.session.encode() in f.read()
+        except (OSError, ValueError, TypeError):
+            return
+        if pid and mine:
+            for sig in (signal.SIGTERM, signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(pid, sig)
+                except OSError:
+                    return
+                time.sleep(1.5)
+
     def recover(self):
         """A comment left in flight by an earlier driver that died."""
         d = self.threads()
@@ -467,7 +487,8 @@ class Driver:
     def state(self):
         p = self.perm
         st = "tui" if self.handing else "blocked" if p else "working" if self.turn else "down" if self.error and not self.backend.alive() else "ready"
-        return {"pid": os.getpid(), "backend": self.backend.name, "app": self.backend.app, "session": self.session, "state": st,
+        child = getattr(getattr(self.backend, "proc", None), "pid", None)
+        return {"pid": os.getpid(), "child": child, "backend": self.backend.name, "app": self.backend.app, "session": self.session, "state": st,
                 "comment": self.turn and self.turn["comment"], "activity": self.turn and self.turn["activity"],
                 "since": self.turn and int(self.turn["started"] * 1000),
                 "permission": p and {"id": p["id"], "title": p["title"], "tool": p["tool"], "always": p.get("always", False),
@@ -571,6 +592,7 @@ class Driver:
         self.screen.write("\x1b[?2004h")
         resumed = getattr(self.backend, "known", lambda s: False)(self.session)
         self.banner(resumed)
+        self.orphan()
         self.recover()
         self.ensure()
         self.sync()
