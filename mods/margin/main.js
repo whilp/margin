@@ -85,6 +85,8 @@ const KEYS = {
   ..."123456789".split("").reduce((o, n) => ({ ...o, [n]: (v) => v.answerKey(Number(n)) }), {}),
   "y": (v) => v.permitKey("allow"), "a": (v) => v.permitKey("always"), "d": (v) => v.permitKey("deny"),
   "shift-r": (v, cx) => { const c = v.current(); if (c) v.resend(c.id, cx); },
+  // Exploration: | moves the gutter to the left of the text, notes set flush right toward it.
+  "|": (v) => { v.left = !v.left; v.revealed = null; v.kb = false; }, "shift-\\": (v) => { v.left = !v.left; v.revealed = null; v.kb = false; },
   "?": (v) => { v.help = !v.help; }, "shift-/": (v) => { v.help = !v.help; },
   "z": (v) => { v.zPending = true; },
 };
@@ -121,6 +123,7 @@ const HELP = [
 export default class Margin extends View {
   init(_props, cx) {
     this.file = props()?.file ?? null;
+    this.left = props()?.side === "left";   // gutter on the left, notes flush right
     this.src = null;
     this.blocks = [];
     this.data = { version: 1, comments: [] };
@@ -731,6 +734,8 @@ export default class Margin extends View {
     if (k === "escape") { if (this.cancel(cx)) return cx.stop_propagation(); if (this.editing) { this.edit(false, cx); cx.stop_propagation(); } return; }
     if (k === "ctrl-e" || k === "cmd-e") { this.edit(!this.editing, cx); return cx.stop_propagation(); }
     if (k === "ctrl-s" || k === "cmd-s") { this.save(cx); return cx.stop_propagation(); }
+    // Exploration: f9 flips the gutter side even while typing in a note.
+    if (k === "f9") { this.left = !this.left; this.revealed = null; cx.stop_propagation(); return cx.notify(); }
     if (this.editing || this.fieldOpen() || !this.blocks.length) return;
     if (this.sel?.point && this.nudge(k)) { this.kb = true; cx.stop_propagation(); return cx.notify(); }
     if (this.zPending) {
@@ -1065,7 +1070,7 @@ export default class Margin extends View {
 
   // Small pictures in a row; REMOVE(i) adds an × to each.
   thumbs(key, list, t, remove) {
-    return h_flex().flex_wrap().gap(6).children(list.map((im, i) => {
+    return h_flex().flex_wrap().gap(6).when(this.left, (el) => el.justify_end()).children(list.map((im, i) => {
       const it = this.imageFor(im.path), H = 64;
       const w = im.w && im.h ? Math.max(24, Math.min(160, Math.round(H * im.w / im.h))) : H;
       return div().id(`th-${key}-${i}`).relative().w(w).h(H).rounded(4).overflow_hidden().bg(t.surface)
@@ -1289,7 +1294,7 @@ export default class Margin extends View {
   permCards(t, inCard) {
     const ps = this.perms();
     return v_flex().gap(8)
-      .when(!inCard, (el) => el.absolute().top(42).right(20).w(GUTTER + 40))
+      .when(!inCard, (el) => (this.left ? el.absolute().top(42).left(20).text_right() : el.absolute().top(42).right(20)).w(GUTTER + 40))
       .children(ps.slice(0, 3).map((p, i) => this.permCard(t, p, i, inCard)))
       .when(ps.length > 3, (el) => el.child(div().px(12).text_size(13).text_color(t.dim).child(`${ps.length - 3} more waiting in the terminal`)));
   }
@@ -1306,7 +1311,7 @@ export default class Margin extends View {
     const got = this.picks[p.id] ?? {}, open = this.openQuestion(p);
     const question = (q, qi) => v_flex().gap(6)
       .child(div().text_size(14).text_color(tintsOf(t).text).whitespace_normal().child(q.question))
-      .child(h_flex().flex_wrap().ml(-8).gap(2).text_size(13)
+      .child(h_flex().flex_wrap().when(this.left, (el) => el.justify_end().mr(-8)).when(!this.left, (el) => el.ml(-8)).gap(2).text_size(13)
         .children(q.options.map((o, oi) => {
           const chosen = q.multi ? (got[q.question] ?? []).includes(o.label) : got[q.question] === o.label;
           return btn(`perm-${p.id}-${qi}-${oi}`, (chosen && q.multi ? "✓ " : "") + o.label, q === open && oi < 9 ? String(oi + 1) : null,
@@ -1323,9 +1328,9 @@ export default class Margin extends View {
     return v_flex().id(`perm-${p.id}`).gap(8).rounded(8)
       .when(!inCard, (el) => el.p(12).rounded(8).bg(t.popover))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(h_flex().gap(8).items_center()
+      .child(h_flex().gap(8).items_center().when(this.left, (el) => el.justify_end())
         .child(div().size(7).rounded(4).bg(t.blocked))
-        .child(div().flex_1().text_size(13).text_color(t.blocked).child(`${n} needs you`)))
+        .child(div().when(!this.left, (el) => el.flex_1()).text_size(13).text_color(t.blocked).child(`${n} needs you`)))
       .when(!asking, (el) => el.child(div().text_size(14).text_color(tintsOf(t).text).child(`Allow ${p.title}?`)))
       // Pre-formatted: long lines scroll sideways rather than wrap and lose their indentation.
       .when(lines.length > 0, (el) => el.child(div().id(`perm-pre-${p.id}`).max_h(160).overflow_scrollbar().px(8).py(6).rounded(6).bg(inCard ? t.surface : t.background)
@@ -1335,9 +1340,9 @@ export default class Margin extends View {
       .child(sent ? div().text_size(13).text_color(t.dim).child("Sent…")
         : asking
         ? v_flex().gap(6).children((p.questions ?? []).map(question))
-          .child(h_flex().ml(-8).gap(2).text_size(13)
+          .child(h_flex().when(this.left, (el) => el.justify_end().mr(-8)).when(!this.left, (el) => el.ml(-8)).gap(2).text_size(13)
             .child(btn(`perm-${p.id}-skip`, "Skip", "d", () => this.permit(p, "deny"))))
-        : h_flex().ml(-8).gap(2).text_size(13)
+        : h_flex().when(this.left, (el) => el.justify_end().mr(-8)).when(!this.left, (el) => el.ml(-8)).gap(2).text_size(13)
           .child(btn(`perm-${p.id}-allow`, "Allow", "y", () => this.permit(p, "allow"), true))
           .when(Boolean(p.always), (el) => el.child(btn(`perm-${p.id}-always`, "Always", "a", () => this.permit(p, "always"))))
           .child(btn(`perm-${p.id}-deny`, "Deny", "d", () => this.permit(p, "deny"))));
@@ -1356,9 +1361,10 @@ export default class Margin extends View {
     // Same columns as the rendered view, so the text stays where it was.
     return h_flex().flex_1().min_h(0).justify_center().px(28).pt(14)
       .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).h_full().gap(36)
+        .when(this.left, (el) => el.child(div().w(GUTTER).flex_none()))
         .child(div().flex_1().min_w(0).max_w(MEASURE).h_full()
           .child(Editor.new(this.editor).font_family(mono()).text_size(15).size_full()))
-        .child(div().w(GUTTER).flex_none()));
+        .when(!this.left, (el) => el.child(div().w(GUTTER).flex_none())));
   }
 
   docView(t) {
@@ -1441,13 +1447,15 @@ export default class Margin extends View {
     }
     const cards = items.map((it, i) => {
       const top = pos[i];
-      return div().id(`slot-${it.key}`).absolute().top(top).left(0).w(GUTTER)
+      return div().id(`slot-${it.key}`).absolute().top(top).left(0).w(GUTTER).when(this.left, (el) => el.text_right())
         .on_size_change((size, cx) => this.measure(this.ch, it.key, size.height / zoom, cx)).child(it.el());
     });
     const W = this.docW ?? 1000, contentW = Math.min(W - 56, MEASURE + GUTTER + 36);
-    const gutterX = (W - contentW) / 2 + contentW - GUTTER;
+    const gutterX = (W - contentW) / 2 + (this.left ? 0 : contentW - GUTTER);
     const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(28)
-      .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
+      .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).gap(36)
+        .when(this.left, (el) => el.child(div().w(GUTTER).flex_none())).child(body)
+        .when(!this.left, (el) => el.child(div().w(GUTTER).flex_none()))).when(Boolean(extra), extra);
     const docRows = rows.map((r, i) => !r ? row(`row-${i}`, div().flex_1().h(0)) : row(`row-${i}`, div().id(`bd-${i}`).relative().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
       // The keyboard's block: a faint wash behind it, not a bar beside it.
       .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface))
@@ -1587,7 +1595,7 @@ export default class Margin extends View {
     if (this.folded(c)) {
       const last = c.thread[c.thread.length - 1];
       const hot = c.id === this.hover;
-      return h_flex().id(`card-${c.id}`).py(3).gap(8).items_center().cursor_pointer()
+      return h_flex().id(`card-${c.id}`).py(3).gap(8).items_center().cursor_pointer().when(this.left, (el) => el.justify_end())
         .when(c.status === "resolved", (el) => el.opacity(0.6))
         .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -1595,7 +1603,7 @@ export default class Margin extends View {
         .when(Boolean(badge), (el) => el.child(badge))
         .when(unread(c), (el) => el.child(div().flex_none().size(6).rounded(3).bg(t.accent)))
         .child(div().flex_none().text_size(12).text_color(t.dim).child(authorOf(last)))
-        .child(div().flex_1().min_w(0).truncate().text_size(14).text_color(hot ? tintsOf(t).text : t.muted).child(oneLine((last?.text ?? "").replace(/[*_`#>]/g, ""), 140)))
+        .child(div().when(!this.left, (el) => el.flex_1()).min_w(0).truncate().text_size(14).text_color(hot ? tintsOf(t).text : t.muted).child(oneLine((last?.text ?? "").replace(/[*_`#>]/g, ""), 140)))
         .when(c.thread.length > 2, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(String(c.thread.length))));
     }
     const replying = this.replyTo === c.id;
@@ -1609,19 +1617,19 @@ export default class Margin extends View {
       .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
     // Earlier turns shrink to one line so the latest exchange is what you
     // read; click one to read it whole.
-    const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(13)
+    const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(13).when(this.left, (el) => el.justify_end())
       .on_click((_e, cx) => { this.expanded.add(c.id); cx.notify(); })
       .child(div().flex_none().text_size(12).text_color(t.dim).child(authorOf(m)))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(m.text.replace(/[*_`#>]/g, ""), 160)));
+      .child(div().when(!this.left, (el) => el.flex_1()).min_w(0).truncate().text_color(t.muted).child(oneLine(m.text.replace(/[*_`#>]/g, ""), 160)));
     // A long answer shows its first lines and "Show more", so one card
     // doesn't push the other threads far down the gutter.
     const long = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER && !this.more.has(`${c.id}-${i}`);
     const more = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER ? link(`more-${c.id}-${i}`, long(m, i) ? "Show more" : "Show less", () => {
       const k = `${c.id}-${i}`; if (this.more.has(k)) this.more.delete(k); else this.more.add(k); }, t.muted) : null;
     // Your answer to the agent's question: one quiet line in the thread.
-    const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(13)
+    const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(13).when(this.left, (el) => el.justify_end())
       .child(div().flex_none().text_size(12).text_color(t.dim).child("You picked"))
-      .child(div().flex_1().min_w(0).whitespace_normal().text_color(ink).child(m.text));
+      .child(div().when(!this.left, (el) => el.flex_1()).min_w(0).whitespace_normal().text_color(ink).child(m.text));
     const msg = (m, i) => m.picked ? pick(m, i) : i < c.thread.length - 2 && !this.expanded.has(c.id) ? old(m, i) : v_flex().gap(2).pt(i ? 8 : 0)
       .child(div().text_size(12).text_color(t.dim).child(authorOf(m)))
       .child(div().text_size(14).line_height(1.5).text_color(ink).whitespace_normal()
@@ -1639,22 +1647,22 @@ export default class Margin extends View {
       .when(c.status === "resolved", (el) => el.opacity(0.6))
       .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().text_size(12).text_color(t.dim).child(badge).child("Point on the image")))
+      .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().when(this.left, (r) => r.justify_end()).text_size(12).text_color(t.dim).child(badge).child("Point on the image")))
       .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(13).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
       .children(c.thread.map(msg))
       .when(asks, (el) => el.child(div().pt(10).child(this.permCards(t, true))))
-      .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().text_size(13).text_color(footer.color)
+      .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().when(this.left, (r) => r.justify_end()).text_size(13).text_color(footer.color)
         .when(Boolean(footer.spin), (r) => r.child(div().flex_none().frames(["◐", "◓", "◑", "◒"], 160)))
-        .child(div().flex_1().min_w(0).whitespace_normal().child(footer.text))
+        .child(div().when(!this.left, (r) => r.flex_1()).min_w(0).whitespace_normal().child(footer.text))
         .when(Boolean(footer.action), (r) => r.child(link(`act-${c.id}`, footer.action?.[0], (cx) => footer.action[1](cx), tintsOf(t).text)))))
       .when(replying, (el) => el.child(v_flex().pt(8).gap(6)
         .when(this.attach.reply.length > 0, (r) => r.child(this.thumbs("reply", this.attach.reply, t, (i) => this.attach.reply.splice(i, 1))))
         .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.surface).text_size(14).text_color(tintsOf(t).text))
         .child(h_flex().text_size(13).child(div().flex_1())
           .child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.muted)))))
-      .when(!replying, (el) => el.child(h_flex().pt(6).gap(12).text_size(13).when(!active, (r) => r.opacity(0))
+      .when(!replying, (el) => el.child(h_flex().pt(6).gap(12).text_size(13).when(this.left, (r) => r.justify_end()).when(!active, (r) => r.opacity(0))
         .when(c.status !== "resolved" && !waiting, (r) => r.child(link(`reply-${c.id}`, "Reply", () => this.startReply(c.id))))
         .child(link(`res-${c.id}`, c.status === "resolved" ? "Reopen" : "Resolve", (cx) => this.resolve(c.id, c.status !== "resolved", cx)))
-        .when(this.open === c.id, (r) => r.child(div().flex_1()).child(link(`fold-${c.id}`, "Fold", () => { this.open = null; })))));
+        .when(this.open === c.id, (r) => r.when(!this.left, (q) => q.child(div().flex_1())).child(link(`fold-${c.id}`, "Fold", () => { this.open = null; })))));
   }
 }
