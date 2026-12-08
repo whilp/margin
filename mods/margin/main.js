@@ -1776,27 +1776,32 @@ export default class Margin extends View {
     const tinted = live.filter((c) => c.id === this.hover || c.id === this.replyTo || !this.folded(c));
     // Folded sections take no room; their threads wait on the folded heading.
     const { keys, by } = this.foldInfo();
-
-    const shown = live.filter((c) => by[this.blockAt(c.start)] < 0);
+    // Each thread's block, looked up once (the gutter, folds and tints all need it).
+    const at = new Map(live.map((c) => [c.id, this.blockAt(c.start)]));
+    const shown = live.filter((c) => by[at.get(c.id)] < 0);
+    // The tints each block draws: only the threads that touch it, and the
+    // changed passages only of the thread whose "Changed" is pointed at.
+    const tintsAt = this.blocks.map(() => []);
+    for (const c of tinted) for (let k = at.get(c.id), e = this.blockAt(c.end); k <= e; k++) tintsAt[k].push(c);
+    const hotChanged = live.filter((c) => c.id === this.hoverChanged && c.follow);
     const win = (this.win = this.window());
-    const tops0 = this.tops();
+    const hs = this.blocks.map((_b, i) => this.hgt(i, by)), tops = [];
+    for (let i = 0, top = TOP; i < hs.length; top += hs[i++]) tops.push(top);
     const pin = new Set([this.cursor]);
     if (this.sel) for (let k = this.blockAt(this.sel.start), e = this.blockAt(this.sel.end); k <= e; k++) pin.add(k);
     // A jump (G, n, a thread) lands around the keyboard's block before the
     // scroll shows where it went, so a screen each side of it is drawn too.
-    const cy = tops0[this.cursor] ?? 0, cb = cy + this.hgt(this.cursor, by);
-    const inside = (i, lo, hi) => tops0[i] + this.hgt(i, by) >= lo && tops0[i] <= hi;
+    const cy = tops[this.cursor] ?? 0, cb = cy + (hs[this.cursor] ?? 0);
+    const inside = (i, lo, hi) => tops[i] + hs[i] >= lo && tops[i] <= hi;
     const near = (i) => !win || pin.has(i) || !this.measured(i) || inside(i, win.lo, win.hi) || inside(i, cy - win.vh, cb + win.vh);
     this.drawn = 0;
     // The gutter: each card beside its passage, pushed down past the one above.
-    const tops = []; let y = 0;
-    for (let i = 0; i < this.blocks.length; i++) { tops.push(y + TOP); y += this.hgt(i, by); }
-    y += TOP;
-    const items = shown.map((c) => ({ key: c.id, at: c.start, block: this.blockAt(c.start), el: () => this.card(c, t) }));
+    const y = tops.length ? tops.at(-1) + hs.at(-1) : TOP;
+    const items = shown.map((c) => ({ key: c.id, at: c.start, block: at.get(c.id), el: () => this.card(c, t) }));
     // A folded section's threads: a grey count in the gutter beside its heading.
-    const inFolds = live.filter((c) => by[this.blockAt(c.start)] >= 0);
-    for (const h of new Set(inFolds.map((c) => by[this.blockAt(c.start)]))) {
-      const n = inFolds.filter((c) => by[this.blockAt(c.start)] === h).length;
+    const inFold = new Map();
+    for (const c of live) { const h = by[at.get(c.id)]; if (h >= 0) inFold.set(h, (inFold.get(h) ?? 0) + 1); }
+    for (const [h, n] of inFold) {
       items.push({ key: `fold-${h}`, at: this.blocks[h].start, block: h, dy: h ? 32 : 4, el: () => div().id(`foldn-${h}`).py(3).text_size(14).text_color(t.muted).cursor_pointer()
         .hover((s) => s.text_color(t.foreground)).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.fold(h, "open"); cx.notify(); }).child(String(n)) });
     }
@@ -1808,7 +1813,8 @@ export default class Margin extends View {
     const pos = items.map((it) => (tops[it.block] ?? 0) + (it.dy ?? 0) + this.rowTop(it.block, it.at));
     let focus = items.findIndex((it) => it.key === "composer");
     if (focus < 0 && this.replyTo) focus = items.findIndex((it) => it.key === this.replyTo);
-    if (focus < 0) focus = items.findIndex((it) => it.key === this.askingThread()?.id);
+    const asking = this.askingThread()?.id;
+    if (focus < 0 && asking) focus = items.findIndex((it) => it.key === asking);
     if (focus < 0) focus = items.findIndex((it) => it.key === this.open);
     if (focus < 0) focus = 0;
     for (let i = focus + 1; i < items.length; i++) pos[i] = Math.max(pos[i], pos[i - 1] + h(items[i - 1]));
@@ -1831,12 +1837,12 @@ export default class Margin extends View {
       this.drawn++;
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
-      if (b.table && !this.hints) return this.tableRow(b, i, b.table, t, tinted, live, !pos.some((p, k) => p < tops[i] + this.hgt(i, by) && p + h(items[k]) > tops[i]));
+      if (b.table && !this.hints) return this.tableRow(b, i, b.table, t, tintsAt[i], hotChanged, !pos.some((p, k) => p < tops[i] + hs[i] && p + h(items[k]) > tops[i]));
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(9).line_height(LEADING)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
       const text = this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
-        .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, live, tinted);
+        .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, hotChanged, tintsAt[i]);
       // A heading sits closer to the text it leads than to the text above it.
       return div().id(`bw-${i}`).w_full().pt(i && headingLevel(b.text) ? 32 : 9).pb(9).line_height(LEADING)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(text);
