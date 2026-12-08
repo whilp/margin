@@ -88,6 +88,9 @@ class Driver(Pane):
         self.started = 0
         self.ctrl_c = 0
         self.quit = False
+        self.reload = False       # the code changed while idle: run() ends and main() starts the new code
+        self.code = self.code_stamp()
+        self.code_at, self.code_seen = time.time(), None
         self.terminal = os.environ.get("HC_TERMINAL_ID")   # Herdr's id for this pane's terminal
         self.record = Threads(self.doc, backend.name, lambda text: self.note(text, MINUS))
         self.backend_key = backend.key or backend.name.lower()
@@ -614,6 +617,72 @@ class Driver(Pane):
         self.chat.end_tools("No result")
         self.chat.history_end()
 
+    # ------------------------------------------------------------ reload
+
+    RELOAD_EVERY = 2.0            # seconds between looks at the code
+
+    def code_paths(self):
+        """The Python files this driver runs: its own, and every module
+        loaded from its folder (the backends too)."""
+        here = os.path.dirname(os.path.abspath(__file__))
+        paths = {os.path.abspath(__file__)}
+        for m in list(sys.modules.values()):
+            f = getattr(m, "__file__", None) or ""
+            if f.endswith(".py") and os.path.dirname(os.path.abspath(f)) == here:
+                paths.add(os.path.abspath(f))
+        return paths
+
+    def code_stamp(self):
+        out = {}
+        for p in self.code_paths():
+            try:
+                st = os.stat(p)
+                out[p] = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                out[p] = None
+        return out
+
+    def idle(self):
+        """Nothing a restart would lose: no turn, request, typing, queue, or
+        message waiting in the inbox."""
+        if self.turn or self.perms or self.handing or self.queue or self.comp or self.editor.text:
+            return False
+        if any(b.state == "running" for b in self.chat.tools.values()):
+            return False
+        box = os.path.join(self.channel, "inbox")
+        return not (os.path.isdir(box) and os.listdir(box))
+
+    def code_changed(self):
+        """True when the code changed (an install), the change has settled
+        for one look, and the driver is idle. New code that won't compile
+        is noted once and not loaded."""
+        now = time.time()
+        if now - self.code_at < self.RELOAD_EVERY:
+            return False
+        self.code_at = now
+        stamp = self.code_stamp()
+        for p, v in stamp.items():       # a module first loaded since the last look
+            self.code.setdefault(p, v)
+        changed = [p for p in self.code if stamp.get(p) != self.code[p]]
+        if not changed:
+            self.code_seen = None
+            return False
+        if stamp != self.code_seen:      # still being copied, perhaps: look again
+            self.code_seen = stamp
+            return False
+        if not self.idle():
+            return False
+        for p in changed:
+            try:
+                with open(p, encoding="utf-8") as f:
+                    compile(f.read(), p, "exec")
+            except (OSError, SyntaxError, ValueError) as e:
+                self.code = stamp
+                self.note(f"Margin's new {os.path.basename(p)} won't load ({getattr(e, 'msg', e)}); "
+                          "this terminal keeps the code it has.", MINUS)
+                return False
+        return True
+
     # ------------------------------------------------------------ main loop
 
     def run(self):
@@ -686,6 +755,8 @@ class Driver(Pane):
                 last_poll = time.time()
                 self.inbox()
                 self.pump()
+                if self.code_changed():
+                    self.reload = self.quit = True
             self.sync()
             if not self.handing:
                 self.draw()
@@ -833,6 +904,11 @@ def main(argv):
     signal.signal(signal.SIGHUP, bye)
     try:
         d.run()
+        if d.reload:
+            # Margin was installed again: the new code takes over this terminal
+            # (same process, so the mod sees no stop) and resumes the conversation.
+            lockf.close()
+            os.execv(sys.executable, [sys.executable, "-B", os.path.abspath(__file__)] + argv)
     except (Stop, KeyboardInterrupt):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGHUP, signal.SIG_IGN)

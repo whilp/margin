@@ -33,6 +33,10 @@ Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.j
 (a copy of yours that differs is kept as `.bak`), `data/margin/` (image
 copies), and its keys merged into `keys.json` (it never replaces a key you
 already use). Run it again to update: it copies only what changed.
+Herdr reloads the mod at once. Each running terminal's driver reloads itself
+the next time it is idle (no turn, question or half-typed line), and the
+conversation resumes; new Python that won't compile is not loaded, and the
+terminal says so.
 
 ## Use
 

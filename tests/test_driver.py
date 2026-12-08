@@ -19,6 +19,7 @@ import screen  # noqa: E402
 import backend  # noqa: E402
 from backend_claude import Claude  # noqa: E402
 from driver import Driver, echo  # noqa: E402
+ORIGINAL_CODE_PATHS = Driver.code_paths
 from threads import Threads  # noqa: E402
 
 
@@ -556,6 +557,57 @@ class FakeScreen(screen.Chat):
     @staticmethod
     def size():
         return 80, 24
+
+
+class Reload(unittest.TestCase):
+    """A driver idle when its code changes (an install) starts the new code."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.doc = os.path.join(self.dir, "doc.md")
+        open(self.doc, "w").write("Text.\n")
+        self.code = os.path.join(self.dir, "mod.py")
+        open(self.code, "w").write("x = 1\n")
+        Driver.code_paths = lambda d, code=self.code: {code}
+        self.d = Driver(self.doc, os.path.join(self.dir, "chan"), "s1", FakeBackend(), FakeScreen())
+
+    def tearDown(self):
+        Driver.code_paths = ORIGINAL_CODE_PATHS
+
+    def look(self):
+        self.d.code_at = 0
+        return self.d.code_changed()
+
+    def change(self, text):
+        open(self.code, "w").write(text)
+        st = os.stat(self.code)
+        os.utime(self.code, ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+
+    def test_unchanged_code_stays(self):
+        self.assertFalse(self.look())
+        self.assertFalse(self.look())
+
+    def test_a_change_loads_once_it_settles(self):
+        self.change("x = 2\n")
+        self.assertFalse(self.look())        # it may still be copying
+        self.assertTrue(self.look())
+
+    def test_a_turn_or_typing_waits(self):
+        self.change("x = 2\n")
+        self.d.turn = {"id": "t1"}
+        self.assertFalse(self.look())
+        self.assertFalse(self.look())
+        self.d.turn = None
+        self.d.editor.text = "half a mess"
+        self.assertFalse(self.look())
+        self.d.editor.text = ""
+        self.assertTrue(self.look())
+
+    def test_code_that_wont_compile_is_not_loaded(self):
+        self.change("def (:\n")
+        self.assertFalse(self.look())
+        self.assertFalse(self.look())
+        self.assertFalse(self.look())        # noted once, then left alone
 
 
 class Mapping(unittest.TestCase):
