@@ -9,7 +9,7 @@ import {
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans } from "./doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, queueReply, resend, setResolved, unread, markSeen } from "./protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, dropDraft, queueReply, resend, setResolved, unread, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
@@ -116,7 +116,7 @@ const HELP = [
   ["+ -", "grow to sentence, block; back"], ["⇧← ⇧→", "end in, out by a word"],
   ["/ n N", "find, next, previous"],
   ["Discuss"],
-  ["c ⏎", "comment on the selection"], ["⌘v", "comment with the image you copied"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
+  ["c ⏎", "comment on the selection"], ["⏎ in a comment", "keep it as a draft"], ["⌃⏎", "send it now; elsewhere, send every draft"], ["⌘v", "comment with the image you copied"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
   ["⇧r", "resend an interrupted message"], ["y a d", "allow, always allow, deny the first request"],
   ["1–9", "answer the first question"],
   ["Sections"],
@@ -162,7 +162,7 @@ export default class Margin extends View {
     this.handle = cx.focus_handle();
     this.draft = TextareaState.new({ placeholder: "Comment…" });
     this.draft.set_auto_grow(1, 8);
-    this.draft.on("submit", (e, cx) => { if (!e.shift) this.submitComment(cx); });
+    this.draft.on("submit", (e, cx) => { if (!e.shift) this.submitComment(cx, Boolean(e.secondary)); });
 
     this.reply = TextareaState.new({ placeholder: "Reply…" });
     this.reply.set_auto_grow(1, 6);
@@ -603,7 +603,9 @@ export default class Margin extends View {
     cx.notify();
   }
 
-  submitComment(cx) {
+  // NOW: send it to the agent at once; else it waits as a draft, so you
+  // can write several and send them together (sendDrafts).
+  submitComment(cx, now = false) {
     const text = this.draft.value().trim(), images = this.attach.draft;
     if ((!text && !images.length) || !this.sel) return;
     const sel = this.sel;
@@ -612,7 +614,7 @@ export default class Margin extends View {
     this.handle.focus();
     cx.spawn(async (cx) => {
       let id = null;
-      const ok = await this.mutate((d) => { id = addComment(d, sel, text, (c) => this.message(c, text, false, images), Date.now(), images); }, cx);
+      const ok = await this.mutate((d) => { id = addComment(d, sel, text, now ? (c) => this.message(c, text, false, images) : null, Date.now(), images); }, cx);
       // The new thread is the one you're working with: it sits beside its
       // passage and the others fold, so it never lands below the fold.
       if (ok) { this.open = id; this.replyTo = null; }
@@ -653,6 +655,22 @@ export default class Margin extends View {
     if (!c || c.status === "resolved" || c.status === "queued" || c.status === "sent") return;
     this.open = id; this.replyTo = id; this.sel = null; this.composing = false;
     this.reply.focus();
+  }
+
+  // Drafts go to the agent: one (ID) or all, oldest first; the driver
+  // answers each in its own thread, one after another.
+  sendDrafts(cx, id = null) {
+    cx.spawn(async (cx) => {
+      await this.mutate((d) => { sendDrafts(d, (c) => this.message(c, c.thread[0]?.text ?? "", false, c.thread[0]?.images), id ? [id] : null); }, cx);
+      cx.notify();
+    });
+  }
+
+  discard(id, cx) {
+    cx.spawn(async (cx) => {
+      if (await this.mutate((d) => { dropDraft(d, id); }, cx) && this.open === id) this.open = null;
+      cx.notify();
+    });
   }
 
   resolve(id, resolved, cx) {
@@ -748,6 +766,10 @@ export default class Margin extends View {
     if (k === "escape") { if (this.cancel(cx)) return cx.stop_propagation(); if (this.editing) { this.edit(false, cx); cx.stop_propagation(); } return; }
     if (k === "ctrl-e" || k === "cmd-e") { this.edit(!this.editing, cx); return cx.stop_propagation(); }
     if (k === "ctrl-s" || k === "cmd-s") { this.save(cx); return cx.stop_propagation(); }
+    if (k === "ctrl-enter" || k === "cmd-enter") {
+      if (this.composing && this.sel) { this.submitComment(cx, true); return cx.stop_propagation(); }
+      if (!this.fieldOpen() && !this.editing && drafts(this.data).length) { this.sendDrafts(cx); return cx.stop_propagation(); }
+    }
     if (this.editing || this.fieldOpen() || !this.blocks.length) return;
     if (this.sel?.point && this.nudge(k)) { this.kb = true; cx.stop_propagation(); return cx.notify(); }
     if (this.zPending) {
@@ -1274,6 +1296,8 @@ export default class Margin extends View {
         .child(div().size(7).rounded(4).bg(state.color).when(state.key === "working", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1100 })))
         // At rest the dot is enough (hover says more); words show when the agent works or needs you.
         .when(state.key !== "idle" && state.key !== "done", (el) => el.child(div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text))))
+      .when(drafts(this.data).length > 0, (el) => el.child(btn("send-drafts", (() => { const n = drafts(this.data).length; return n === 1 ? "Send 1 draft" : `Send ${n} drafts`; })(),
+        (cx) => this.sendDrafts(cx))))
       .when(resolved > 0, (el) => el.child(btn("resolved", this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`,
         () => { this.showResolved = !this.showResolved; })))
       .child(btn("edit", this.editing ? "Done" : "Edit", (cx) => this.edit(!this.editing, cx)))
@@ -1639,15 +1663,18 @@ export default class Margin extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .when(this.attach.draft.length > 0, (el) => el.child(this.thumbs("draft", this.attach.draft, t, (i) => this.attach.draft.splice(i, 1))))
       .child(Textarea.new(this.draft).w_full().px(8).py(6).rounded(6).bg(t.surface).text_size(14).text_color(tintsOf(t).text))
-      .child(h_flex().text_size(13).child(div().flex_1())
+      .child(h_flex().gap(12).text_size(13).child(div().flex_1())
+        .child(div().id("c-draft").cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => this.submitComment(cx)).child("Add"))
         .child(div().id("c-send").cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
-          .on_click((_e, cx) => this.submitComment(cx)).child("Comment")));
+          .on_click((_e, cx) => this.submitComment(cx, true)).child("Send now")));
   }
 
   // What a thread is waiting on, and the one thing to do about it.
   footer(c, t) {
     const d = this.driver(), n = this.agentName(), mine = d?.comment === c.id;
     const resend = ["Resend", (cx) => this.resend(c.id, cx)];
+    if (c.status === "draft") return { text: "Draft · not sent", color: t.dim, action: ["Send", (cx) => this.sendDrafts(cx, c.id)] };
     if (c.status === "queued") {
       if (!this.agentPane()) return { text: `Waiting for ${n} to start`, color: t.dim, action: ["Start", (cx) => this.startAgent(cx)] };
       if (d?.state === "down") return { text: d.error || `${n} can’t start`, color: t.blocked, action: ["Retry", () => this.tell({ type: "retry" })] };
@@ -1673,7 +1700,7 @@ export default class Margin extends View {
   // the newest answer and anything waiting stay open.
   folded(c) {
     if (this.open === c.id || this.replyTo === c.id) return false;
-    if (["queued", "sent", "interrupted", "error"].includes(c.status)) return false;
+    if (["draft", "queued", "sent", "interrupted", "error"].includes(c.status)) return false;
     if ((this.sel && this.composing) || this.replyTo || this.open) return true;
     const newest = this.data.comments.filter((x) => x.status === "answered").sort((p, q) => (q.thread.at(-1)?.at ?? 0) - (p.thread.at(-1)?.at ?? 0))[0];
     return newest?.id !== c.id || c.status === "resolved";
@@ -1768,8 +1795,10 @@ export default class Margin extends View {
         .child(h_flex().text_size(13).child(div().flex_1())
           .child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.muted)))))
       .when(!replying, (el) => el.child(h_flex().pt(6).gap(12).text_size(13).when(!active, (r) => r.opacity(0))
-        .when(c.status !== "resolved" && !waiting, (r) => r.child(link(`reply-${c.id}`, "Reply", () => this.startReply(c.id))))
-        .child(link(`res-${c.id}`, c.status === "resolved" ? "Reopen" : "Resolve", (cx) => this.resolve(c.id, c.status !== "resolved", cx)))
+        .when(c.status !== "resolved" && c.status !== "draft" && !waiting, (r) => r.child(link(`reply-${c.id}`, "Reply", () => this.startReply(c.id))))
+        // A draft was never sent: Discard throws it away.
+        .child(c.status === "draft" ? link(`res-${c.id}`, "Discard", (cx) => this.discard(c.id, cx))
+          : link(`res-${c.id}`, c.status === "resolved" ? "Reopen" : "Resolve", (cx) => this.resolve(c.id, c.status !== "resolved", cx)))
         .when(this.open === c.id, (r) => r.child(div().flex_1()).child(link(`fold-${c.id}`, "Fold", () => { this.open = null; })))));
   }
 }

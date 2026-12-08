@@ -46,13 +46,32 @@ const yours = (text, now, images) => {
 const imageOf = ({ path, w, h }) => (w ? { path, w, h } : { path });
 
 // A new thread on SEL ({quote, start, end, point?}); ASK(c) makes its ask. Returns its id.
+// With ASK null, the thread is a draft: it waits, unsent, for sendDrafts.
 export function addComment(data, sel, text, ask, now = Date.now(), images = []) {
   const c = { id: nextId(data), quote: sel.quote, start: sel.start, end: sel.end, created: now,
     thread: [yours(text, now, images)] };
   if (sel.point) c.point = { x: Math.round(sel.point.x * 1000) / 1000, y: Math.round(sel.point.y * 1000) / 1000 };
-  queue(c, ask(c));
+  if (ask) queue(c, ask(c));
+  else c.status = "draft";
   data.comments.push(c);
   return c.id;
+}
+
+// Drafts: IDS (default: every draft) queue, oldest first, so the driver
+// sends them one after another. Returns how many it queued.
+export const drafts = (data) => data.comments.filter((c) => c.status === "draft");
+export function sendDrafts(data, ask, ids = null) {
+  const go = drafts(data).filter((c) => !ids || ids.includes(c.id)).sort((p, q) => (p.created ?? 0) - (q.created ?? 0));
+  for (const c of go) queue(c, ask(c));
+  return go.length;
+}
+
+// A draft thrown away: it was never sent, so nothing keeps it.
+export function dropDraft(data, id) {
+  const i = data.comments.findIndex((c) => c.id === id && c.status === "draft");
+  if (i < 0) return false;
+  data.comments.splice(i, 1);
+  return true;
 }
 
 // A reply, queued; false when the thread can't take one now: the agent is

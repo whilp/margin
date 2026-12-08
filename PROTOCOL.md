@@ -42,6 +42,8 @@ A comment:
   paths, kept in `.<doc>.margin/images/` beside the document). `who: "claude"` is an older name for
   `agent`; read it, never write it.
 - `status`, one of:
+  - `draft`: the person wrote it but has not sent it. The driver ignores it;
+    the mod queues it when they send it, or removes it when they discard it.
   - `queued`: waiting for the driver. Has `ask`.
   - `sent`: the driver gave it to the agent. Has `asked` (the ask), `turn`
     (the turn id) and `sent` (ms).

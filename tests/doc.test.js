@@ -1,7 +1,7 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows } from "../mods/margin/doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, queueReply, resend, setResolved, unread, markSeen } from "../mods/margin/protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, dropDraft, queueReply, resend, setResolved, unread, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -48,6 +48,21 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("sentences skip list markers", texts(src, sentences(b)), ["First one.", "Second one!", "Third?"]);
   const w = "Hello, world. It's “quoted” (x).";
   eq("words drop trailing punctuation", texts(w, words(splitBlocks(w)[0])), ["Hello", "world", "It's", "quoted", "x"]);
+}
+// drafts: kept unsent, then sent one or all, oldest first; a draft can be thrown away
+{
+  const d = { version: 1, comments: [] };
+  const sel = (q) => ({ quote: q, start: 0, end: q.length });
+  const a = addComment(d, sel("one"), "first", null, 10), b = addComment(d, sel("two"), "second", null, 20), c = addComment(d, sel("three"), "third", null, 30);
+  eq("draft: no ask, status draft", d.comments.map((x) => [x.status, "ask" in x]), [["draft", false], ["draft", false], ["draft", false]]);
+  eq("draft: send one", sendDrafts(d, (x) => ({ id: x.id }), [b]), 1);
+  eq("draft: only that one queued", d.comments.map((x) => x.status), ["draft", "queued", "draft"]);
+  eq("draft: discard", dropDraft(d, c), true);
+  eq("draft: a sent one can't be discarded", dropDraft(d, b), false);
+  eq("draft: send all the rest", sendDrafts(d, (x) => ({ id: x.id })), 1);
+  eq("draft: none left", [drafts(d).length, d.comments.map((x) => x.status)], [0, ["queued", "queued"]]);
+  eq("draft: a discarded draft's id is free again (it was never sent)", addComment(d, sel("x"), "now", (x) => ({ id: x.id })), "c3");
+  eq("draft: with an ask it queues at once", d.comments.at(-1).status, "queued");
 }
 // tables
 {

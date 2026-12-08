@@ -48,7 +48,8 @@ tucks it away; `t` shows it.
 | `⇧←` `⇧→` (`alt-⇧←` `alt-⇧→`) | shrink or grow the selection's end (start) by a word |
 | `⇧v` | select the whole block |
 | `/` text `⏎`, `n` `N` | find and select a passage, next, previous |
-| `c` or `⏎` | comment on the selection (or the block); `⏎` sends, `⇧⏎` newline |
+| `c` or `⏎` | comment on the selection (or the block); `⏎` keeps it as a draft, `⌃⏎` (`⌘⏎`) sends it now, `⇧⏎` newline |
+| `⌃⏎` (`⌘⏎`) | send every draft: the agent answers each in its own thread, one after another (also **Send N drafts** in the title bar, **Send** on a draft) |
 | `]` `[` | next, previous thread: opens it beside its passage |
 | `r` `x` `o` | reply, resolve (stops Claude if it is answering it), fold the thread here |
 | `⇧r` | resend a message that was interrupted or failed |

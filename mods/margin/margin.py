@@ -143,8 +143,9 @@ def now():
 
 
 def find(data, cid):
+    # A draft is the person's until they send it: the agent can't see it.
     for c in data["comments"]:
-        if c.get("id") == cid:
+        if c.get("id") == cid and c.get("status") != "draft":
             return c
     sys.exit(f"margin: no thread {cid}")
 
@@ -311,7 +312,7 @@ def main(argv):
             keep(f.read(), ".jpg" if ext == ".jpeg" else ext, rest[0], rest[1])
     elif cmd == "list":
         _, data = load(doc)
-        open_ = [c for c in data["comments"] if c.get("status") != "resolved"]
+        open_ = [c for c in data["comments"] if c.get("status") not in ("resolved", "draft")]
         print("\n".join(fmt(c) for c in open_) if open_ else "no open threads")
     elif cmd == "show" and len(rest) == 1:
         print(fmt(find(load(doc)[1], rest[0]), full=True))
