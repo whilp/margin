@@ -1,0 +1,159 @@
+"""An example remote backend: an agent behind a small HTTP API, in one file.
+
+Copy it to mods/margin/ and run the driver with `--backend http` and the
+agent's address as its last argument (`driver.py doc.md --channel ...
+--backend http http://host:port`), or set MARGIN_HTTP_URL. The agent runs
+elsewhere: it has no shell here, so it gets Margin's margin tool
+(asks.TOOL) instead of margin.py, and it tells Margin about threads its
+people wrote. Nothing here writes the threads file; the driver does, from
+the events below (backend.py documents them). tests/test_remote.py runs
+it against a fake agent.
+
+The agent's API (its own, not Margin's):
+
+  POST /sessions                    {session, system, tools} -> {session, model}
+  POST /sessions/<s>/messages       {id, text}: a message, bound to Margin's turn id
+  POST /sessions/<s>/interrupt
+  POST /sessions/<s>/tool_results   {call_id, ok, output}
+  GET  /sessions/<s>/events?after=N -> {events, next}, waiting up to a second
+
+Its events:
+
+  started {message_id}                         finished {message_ids, status: ok|stopped|failed, text, error?}
+  delta {text}, said {text}                    tool_call {call_id, name, input}
+  comment {thread_id, margin_id?, quote, author, body, id, at}
+  reply {thread_id, margin_id?, author, body, id, at}
+  closed {thread_id, margin_id?}, reopened {thread_id, margin_id?}
+
+author "agent" is the agent; any other is a person's handle. margin_id
+names a thread that began in Margin (the ask's id).
+"""
+import json
+import os
+import threading
+import urllib.request
+
+from asks import TOOL, system_prompt, wording
+from backend import Backend
+
+
+class HTTP(Backend):
+    app, name = "http-agent", "Remote"
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self.url = (self.args[0] if self.args else os.environ.get("MARGIN_HTTP_URL", "")).rstrip("/")
+        self.session = self.thread = None
+        self.events, self.lock = [], threading.Lock()
+        self.wake, self.waker = os.pipe()
+        os.set_blocking(self.wake, False)
+        self.running = False
+
+    def call(self, method, path, body=None):
+        req = urllib.request.Request(self.url + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=5) as r:
+            raw = r.read()
+        return json.loads(raw) if raw.strip() else {}
+
+    def start(self, session):
+        if not self.url:
+            raise RuntimeError("no address: give the agent's URL as the tab's agent argument")
+        got = self.call("POST", "/sessions", {"session": session, "system": system_prompt(self.doc), "tools": [TOOL]})
+        self.session = got["session"]
+        self.running = True
+        self.thread = threading.Thread(target=self.poll, daemon=True)
+        self.thread.start()
+        self.push([{"kind": "ready", "session": self.session, "model": got.get("model")}])
+
+    def poll(self):
+        """The I/O thread: waits on the agent's events, keeps them as
+        Margin's, and wakes the driver through the pipe."""
+        after = 0
+        while self.running:
+            try:
+                got = self.call("GET", f"/sessions/{self.session}/events?after={after}")
+            except OSError as e:
+                if self.running:
+                    self.running = False
+                    self.push([{"kind": "exit", "code": 1, "error": f"Lost the agent at {self.url}: {e}"}])
+                return
+            after = got.get("next", after)
+            self.push([e for ev in got.get("events", []) for e in translate(ev)])
+
+    def push(self, evs):
+        if evs:
+            with self.lock:
+                self.events += evs
+            os.write(self.waker, b".")
+
+    def send(self, msg):
+        self.call("POST", f"/sessions/{self.session}/messages", {"id": msg["turn"], "text": wording(msg)})
+        return True
+
+    def interrupt(self):
+        self.call("POST", f"/sessions/{self.session}/interrupt", {})
+        return True
+
+    def answer(self, req, decision, message=None, answers=None):
+        pass                       # this agent never asks
+
+    def margin_done(self, id, ok, output):
+        self.call("POST", f"/sessions/{self.session}/tool_results", {"call_id": id, "ok": ok, "output": output})
+
+    def read(self):
+        try:
+            os.read(self.wake, 4096)
+        except BlockingIOError:
+            pass
+        with self.lock:
+            out, self.events = self.events, []
+        return out
+
+    def fds(self):
+        return [self.wake]
+
+    def alive(self):
+        return self.running
+
+    def stop(self):
+        self.running = False
+        if self.thread:
+            self.thread.join(3)
+        self.thread = None
+
+    def saved(self):
+        return {"session": self.session}
+
+
+def translate(ev):
+    """One of the agent's events as Margin's (backend.py)."""
+    t = ev.get("type")
+    names = {"ref": ev.get("thread_id"), **({"id": ev["margin_id"]} if ev.get("margin_id") else {})}
+    if t == "started":
+        return [{"kind": "turn_start", "turn": ev.get("message_id")}]
+    if t == "delta":
+        return [{"kind": "text_delta", "text": ev.get("text", "")}]
+    if t == "said":
+        return [{"kind": "text", "text": ev.get("text", "")}]
+    if t == "finished":
+        reason = {"ok": "done", "stopped": "interrupted"}.get(ev.get("status"), "error")
+        return [{"kind": "turn_end", "turns": ev.get("message_ids"), "reason": reason, "text": ev.get("text", ""),
+                 "error": ev.get("error"), "local": False}]
+    if t == "tool_call" and ev.get("name") == TOOL["name"]:
+        return [{"kind": "margin", "id": ev.get("call_id"), "input": ev.get("input")}]
+    if t == "comment":
+        return [dict(names, kind="thread", quote=ev.get("quote", ""), messages=[message(ev)])]
+    if t == "reply":
+        return [dict(names, kind="message", message=message(ev))]
+    if t in ("closed", "reopened"):
+        return [dict(names, kind="resolve" if t == "closed" else "reopen")]
+    return []
+
+
+def message(ev):
+    who = ev.get("author")
+    m = {"who": "agent" if who == "agent" else "you", "text": ev.get("body", ""), "at": ev.get("at"), "ref": ev.get("id")}
+    if who != "agent":
+        m["name"] = who
+    return m

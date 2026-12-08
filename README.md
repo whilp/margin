@@ -223,10 +223,16 @@ prompt's extras, `app=claude-code`, where sessions live) is in
 `tests/test_codex_live.py` runs a real app-server against a scripted model
 (`tests/mock_responses.py`) when `codex` is installed. It reads the
 thread back with `thread/read` for the pane's history and for crash
-recovery. Codex questions have no multi-select. A remote agent
-(a web or gRPC service) is one more file: its `fds()` is its socket and
-its `pid()` is `None`. It still needs a way to run `margin.py` here to
-start, reply to and resolve threads of its own (see `backend.py`).
+recovery. Codex questions have no multi-select.
+
+A remote agent (a web or gRPC service) is one more file too. It has no
+shell here, so its backend offers it Margin's `margin` tool (`asks.TOOL`)
+in place of `margin.py`, and hands each call to the driver as a `margin`
+event; the driver runs it and gives back the result. Threads that people
+and the agent write on the other side come in as `thread`, `message`,
+`resolve` and `reopen` events, which the driver writes to the threads
+file. `examples/backend_http.py` is such a backend for a small HTTP API,
+in one file; `tests/test_remote.py` runs it against a fake agent.
 
 ## Code
 
@@ -255,8 +261,11 @@ start, reply to and resolve threads of its own (see `backend.py`).
   uses to start, reply to and resolve threads.
 - `mods/margin-toast`: the layout's notifications, quiet about the agent
   of the Margin tab you are in.
+- `examples/backend_http.py`: an example remote backend (an agent
+  behind HTTP), not installed.
 - `tests/mock_api.py`: a scripted stand-in for the Anthropic API, for
   trying Margin (and taking screenshots) without a key.
-- `tests/run.sh`: python tests (the driver, both backends, the screen,
+- `tests/run.sh`: python tests (the driver, both backends, the remote
+  example, the screen,
   margin.py, the file contract) and the JS modules in Node (headless Chrome
   without it). It fails when either side fails.
