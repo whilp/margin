@@ -35,6 +35,26 @@ class Threads(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertEqual(open(margin.sidecar(self.doc)).read(), "{broken")
 
+    def test_files_that_arent_threads_are_unreadable_not_a_crash(self):
+        sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
+        from threads import Threads
+        side = margin.sidecar(self.doc)
+        for bad in (b"[]", b'{"comments": 3}', b'{"comments": [1]}', b'{"comments": []}\xff'):
+            open(side, "wb").write(bad)
+            t = Threads(self.doc, "A", lambda w: None)
+            self.assertIsNone(t.read(), bad)
+            self.assertEqual((t.next_queued(), t.in_flight()), (None, []))
+            r = self.run_cli("reply", self.doc, "c1", "x")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertNotIn("Traceback", r.stderr)
+            self.assertEqual(open(side, "rb").read(), bad)
+
+    def test_a_write_keeps_the_files_permissions(self):
+        self.run_cli("comment", self.doc, "the passage", "note")
+        os.chmod(margin.sidecar(self.doc), 0o664)
+        self.run_cli("reply", self.doc, "c1", "more")
+        self.assertEqual(os.stat(margin.sidecar(self.doc)).st_mode & 0o777, 0o664)
+
     def test_update_retries_when_written_underneath(self):
         self.run_cli("comment", self.doc, "the passage", "note")
         side, calls = margin.sidecar(self.doc), []

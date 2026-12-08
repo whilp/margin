@@ -38,22 +38,36 @@ def sidecar(doc):
 
 
 def read(path):
+    """The file's text, None when there is none, or its bytes when they
+    aren't UTF-8 (which parse() then refuses, and which still compare)."""
     try:
-        with open(path, encoding="utf-8", newline="") as f:
-            return f.read()
+        with open(path, "rb") as f:
+            raw = f.read()
     except FileNotFoundError:
         return None
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw
+
+
+def parse(raw):
+    """The threads in RAW (a threads file's text), or ValueError when it
+    isn't one. No file, or an empty one, is no threads yet."""
+    data = json.loads(raw) if raw and raw.strip() else {}
+    if not isinstance(data, dict) or not isinstance(data.setdefault("comments", []), list) \
+            or not all(isinstance(c, dict) and isinstance(c.get("id"), str) for c in data["comments"]):
+        raise ValueError("not a threads file")
+    data.setdefault("version", 1)
+    return data
 
 
 def load(doc):
     raw = read(sidecar(doc))
     try:
-        data = json.loads(raw) if raw and raw.strip() else {}
+        return raw, parse(raw)
     except ValueError:
-        sys.exit(f"margin: {sidecar(doc)} is not valid JSON; fix or remove it first")
-    data.setdefault("version", 1)
-    data.setdefault("comments", [])
-    return raw, data
+        sys.exit(f"margin: {sidecar(doc)} is not a valid threads file; fix or remove it first")
 
 
 @contextlib.contextmanager
@@ -81,13 +95,21 @@ def update(doc, change):
     write nothing; update returns what CHANGE returned."""
     path = sidecar(doc)
     with locked(doc):
-        for _ in range(8):
-            raw, data = load(doc)
+        for i in range(8):
+            raw = read(path)
+            try:
+                data = parse(raw)
+            except ValueError:    # maybe the mod is halfway through writing it: look again
+                if i == 7:
+                    load(doc)     # says why, and stops
+                time.sleep(0.05)
+                continue
             out = change(data)
             if out is False:
                 return out
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".margin-")
             try:
+                os.chmod(tmp, os.stat(path).st_mode & 0o777 if raw is not None else 0o644)   # mkstemp's is 0600
                 with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
                     json.dump(data, f, ensure_ascii=False, indent=2)
                     f.write("\n")
@@ -108,8 +130,9 @@ def agent():
     return os.environ.get("MARGIN_AGENT") or "Agent"
 
 
-def said(text):
-    return {"who": "agent", "agent": agent(), "text": text, "at": now()}
+def said(text, name=None, **more):
+    """A message from the agent (NAME, default: the one running us)."""
+    return dict({"who": "agent", "agent": name or agent(), "text": text, "at": now()}, **more)
 
 
 def now():
@@ -118,7 +141,7 @@ def now():
 
 def find(data, cid):
     for c in data["comments"]:
-        if c["id"] == cid:
+        if c.get("id") == cid:
             return c
     sys.exit(f"margin: no thread {cid}")
 
@@ -129,7 +152,7 @@ def fmt(c, full=False):
         quote = quote[:77] + "..."
     lines = [f"{c['id']} [{c.get('status', 'answered')}] on \"{quote}\""]
     for m in c.get("thread", []):
-        lines.append(f"  {m.get('agent') or m.get('name') or m['who']}: {m['text']}")
+        lines.append(f"  {m.get('agent') or m.get('name') or m.get('who', '?')}: {m.get('text', '')}")
     return "\n".join(lines)
 
 
@@ -232,7 +255,7 @@ def main(argv):
         src = read(doc)
         if src is None:
             sys.exit(f"margin: no document at {doc}")
-        start = src.find(quote)
+        start = src.find(quote) if quote else -1
         if start < 0:
             sys.exit("margin: quote not found in the document; copy it exactly")
         # JS offsets count UTF-16 code units.

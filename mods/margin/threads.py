@@ -17,6 +17,7 @@ class Threads:
         self.agent = agent        # the agent's name, for what it says
         self.warn = warn          # warn(text): tell the person a write failed
         self.cache = (None, None)  # (the file's text, its threads)
+        self.unwritten = []       # turn ends we couldn't write yet: flush() tries again
 
     def read(self):
         """The threads, or None while the file is unreadable (the mod says so).
@@ -25,22 +26,23 @@ class Threads:
         if raw is not None and raw == self.cache[0]:
             return self.cache[1]
         try:
-            d = margin.load(self.doc)[1]
-        except SystemExit:
+            d = margin.parse(raw)
+        except ValueError:
             d = None
         self.cache = (raw, d) if d is not None else (None, None)
         return d
 
-    def change(self, fn):
+    def change(self, fn, warn=True):
         try:
             return margin.update(self.doc, fn)
         except SystemExit as e:
-            self.warn(f"Couldn't update the threads file: {e}")
+            if warn:
+                self.warn(f"Couldn't update the threads file: {e}")
             return None
 
-    def entry(self, text, **more):
-        """What the agent says in a thread (margin.said's shape, our agent's name)."""
-        return dict({"who": "agent", "agent": self.agent, "text": text, "at": margin.now()}, **more)
+    def flush(self):
+        """Writes the turn ends that failed to write before."""
+        self.unwritten = [fn for fn in self.unwritten if self.change(fn, warn=False) is None]
 
     def quote(self, cid):
         """Comment CID's passage, or None."""
@@ -85,10 +87,10 @@ class Threads:
         resolved."""
         def go(d):
             for c in d["comments"]:
-                if c.get("id") != t["comment"] or c.get("turn") != t["id"]:
+                if c.get("id") != t["comment"] or c.get("turn") != t["id"] or c.get("status") not in ("sent", "resolved"):
                     continue
                 if reason == "done":
-                    c["thread"] = c.get("thread", []) + [self.entry(text or "(No answer.)", **({"edits": t["count"]} if t["count"] else {}))]
+                    c["thread"] = c.get("thread", []) + [margin.said(text or "(No answer.)", self.agent, **({"edits": t["count"]} if t["count"] else {}))]
                     if t["edits"]:
                         c["follow"] = t["edits"]
                     if c.get("status") != "resolved":
@@ -102,7 +104,8 @@ class Threads:
                         c["error"] = error
                 return True
             return False          # resent or deleted meanwhile: write nothing
-        self.change(go)
+        if self.change(go) is None:
+            self.unwritten.append(go)
 
     def session(self, key):
         """The conversation id backend KEY keeps for this document. Each

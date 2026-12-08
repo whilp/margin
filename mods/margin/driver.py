@@ -185,6 +185,7 @@ class Driver(Pane):
 
     def pump(self):
         """Starts the next turn: what the person typed first, then the oldest queued comment."""
+        self.record.flush()
         if self.turn or self.perms or self.handing:
             return
         if self.queue:
