@@ -63,10 +63,10 @@ tucks it away; `t` shows it.
 
 With the mouse: select rendered text to comment (it snaps to whole words),
 click a point in an image, click a folded thread to open it, click the # marks left
-of a heading (or its ⋯) to fold or open its section, hover a thread
+of a heading to fold or open its section, hover a thread
 to see its passage, and hover its "Changed N passages" to see the text
 Claude changed. A folded heading counts the
-threads inside it; jumping to one (`]`, find, a question from Claude) opens
+threads inside it in the gutter; jumping to one (`]`, find, a question from Claude) opens
 the sections around it. Folds are kept per document in
 `data/margin/folds.json`. Cards carry the one thing to
 do next: **Stop** while Claude works on that comment, **Resend** after an
