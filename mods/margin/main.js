@@ -14,8 +14,8 @@ import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
 const MOD = "margin";
-const GUTTER = 300;
-const MEASURE = 600;   // about 70 characters of 16px IBM Plex Sans
+const GUTTER = 320;
+const MEASURE = 640;   // about 70 characters of 17px IBM Plex Sans
 // The layout's terminal font (IBM Plex Mono in Margin's layout), for code and keys.
 const mono = () => settings()?.font_family ?? "IBM Plex Mono";
 const LONG_ANSWER = 600;   // characters: an answer longer than this folds behind "Show more"
@@ -915,7 +915,7 @@ export default class Margin extends View {
     const w = it.w ? Math.min(W, it.w) : W, h = it.w ? Math.round(w * it.h / it.w) : 120;
     const live = this.data.comments.filter((c) => c.point && (this.showResolved || c.status !== "resolved") && c.start >= b.start && c.start <= b.end);
     const pin = (key, p, n, hot, color) => div().absolute().left(p.x * w - 11).top(p.y * h - 11).size(22).rounded(11)
-      .flex().items_center().justify_center().text_size(11).text_color("#0a0a0a").bg(color).border_2().border_color(hot ? "#fafafa" : "#0a0a0a")
+      .flex().items_center().justify_center().text_size(12).text_color("#0a0a0a").bg(color).border_2().border_color(hot ? "#fafafa" : "#0a0a0a")
       .id(`pin-${key}`).cursor_pointer().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); if (key !== "new") { this.open = key; this.hover = key; cx.notify(); } })
       .child(n);
     const box = div().id(`img-${i}`).relative().w(w).h(h).rounded(6).overflow_hidden().cursor_crosshair()
@@ -924,15 +924,15 @@ export default class Margin extends View {
         cx.stop_propagation();
         this.pointAt(i, p.x / w, p.y / h); this.compose(); cx.notify();
       });
-    const body = it.remote ? div().p(12).text_size(12).text_color(t.dim).child(`Remote image: ${img.src}`)
-      : it.missing ? div().p(12).text_size(12).text_color(t.dim).child(`Can’t show ${img.src}`)
+    const body = it.remote ? div().p(12).text_size(13).text_color(t.dim).child(`Remote image: ${img.src}`)
+      : it.missing ? div().p(12).text_size(13).text_color(t.dim).child(`Can’t show ${img.src}`)
       : it.loading ? div() : image(`data/${MOD}/img/${it.file}`).size_full();
     return v_flex().id(`bw-${i}`).w_full().py(8).gap(6)
       .on_size_change((size, cx) => this.measure(this.bh, i, size.height / (Number(settings()?.zoom ?? 1) || 1), cx))
       .child(box.child(body)
         .children(live.map((c, n) => pin(c.id, c.point, String(n + 1), c.id === this.hover || c.id === this.open, fromAgent(c.thread.at(-1)) ? t.done : t.accent)))
         .when(Boolean(this.sel?.point && this.sel.start >= b.start && this.sel.start <= b.end), (el) => el.child(pin("new", this.sel.point, "+", true, t.working))))
-      .when(Boolean(img.alt), (el) => el.child(div().text_size(13).text_color(t.dim).child(img.alt)));
+      .when(Boolean(img.alt), (el) => el.child(div().text_size(14).text_color(t.dim).child(img.alt)));
   }
 
   compose() {
@@ -1002,10 +1002,10 @@ export default class Margin extends View {
       .on_size_change((size, _cx) => { const z = Number(settings()?.zoom ?? 1) || 1, h = size.height / z; if (this.self()?.zoomed) this.height = h; else this.fitNow(h); })
       .on_mouse_down("left", (_e, _cx) => { if (!this.editing && !this.sel && !this.replyTo) this.handle.focus(); });
     if (!this.file) return root.items_center().justify_center().gap(10)
-      .child(div().text_size(16).text_color(t.muted).child("Margin"))
-      .child(div().id("pick").px(14).py(7).rounded(7).border_1().border_color(t.input).text_size(13).cursor_pointer()
+      .child(div().text_size(17).text_color(t.muted).child("Margin"))
+      .child(div().id("pick").px(14).py(7).rounded(7).border_1().border_color(t.input).text_size(14).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => cx.spawn(async (cx) => this.openPicked(cx))).child("Open a Markdown file…"));
-    if (this.missing) return root.items_center().justify_center().child(div().text_size(13).text_color(t.dim).child(`${this.file} isn’t there any more.`));
+    if (this.missing) return root.items_center().justify_center().child(div().text_size(14).text_color(t.dim).child(`${this.file} isn’t there any more.`));
     if (this.src === null) return root;
     return root.relative().child(this.bar(t)).when(Boolean(this.banner), (el) => el.child(this.bannerRow(t)))
       .child(this.editing ? this.editorView(t) : this.docView(t))
@@ -1018,15 +1018,15 @@ export default class Margin extends View {
   findBar(t) {
     return h_flex().absolute().bottom(18).left(0).right(0).justify_center()
       .child(h_flex().w(420).px(12).py(7).gap(10).items_center().rounded(8).bg(t.popover).border_1().border_color(this.findMiss && this.findQ ? t.blocked : t.input)
-        .child(div().text_size(12).text_color(t.dim).child("/"))
-        .child(Input.new(this.find).flex_1().text_size(13).text_color(t.foreground))
-        .child(div().text_size(11).text_color(t.dim).child(this.findMiss && this.findQ ? "no match" : "⏎ select · esc")));
+        .child(div().text_size(13).text_color(t.dim).child("/"))
+        .child(Input.new(this.find).flex_1().text_size(14).text_color(t.foreground))
+        .child(div().text_size(12).text_color(t.dim).child(this.findMiss && this.findQ ? "no match" : "⏎ select · esc")));
   }
 
   hintBar(t) {
     const h = this.hints;
     return h_flex().absolute().bottom(18).left(0).right(0).justify_center()
-      .child(h_flex().px(12).py(6).gap(10).items_center().rounded(8).bg(t.popover).border_1().border_color(t.input).text_size(12)
+      .child(h_flex().px(12).py(6).gap(10).items_center().rounded(8).bg(t.popover).border_1().border_color(t.input).text_size(13)
         .child(div().text_color(t.foreground).child(h.mode === "extend" ? "Extend to" : "Jump to"))
         .child(div().font_family(mono()).text_color(t.accent).child((h.ch ?? "") + h.typed))
         .child(div().text_color(t.dim).child(h.phase === "char" ? "type a word’s first letter · esc" : "type its label · esc")));
@@ -1036,10 +1036,10 @@ export default class Margin extends View {
     // With the terminal open the pane is short: the list scrolls rather than run off the top.
     const room = (this.scroll.viewport_size().height || 600) + 34 - 60;
     return div().absolute().bottom(18).right(20).w(330).rounded(10).bg(t.popover).border_1().border_color(t.border)
-      .child(v_flex().id("help").max_h(Math.max(160, room)).overflow_y_scroll().px(16).py(12).gap(4).text_size(12)
+      .child(v_flex().id("help").max_h(Math.max(160, room)).overflow_y_scroll().px(16).py(12).gap(4).text_size(13)
       .children(HELP.map(([k, what], i) => what === undefined
-        ? div().pt(i ? 8 : 0).text_size(11).text_color(t.dim).child(k)
-        : h_flex().gap(12).child(div().w(96).flex_none().text_color(t.foreground).font_family(mono()).text_size(12).child(k)).child(div().flex_1().min_w(0).text_color(t.muted).child(what)))));
+        ? div().pt(i ? 8 : 0).text_size(12).text_color(t.dim).child(k)
+        : h_flex().gap(12).child(div().w(96).flex_none().text_color(t.foreground).font_family(mono()).text_size(13).child(k)).child(div().flex_1().min_w(0).text_color(t.muted).child(what)))));
   }
 
   // One line on the agent, from Herdr's status (the same dot the sidebar
@@ -1061,7 +1061,7 @@ export default class Margin extends View {
     const open = this.data.comments.filter((c) => c.status !== "resolved").length, resolved = this.data.comments.length - open;
     const btn = (id, label, on) => div().id(id).px(8).py(3).rounded(5).cursor_pointer().text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
-    return h_flex().h(34).flex_none().px(20).gap(6).items_center().text_size(12)
+    return h_flex().h(34).flex_none().px(20).gap(6).items_center().text_size(13)
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.name + (this.dirty ? " ·" : "")))
       .child(h_flex().id("agent-state").gap(7).items_center().px(8).py(3).rounded(5).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggleTerminal(cx))
@@ -1102,7 +1102,7 @@ export default class Margin extends View {
     return v_flex().gap(8)
       .when(!inCard, (el) => el.absolute().top(42).right(20).w(GUTTER + 40))
       .children(ps.slice(0, 3).map((p, i) => this.permCard(t, p, i, inCard)))
-      .when(ps.length > 3, (el) => el.child(div().px(12).text_size(12).text_color(t.dim).child(`${ps.length - 3} more waiting in the terminal`)));
+      .when(ps.length > 3, (el) => el.child(div().px(12).text_size(13).text_color(t.dim).child(`${ps.length - 3} more waiting in the terminal`)));
   }
 
   permCard(t, p, i, inCard) {
@@ -1112,11 +1112,11 @@ export default class Margin extends View {
       .bg(strong ? t.solid : t.input).text_color(strong ? t.solid_foreground : t.foreground).hover((s) => s.opacity(0.85))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { on(); cx.notify(); })
-      .child(div().child(label)).when(Boolean(key) && i === 0, (el) => el.child(div().text_size(11).opacity(0.6).font_family(mono()).child(key)));
+      .child(div().child(label)).when(Boolean(key) && i === 0, (el) => el.child(div().text_size(12).opacity(0.6).font_family(mono()).child(key)));
     const got = this.picks[p.id] ?? {}, open = this.openQuestion(p);
     const question = (q, qi) => v_flex().gap(6)
-      .child(div().text_size(13).text_color(t.foreground).whitespace_normal().child(q.question))
-      .child(h_flex().flex_wrap().gap(6).text_size(12)
+      .child(div().text_size(14).text_color(t.foreground).whitespace_normal().child(q.question))
+      .child(h_flex().flex_wrap().gap(6).text_size(13)
         .children(q.options.map((o, oi) => {
           const chosen = q.multi ? (got[q.question] ?? []).includes(o.label) : got[q.question] === o.label;
           return btn(`perm-${p.id}-${qi}-${oi}`, (chosen && q.multi ? "✓ " : "") + o.label, q === open && oi < 9 ? String(oi + 1) : null,
@@ -1128,33 +1128,33 @@ export default class Margin extends View {
       .when(this.otherFor?.id === p.id && this.otherFor.question === q.question, (el) => el
         .child(h_flex().px(8).py(4).rounded(6).bg(t.background).border_1().border_color(t.border)
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-          .child(Input.new(this.other).flex_1().text_size(13).text_color(t.foreground))));
+          .child(Input.new(this.other).flex_1().text_size(14).text_color(t.foreground))));
     const asking = Boolean(p.questions?.length), lines = asking ? [] : previewLines(p);
     return v_flex().id(`perm-${p.id}`).gap(8).rounded(8)
       .when(!inCard, (el) => el.p(12).rounded(10).bg(t.popover).border_1().border_color(t.blocked))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(h_flex().gap(8).items_center()
         .child(div().size(7).rounded(4).bg(t.blocked))
-        .child(div().flex_1().text_size(12).text_color(t.blocked).child(`${n} needs you`)))
-      .when(!asking, (el) => el.child(div().text_size(13).text_color(t.foreground).child(`Allow ${p.title}?`)))
+        .child(div().flex_1().text_size(13).text_color(t.blocked).child(`${n} needs you`)))
+      .when(!asking, (el) => el.child(div().text_size(14).text_color(t.foreground).child(`Allow ${p.title}?`)))
       // Pre-formatted: long lines scroll sideways rather than wrap and lose their indentation.
       .when(lines.length > 0, (el) => el.child(div().id(`perm-pre-${p.id}`).max_h(160).overflow_scrollbar().px(8).py(6).rounded(6).bg(t.background)
-        .font_family(mono()).text_size(12).text_color(t.muted).whitespace_nowrap()
+        .font_family(mono()).text_size(13).text_color(t.muted).whitespace_nowrap()
         .children(lines.map((l) => div().flex_none()
           .text_color(l.startsWith("- ") ? t.ansi1 : l.startsWith("+ ") ? t.ansi2 : t.muted).child(l || " ")))))
-      .child(sent ? div().text_size(12).text_color(t.dim).child("Sent…")
+      .child(sent ? div().text_size(13).text_color(t.dim).child("Sent…")
         : asking
         ? v_flex().gap(10).children((p.questions ?? []).map(question))
-          .child(h_flex().gap(8).text_size(12)
+          .child(h_flex().gap(8).text_size(13)
             .child(btn(`perm-${p.id}-skip`, "Skip", "d", () => this.permit(p, "deny"))))
-        : h_flex().gap(8).text_size(12)
+        : h_flex().gap(8).text_size(13)
           .child(btn(`perm-${p.id}-allow`, "Allow", "y", () => this.permit(p, "allow"), true))
           .when(Boolean(p.always), (el) => el.child(btn(`perm-${p.id}-always`, "Always", "a", () => this.permit(p, "always"))))
           .child(btn(`perm-${p.id}-deny`, "Deny", "d", () => this.permit(p, "deny"))));
   }
 
   bannerRow(t) {
-    return h_flex().flex_none().mx(20).mb(6).px(12).py(7).gap(10).rounded(6).bg(t.raised).text_size(13).items_center()
+    return h_flex().flex_none().mx(20).mb(6).px(12).py(7).gap(10).rounded(6).bg(t.raised).text_size(14).items_center()
       .child(div().flex_1().text_color(t.blocked).child(this.banner))
       .when(this.editing && Boolean(this.conflict), (el) => el
         .child(div().id("discard").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.discardEdits(cx)).child("Take theirs"))
@@ -1167,7 +1167,7 @@ export default class Margin extends View {
     return h_flex().flex_1().min_h(0).justify_center().px(28).pt(14)
       .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).h_full().gap(36)
         .child(div().flex_1().min_w(0).max_w(MEASURE).h_full()
-          .child(Editor.new(this.editor).font_family(mono()).text_size(14).size_full()))
+          .child(Editor.new(this.editor).font_family(mono()).text_size(15).size_full()))
         .child(div().w(GUTTER).flex_none()));
   }
 
@@ -1230,7 +1230,7 @@ export default class Margin extends View {
     this.revealCard(items[focus], pos[focus], h, tops);
     if (!items.length && !this.data.comments.length && !this.sel && !this.hints) {
       // First visit: the empty margin says how to start, then never again.
-      items.push({ key: "hint", el: () => v_flex().gap(4).px(12).py(2).border_l(2).border_color(t.border).text_size(12).text_color(t.dim)
+      items.push({ key: "hint", el: () => v_flex().gap(4).px(12).py(2).border_l(2).border_color(t.border).text_size(13).text_color(t.dim)
         .child(div().child("Select text to comment, or press f and a word’s first letter."))
         .child(div().child("? lists every key.")) });
       pos.push(tops[0] ?? 18);
@@ -1248,7 +1248,7 @@ export default class Margin extends View {
       .border_color(this.kb && i === this.cursor && !this.editing ? tintsOf(t).markHot : "#00000000").child(r))
       .when(i === 0, (el) => el.pt(18)));
     return div().id("doc").relative().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
-      .text_size(16).text_color(tintsOf(t).text)
+      .text_size(17).text_color(tintsOf(t).text)
       .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.docW ?? 0) - w) > 0.5) { this.docW = w; cx.notify(); } })
       .children(docRows)
       .child(row("tail", div().flex_1().max_w(MEASURE).pb(Math.max(160, bottom - y + 40))))
@@ -1309,8 +1309,8 @@ export default class Margin extends View {
   composer(t) {
     return v_flex().id("composer").gap(6).p(10).rounded(8).bg(t.popover).border_1().border_color(t.accent)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(Textarea.new(this.draft).w_full().text_size(13).text_color(t.foreground).bg(t.popover))
-      .child(h_flex().gap(10).text_size(11).text_color(t.dim)
+      .child(Textarea.new(this.draft).w_full().text_size(14).text_color(t.foreground).bg(t.popover))
+      .child(h_flex().gap(10).text_size(12).text_color(t.dim)
         .child(div().flex_1().child("⏎ send · ⇧⏎ newline · esc"))
         .child(div().id("c-send").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.submitComment(cx)).child("Comment")));
   }
@@ -1354,7 +1354,7 @@ export default class Margin extends View {
   pinBadge(c, t) {
     if (!c.point) return null;
     const same = this.data.comments.filter((x) => x.point && (this.showResolved || x.status !== "resolved") && x.quote === c.quote);
-    return div().flex_none().size(16).rounded(8).flex().items_center().justify_center().text_size(11).text_color("#0a0a0a")
+    return div().flex_none().size(16).rounded(8).flex().items_center().justify_center().text_size(12).text_color("#0a0a0a")
       .bg(fromAgent(c.thread.at(-1)) ? t.done : t.accent).child(String(same.indexOf(c) + 1));
   }
 
@@ -1370,9 +1370,9 @@ export default class Margin extends View {
         .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
         .when(Boolean(badge), (el) => el.child(badge))
         .when(unread(c), (el) => el.child(div().flex_none().size(6).rounded(3).bg(t.accent)))
-        .child(div().flex_none().text_size(11).text_color(fromAgent(last) ? t.accent : t.dim).child(authorOf(last)))
-        .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.muted).child(oneLine((last?.text ?? "").replace(/[*_`#>]/g, ""), 140)))
-        .when(c.thread.length > 2, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(String(c.thread.length))));
+        .child(div().flex_none().text_size(12).text_color(fromAgent(last) ? t.accent : t.dim).child(authorOf(last)))
+        .child(div().flex_1().min_w(0).truncate().text_size(14).text_color(t.muted).child(oneLine((last?.text ?? "").replace(/[*_`#>]/g, ""), 140)))
+        .when(c.thread.length > 2, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(String(c.thread.length))));
     }
     const replying = this.replyTo === c.id;
     const last = c.thread[c.thread.length - 1];
@@ -1383,9 +1383,9 @@ export default class Margin extends View {
       .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
     // Earlier turns shrink to one line so the latest exchange is what you
     // read; click one to read it whole.
-    const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(12)
+    const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(13)
       .on_click((_e, cx) => { this.expanded.add(c.id); cx.notify(); })
-      .child(div().flex_none().text_size(11).text_color(fromAgent(m) ? t.accent : t.dim).child(authorOf(m)))
+      .child(div().flex_none().text_size(12).text_color(fromAgent(m) ? t.accent : t.dim).child(authorOf(m)))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(m.text.replace(/[*_`#>]/g, ""), 160)));
     // A long answer shows its first lines and "Show more", so one card
     // doesn't push the other threads far down the gutter.
@@ -1393,34 +1393,34 @@ export default class Margin extends View {
     const more = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER ? link(`more-${c.id}-${i}`, long(m, i) ? "Show more" : "Show less", () => {
       const k = `${c.id}-${i}`; if (this.more.has(k)) this.more.delete(k); else this.more.add(k); }, t.accent) : null;
     // Your answer to the agent's question: one quiet line in the thread.
-    const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(12)
-      .child(div().flex_none().text_size(11).text_color(t.dim).child("You picked"))
+    const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(13)
+      .child(div().flex_none().text_size(12).text_color(t.dim).child("You picked"))
       .child(div().flex_1().min_w(0).whitespace_normal().text_color(c.status === "resolved" ? t.muted : t.foreground).child(m.text));
     const msg = (m, i) => m.picked ? pick(m, i) : i < c.thread.length - 2 && !this.expanded.has(c.id) ? old(m, i) : v_flex().gap(2).pt(i ? 8 : 0)
-      .child(div().text_size(11).text_color(fromAgent(m) ? t.accent : t.dim).child(authorOf(m)))
-      .child(div().text_size(13).line_height(1.5).text_color(c.status === "resolved" ? t.muted : t.foreground).whitespace_normal()
+      .child(div().text_size(12).text_color(fromAgent(m) ? t.accent : t.dim).child(authorOf(m)))
+      .child(div().text_size(14).line_height(1.5).text_color(c.status === "resolved" ? t.muted : t.foreground).whitespace_normal()
         .when(long(m, i), (el) => el.max_h(LONG_HEIGHT).overflow_hidden())
         .child(fromAgent(m) ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))
-      .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(12).child(more(m, i))))
-      .when(Boolean(m.edits), (el) => el.child(div().pt(3).text_size(11).text_color(t.dim).child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
+      .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
+      .when(Boolean(m.edits), (el) => el.child(div().pt(3).text_size(12).text_color(t.dim).child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
     return v_flex().id(`card-${c.id}`).p(10).rounded(8).bg(c.id === this.hover || replying ? t.raised : t.surface)
       .border_l(2).border_color(asks ? t.blocked : waiting ? t.working : fromAgent(last) ? t.done : t.input)
       .when(c.status === "resolved", (el) => el.opacity(0.6))
       .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().text_size(11).text_color(t.dim).child(badge).child("Point on the image")))
-      .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(12).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
+      .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().text_size(12).text_color(t.dim).child(badge).child("Point on the image")))
+      .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(13).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
       .children(c.thread.map(msg))
       .when(asks, (el) => el.child(div().pt(10).child(this.permCards(t, true))))
-      .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().text_size(12).text_color(footer.color)
+      .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().text_size(13).text_color(footer.color)
         .when(Boolean(footer.spin), (r) => r.child(div().flex_none().frames(["◐", "◓", "◑", "◒"], 160)))
         .child(div().flex_1().min_w(0).whitespace_normal().child(footer.text))
         .when(Boolean(footer.action), (r) => r.child(link(`act-${c.id}`, footer.action?.[0], (cx) => footer.action[1](cx), t.accent)))))
       .when(replying, (el) => el.child(v_flex().pt(8).gap(6)
-        .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.background).text_size(13).text_color(t.foreground))
-        .child(h_flex().gap(10).text_size(11).text_color(t.dim).child(div().flex_1().child("⏎ send · esc"))
+        .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.background).text_size(14).text_color(t.foreground))
+        .child(h_flex().gap(10).text_size(12).text_color(t.dim).child(div().flex_1().child("⏎ send · esc"))
           .child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.accent)))))
-      .when(!replying, (el) => el.child(h_flex().pt(8).gap(12).text_size(12)
+      .when(!replying, (el) => el.child(h_flex().pt(8).gap(12).text_size(13)
         .when(c.status !== "resolved" && !waiting, (r) => r.child(link(`reply-${c.id}`, "Reply", () => this.startReply(c.id))))
         .child(link(`res-${c.id}`, c.status === "resolved" ? "Reopen" : "Resolve", (cx) => this.resolve(c.id, c.status !== "resolved", cx)))
         .when(this.open === c.id, (r) => r.child(div().flex_1()).child(link(`fold-${c.id}`, "Fold", () => { this.open = null; })))));

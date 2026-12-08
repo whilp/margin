@@ -8,7 +8,7 @@
   "background": "canvas",
   "ui_font": "IBM Plex Sans",
   "font": "IBM Plex Mono",
-  "font_size": 13,
+  "font_size": 14,
   "terminal_padding": [10, 18],
   "children": [
     {

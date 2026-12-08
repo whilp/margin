@@ -40,7 +40,7 @@ export default class Toast extends View {
       })
       .child(p.icon ? image(p.icon).w(18).h(18).flex_none() : div().size(8).rounded(4).flex_none().bg(t[DOT[p.level] ?? "accent"]))
       .child(v_flex().flex_1().overflow_hidden()
-        .child(text(p.title ?? "").font_semibold().text_size(13).text_color(t.foreground))
-        .when(Boolean(p.body), (el) => el.child(text(p.body).text_size(12).text_color(t.muted))));
+        .child(text(p.title ?? "").font_semibold().text_size(14).text_color(t.foreground))
+        .when(Boolean(p.body), (el) => el.child(text(p.body).text_size(13).text_color(t.muted))));
   }
 }
