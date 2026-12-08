@@ -1017,16 +1017,16 @@ export default class Margin extends View {
 
   findBar(t) {
     return h_flex().absolute().bottom(18).left(0).right(0).justify_center()
-      .child(h_flex().w(420).px(12).py(7).gap(10).items_center().rounded(8).bg(t.popover).border_1().border_color(this.findMiss && this.findQ ? t.blocked : t.input)
+      .child(h_flex().w(420).px(12).py(7).gap(10).items_center().rounded(8).bg(t.popover)
         .child(div().text_size(13).text_color(t.dim).child("/"))
         .child(Input.new(this.find).flex_1().text_size(14).text_color(t.foreground))
-        .child(div().text_size(12).text_color(t.dim).child(this.findMiss && this.findQ ? "no match" : "⏎ select · esc")));
+        .child(div().text_size(12).text_color(this.findMiss && this.findQ ? t.blocked : t.dim).child(this.findMiss && this.findQ ? "no match" : "⏎ select · esc")));
   }
 
   hintBar(t) {
     const h = this.hints;
     return h_flex().absolute().bottom(18).left(0).right(0).justify_center()
-      .child(h_flex().px(12).py(6).gap(10).items_center().rounded(8).bg(t.popover).border_1().border_color(t.input).text_size(13)
+      .child(h_flex().px(12).py(6).gap(10).items_center().rounded(8).bg(t.popover).text_size(13)
         .child(div().text_color(t.foreground).child(h.mode === "extend" ? "Extend to" : "Jump to"))
         .child(div().font_family(mono()).text_color(t.accent).child((h.ch ?? "") + h.typed))
         .child(div().text_color(t.dim).child(h.phase === "char" ? "type a word’s first letter · esc" : "type its label · esc")));
@@ -1035,7 +1035,7 @@ export default class Margin extends View {
   helpCard(t) {
     // With the terminal open the pane is short: the list scrolls rather than run off the top.
     const room = (this.scroll.viewport_size().height || 600) + 34 - 60;
-    return div().absolute().bottom(18).right(20).w(330).rounded(10).bg(t.popover).border_1().border_color(t.border)
+    return div().absolute().bottom(18).right(20).w(330).rounded(8).bg(t.popover)
       .child(v_flex().id("help").max_h(Math.max(160, room)).overflow_y_scroll().px(16).py(12).gap(4).text_size(13)
       .children(HELP.map(([k, what], i) => what === undefined
         ? div().pt(i ? 8 : 0).text_size(12).text_color(t.dim).child(k)
@@ -1051,14 +1051,14 @@ export default class Margin extends View {
     if (d?.state === "down") return { text: `${n} can’t start`, color: t.blocked, key: "down" };
     if (this.perms().length || st === "blocked") return { text: `${n} needs you`, color: t.blocked, key: "blocked" };
     if (d?.state === "working" || st === "working") return { text: `${n} is working`, color: t.working, key: "working" };
-    if (st === "done") return { text: `${n} is done`, color: t.done, key: "done" };
+    if (st === "done") return { text: `${n} is done`, color: t.idle, key: "done" };
     return { text: `${n} is ready`, color: t.idle, key: "idle" };
   }
 
   bar(t) {
     const cl = this.agentPane(), me = this.self();
     const state = this.agentState(t);
-    const open = this.data.comments.filter((c) => c.status !== "resolved").length, resolved = this.data.comments.length - open;
+    const resolved = this.data.comments.filter((c) => c.status === "resolved").length;
     const btn = (id, label, on) => div().id(id).px(8).py(3).rounded(5).cursor_pointer().text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
     return h_flex().h(34).flex_none().px(20).gap(6).items_center().text_size(13)
@@ -1066,8 +1066,8 @@ export default class Margin extends View {
       .child(h_flex().id("agent-state").gap(7).items_center().px(8).py(3).rounded(5).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggleTerminal(cx))
         .child(div().size(7).rounded(4).bg(state.color).when(state.key === "working", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1100 })))
-        .child(div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text)))
-      .when(open > 0, (el) => el.child(div().px(6).text_color(t.dim).child(`${open} open`)))
+        // At rest the dot is enough (hover says more); words show when the agent works or needs you.
+        .when(state.key !== "idle" && state.key !== "done", (el) => el.child(div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text))))
       .when(resolved > 0, (el) => el.child(btn("resolved", this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`,
         () => { this.showResolved = !this.showResolved; })))
       .child(btn("edit", this.editing ? "Done" : "Edit", (cx) => this.edit(!this.editing, cx)))
