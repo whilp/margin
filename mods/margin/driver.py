@@ -102,15 +102,6 @@ class Driver(Pane):
         """The request the pane's prompt shows: the oldest one waiting."""
         return next(iter(self.perms.values()), None)
 
-    def lock(self):
-        """One driver per document: the lock dies with its holder, even on kill -9."""
-        self.lockf = open(os.path.join(self.channel, "lock"), "a+")
-        try:
-            fcntl.flock(self.lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return True
-        except OSError:
-            return False
-
     def orphan(self):
         """Whatever an earlier driver left running when it was killed
         before it could stop it: the backend knows what that is."""
@@ -497,13 +488,16 @@ class Driver(Pane):
                 self.status = want
         if s != self.written:
             self.written = s
-            path = os.path.join(self.channel, "state.json")
-            try:
-                with open(path + ".tmp", "w", encoding="utf-8") as f:
-                    json.dump(dict(s, at=margin.now()), f)
-                os.replace(path + ".tmp", path)
-            except OSError:
-                pass
+            self.write_state(s)
+
+    def write_state(self, s):
+        path = os.path.join(self.channel, "state.json")
+        try:
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(dict(s, at=margin.now()), f)
+            os.replace(path + ".tmp", path)
+        except OSError:
+            pass
 
     # ------------------------------------------------------------ drawing
 
@@ -525,10 +519,6 @@ class Driver(Pane):
     # ------------------------------------------------------------ main loop
 
     def run(self):
-        if not self.lock():
-            print(f"Another Margin terminal is already driving {self.name}; this one closes.")
-            time.sleep(3)
-            return
         self.tty = raw_tty()
         self.chat.enter()
         resumed = self.backend.known(self.session)
@@ -596,18 +586,23 @@ class Driver(Pane):
                 self.draw()
         self.shutdown()
 
-    def shutdown(self):
+    def shutdown(self, crashed=None):
         """Stops cleanly, also when the pane was closed under us (SIGHUP):
         no state.json and no agent status left behind, so the mod sees a
-        stopped terminal, not a crashed one. The terminal may be gone, so
-        every write to it may fail."""
+        stopped terminal, not a crashed one. CRASHED (why) leaves state.json
+        saying the agent is down, so the margin shows why and offers Retry.
+        The terminal may be gone, so every write to it may fail."""
         try:
             self.backend.stop()
         finally:
             self.turn = None
             self.perms.clear()
             try:
-                os.unlink(os.path.join(self.channel, "state.json"))
+                if crashed:
+                    self.handing, self.error = False, crashed
+                    self.write_state(self.state())   # the agent was just stopped, so: down
+                else:
+                    os.unlink(os.path.join(self.channel, "state.json"))
             except OSError:
                 pass
             for out in (lambda: self.chat.write(osc("clear", self.backend.app)), self.chat.leave,
@@ -690,6 +685,11 @@ def main(argv):
         except EOFError:
             pass
         return 1
+    lockf = take_lock(a.channel)
+    if not lockf:
+        print(f"Another Margin terminal is already driving {os.path.basename(doc)}; this one closes.")
+        time.sleep(3)
+        return 1
     d = Driver(doc, a.channel, a.session, agent)
 
     def bye(*_):
@@ -702,20 +702,60 @@ def main(argv):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
         d.shutdown()
-    except Exception:
-        # Keep the pane open long enough to read what went wrong.
+    except Exception as e:
+        # Keep the pane open long enough to read what went wrong; the
+        # margin says so too, and its Retry starts the driver again here.
         import traceback
-        d.shutdown()
+        d.shutdown(crashed=f"Margin's driver crashed ({type(e).__name__}: {e}). Retry starts it again.")
         sys.stdout.write("\r\n\x1b[0m")
         traceback.print_exc()
-        print("\nMargin's driver stopped. Press enter to close; t in the document starts it again.")
+        print("\nMargin's driver stopped. Press enter to close; Retry in the margin starts it again.")
+        if wait_for_retry(a.channel):
+            lockf.close()                       # the new driver takes it
+            os.execv(sys.executable, [sys.executable, "-B", os.path.abspath(__file__)] + argv)
         try:
-            input()
-        except EOFError:
+            os.unlink(os.path.join(a.channel, "state.json"))
+        except OSError:
             pass
         return 1
     return 0
 
+
+def take_lock(channel):
+    """One driver per document: the lock dies with its holder, even on kill -9."""
+    f = open(os.path.join(channel, "lock"), "a+")
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return f
+    except OSError:
+        f.close()
+        return None
+
+
+def wait_for_retry(channel):
+    """After a crash: True when the margin asks to retry, False on enter
+    (or the pane closing)."""
+    box = os.path.join(channel, "inbox")
+    signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
+    sel = selectors.DefaultSelector()
+    sel.register(sys.stdin, selectors.EVENT_READ)
+    while True:
+        try:
+            if sel.select(0.5):
+                return False
+        except OSError:
+            return False
+        for n in sorted(os.listdir(box)) if os.path.isdir(box) else []:
+            path = os.path.join(box, n)
+            try:
+                with open(path, encoding="utf-8") as f:
+                    msg = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if isinstance(msg, dict) and msg.get("type") == "retry":
+                os.unlink(path)
+                return True
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))
