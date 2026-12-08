@@ -83,8 +83,8 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("preview: diff, whole file, command", [previewLines({ preview: { kind: "diff", pairs: [["a", "b"]] } }),
     previewLines({ preview: { kind: "diff", whole: true, pairs: [["", "x\ny"]] } }), previewLines({ preview: { kind: "command", text: "ls" } }), previewLines({})],
     [["- a", "+ b"], ["x", "y"], ["ls"], []]);
-  eq("author: agent by name, old claude, you", [authorOf({ who: "agent", agent: "Codex" }), authorOf({ who: "claude" }), authorOf({ who: "you" }), fromAgent(undefined)],
-    ["Codex", "Claude", "You", false]);
+  eq("author: agent by name, old claude, you", [authorOf({ who: "agent", agent: "Codex" }), authorOf({ who: "claude" }), authorOf({ who: "agent" }), authorOf({ who: "you" }), fromAgent(undefined)],
+    ["Codex", "Claude", "Agent", "You", false]);
 }
 // the driver's channel
 {

@@ -267,8 +267,13 @@ export default class Margin extends View {
   // What the driver says it is doing (state.json), while its pane is there.
   driver() { return this.agentPane() && this.drv?.pid ? this.drv : null; }
 
-  // The agent's name from the driver, kept after it stops; Claude until a driver says otherwise.
-  agentName() { if (this.drv?.backend) this.lastName = this.drv.backend; return this.lastName ?? "Claude"; }
+  // The agent's name from the driver, kept after it stops; before any
+  // driver has said, the backend this tab asks for (claude by default).
+  agentName() {
+    if (this.drv?.backend) this.lastName = this.drv.backend;
+    const asked = props()?.backend ?? "claude";
+    return this.lastName ?? asked[0].toUpperCase() + asked.slice(1);
+  }
 
   // Every permission request the driver waits on, oldest first.
   perms() { return this.drv?.permissions ?? []; }

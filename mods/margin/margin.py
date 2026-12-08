@@ -105,7 +105,7 @@ def update(doc, change):
 
 def agent():
     """Who writes as the agent: the driver tells the agent's process."""
-    return os.environ.get("MARGIN_AGENT") or "Claude"
+    return os.environ.get("MARGIN_AGENT") or "Agent"
 
 
 def said(text):
