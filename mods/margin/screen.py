@@ -304,30 +304,36 @@ def fences_closed(text):
     return fence is None
 
 
-def diff(pairs, width, limit=None, whole=False):
-    """A compact diff of an edit: removed lines in the theme's red, added in
-    its green (Pierre colorblind: orange and blue). LIMIT rows at most."""
+def diff_rows(pairs, whole=False):
+    """An edit's changed lines: [(sign, line)], what old and new share left out."""
     rows = []
     for old, new in pairs:
         if whole:
-            rows += [(PLUS, "+", x) for x in new.split("\n")]
+            rows += [("+", x) for x in new.split("\n")]
             continue
         o, n = old.split("\n"), new.split("\n")
         while len(o) > 1 and len(n) > 1 and o[0] == n[0]:          # what both share is not the change
             o.pop(0); n.pop(0)
         while len(o) > 1 and len(n) > 1 and o[-1] == n[-1]:
             o.pop(); n.pop()
-        rows += [(MINUS, "-", x) for x in o if old] + [(PLUS, "+", x) for x in n if new]
-    out = [clip(f"{c}{s} {x.expandtabs(4)}{RESET}", width) for c, s, x in rows[:limit]]
+        rows += [("-", x) for x in o if old] + [("+", x) for x in n if new]
+    return rows
+
+
+def diff(pairs, width, limit=None, whole=False):
+    """A compact diff of an edit: removed lines in the theme's red, added in
+    its green (Pierre colorblind: orange and blue). LIMIT rows at most."""
+    rows = diff_rows(pairs, whole)
+    out = [clip(f"{MINUS if s == '-' else PLUS}{s} {x.expandtabs(4)}{RESET}", width) for s, x in rows[:limit]]
     if limit is not None and len(rows) > limit:
         out.append(f"{GREY}… {len(rows) - limit} more lines{RESET}")
     return out
 
 
 def diff_stat(pairs, whole=False):
-    plus = sum(len(n.split("\n")) for _, n in pairs if n)
-    minus = 0 if whole else sum(len(o.split("\n")) for o, _ in pairs if o)
-    return plus, minus
+    """(added, removed) lines, as diff() shows them."""
+    rows = diff_rows(pairs, whole)
+    return sum(s == "+" for s, _ in rows), sum(s == "-" for s, _ in rows)
 
 
 # ------------------------------------------------------------------ input
@@ -547,6 +553,7 @@ KEYS = {
     "\x1b[I": "focus-in", "\x1b[O": "focus-out",
 }
 CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+CSI_PART = re.compile(r"\x1b\[[0-?]*[ -/]*")     # a CSI so far, without its final byte
 PASTE_START, PASTE_END = "\x1b[200~", "\x1b[201~"
 
 
@@ -627,6 +634,12 @@ class Keys:
                         out.append(("key", KEYS.get(seq) or _csi_u(seq) or "unknown"))
                     s = s[len(seq):]
                     continue
+                if s[1:2] == "[":
+                    part = CSI_PART.match(s).end()
+                    if part < len(s):                     # a byte no CSI can hold: drop the broken part, keep the rest
+                        out.append(("key", "unknown"))
+                        s = s[part:]
+                        continue
                 if len(s) >= 3 and s[1] == "O":
                     out.append(("key", KEYS.get(s[:3], "unknown")))
                     s = s[3:]
@@ -645,8 +658,9 @@ class Keys:
                     continue
                 if not final:
                     break                                     # an incomplete sequence: wait for the rest
-                out.append(("key", "escape" if s == ESC else KEYS.get(s, "unknown")))      # a cut-off sequence: ignored
-                s = ""
+                cut = CSI_PART.match(s).end() if s[1:2] == "[" else min(len(s), 3 if s[1:2] == "O" else 1)
+                out.append(("key", "escape" if s[:cut] == ESC else KEYS.get(s[:cut], "unknown")))   # a cut-off sequence
+                s = s[cut:]
                 continue
             ch = s[0]
             if ch in KEYS:
@@ -898,7 +912,7 @@ class Tool(Block):
             return out
         folded = self.is_folded(chat)
         w = width - 5
-        lines = self.output.replace("<tool_use_error>", "").replace("</tool_use_error>", "").rstrip().split("\n")
+        lines = self.output.rstrip().split("\n")
         if self.state == "error":
             first = lines[0].strip() or "failed"
             out.append(f"  {GREY}└{RESET}  " + clip(f"{MINUS}{first}{RESET}", w))

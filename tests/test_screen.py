@@ -153,6 +153,20 @@ class Decoder(unittest.TestCase):
                                                               ("key", "escape"), ("key", "ctrl-c")])
 
 
+class Broken(unittest.TestCase):
+    def test_a_broken_escape_loses_only_itself(self):
+        k = Keys()
+        self.assertEqual(k.feed("\x1b[\u00fcabc"), [("key", "unknown"), ("text", "\u00fcabc")])
+        k = Keys()
+        self.assertEqual(k.feed("\x1b[1;"), [])
+        self.assertEqual(k._parse(True), [("key", "unknown")])
+
+    def test_the_stat_counts_what_the_diff_shows(self):
+        pairs = [("a\nb\nc\nd", "a\nB\nc\nd")]
+        self.assertEqual(len(screen.diff(pairs, 40)), 2)
+        self.assertEqual(screen.diff_stat(pairs), (1, 1))
+
+
 class EditorKeys(unittest.TestCase):
     def test_kill_yank_undo(self):
         e = Editor()

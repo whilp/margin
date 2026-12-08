@@ -337,7 +337,8 @@ class Claude(Process):
                         c = "\n".join(x.get("text", "") for x in c if isinstance(x, dict))
                     if b.get("is_error") and str(c or "").startswith("The user doesn't want to proceed with this tool use"):
                         c = "Stopped."                # Claude Code's note to the model on an interrupt
-                    out.append({"kind": "tool_done", "id": b["tool_use_id"], "ok": not b.get("is_error"), "output": str(c or "")})
+                    c = re.sub(r"</?tool_use_error>", "", str(c or ""))   # Claude Code's wrapper for the model
+                    out.append({"kind": "tool_done", "id": b["tool_use_id"], "ok": not b.get("is_error"), "output": c})
             return out
         if t == "result":
             self.tools.clear()
