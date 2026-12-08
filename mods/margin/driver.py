@@ -87,11 +87,7 @@ class Driver(Pane):
         self.record = Threads(self.doc, backend.name, lambda text: self.note(text, MINUS))
         self.backend_key = backend.key or backend.name.lower()
         if not self.session:      # each backend keeps its own conversation for this document
-            self.session = self.record.session(self.backend_key)
-            if not self.session:
-                self.session = backend.new_session()
-                if self.session:
-                    self.record.keep_session(self.backend_key, self.session)
+            self.session = self.record.session_or_new(self.backend_key, backend.new_session)
 
     def orphan(self):
         """Whatever an earlier driver left running when it was killed
@@ -224,7 +220,13 @@ class Driver(Pane):
             self.mode = ev.get("mode") or self.mode
         elif k == "turn_start":
             if not self.turn:
-                self.turn = self.new_turn(None)     # the agent's own turn: pane only
+                # The agent's own turn (pane only), or one of ours the
+                # driver already gave up on (a second Esc before it began):
+                # that one still answers its comment.
+                tid = ev.get("turn")
+                cid = self.record.by_turn(tid)
+                self.turn = self.new_turn(tid if cid else None, cid)
+                self.turn["begun"] = True
             elif ev.get("turn") == self.turn["id"]:
                 self.turn["begun"] = True
         elif k == "text_delta":

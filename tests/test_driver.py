@@ -19,6 +19,11 @@ import screen  # noqa: E402
 import backend  # noqa: E402
 from backend_claude import Claude  # noqa: E402
 from driver import Driver, echo  # noqa: E402
+from threads import Threads  # noqa: E402
+
+
+def Threads_session(doc, key, make):
+    return Threads(doc, "Fake", lambda text: None).session_or_new(key, make)
 
 FIXTURE = os.path.join(HERE, "fixtures", "claude-stream.jsonl")
 
@@ -412,6 +417,8 @@ class Loading(unittest.TestCase):
         self.assertEqual(Driver(doc, os.path.join(d, "ch"), None, claude, FakeScreen()).session, "old-claude")
         codex = backend.load("codex", cwd=d)
         self.assertIsNone(Driver(doc, os.path.join(d, "ch"), None, codex, FakeScreen()).session)   # Codex makes its own
+        self.assertEqual(Threads_session(doc, "fake", lambda: "new-1"), "new-1")
+        self.assertEqual(Threads_session(doc, "fake", lambda: "new-2"), "new-1")   # kept, never replaced
 
     def test_cleanup_ends_a_left_codex_but_not_a_stranger(self):
         self.cleanup_case()
@@ -809,6 +816,19 @@ class Mapping(unittest.TestCase):
         self.d.interrupt()
         self.assertIsNone(self.d.turn)               # the second gives up on it
         self.assertEqual(self.threads()["c1"]["status"], "interrupted")
+
+    def test_a_turn_given_up_on_still_answers_if_the_agent_takes_it_up(self):
+        self.d.pump()
+        tid = self.be.last()
+        self.d.turn["started"] -= 10
+        self.d.interrupt()
+        self.d.interrupt()
+        self.d.on({"kind": "turn_start", "turn": tid})
+        self.edit("e1", "the mat")
+        self.d.on({"kind": "tool_done", "id": "e1", "ok": True, "output": ""})
+        self.end([tid], text="Fixed it.")
+        c = self.threads()["c1"]
+        self.assertEqual((c["status"], c["thread"][-1]["text"], c["thread"][-1]["edits"]), ("answered", "Fixed it.", 1))
 
     def test_ctrl_d_stops_only_when_pressed_twice(self):
         self.d.key("key", "ctrl-d")
