@@ -26,7 +26,7 @@ Claude is the default agent. The tab's `backend` prop picks another:
 ```
 
 It installs everything under the name `margin`, beside any other
-Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js`, `doc.js`, `view.js`, `protocol.js`,
+Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js` and its parts, `doc.js`, `view.js`, `protocol.js`,
 `driver.py`, `threads.py`, `pane.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
 `margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
 `layouts/margin.json` and `margin.svg`, `themes/pierre-dark-colorblind.json`
@@ -255,8 +255,17 @@ in one file; `tests/test_remote.py` runs it against a fake agent.
   the page's columns and colours, where gutter cards go, table layout,
   tint ranges, jump-label overlays, a thread's footer and folding, and
   answering a question. Tested in `tests/doc.test.js` with the other two.
-- `mods/margin/main.js`: drawing, keys, files and Herdr: starting the
-  driver, the permission card.
+- `mods/margin/main.js`: the view's class, its init and frame. The rest
+  of the class is in parts by concern, joined by `mixin` (`ui.js`):
+  `files.js` (the document, threads file, folds), `agent.js` (the agent's
+  pane, `state.json`, the inbox, permissions), `actions.js` (thread
+  actions, the editor), `keys.js` (keys, folds, jumps, selection),
+  `images.js` (images, paste, chips), `panels.js` (bars, help, permission
+  cards), `docview.js` (the document column, tables, windowing) and
+  `cards.js` (thread cards, the comment box).
+- `tests/main.test.js` drives the real view in Node: `tests/stubs` stand
+  in for Herdr's modules (files in memory, elements as plain trees). Draw
+  a document, press keys, act on threads, and check what it drew and wrote.
 - `mods/margin/driver.py`: the main loop: the agent's events (cleaned of
   escapes) and turn-to-comment mapping, the inbox and `state.json`, Herdr
   status, the lock, crash recovery (and Retry after its own crash), the
