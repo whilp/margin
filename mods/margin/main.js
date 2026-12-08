@@ -8,7 +8,7 @@ import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest } from "./doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph } from "./doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, queueReply, resend, setResolved, unread, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
@@ -951,7 +951,7 @@ export default class Margin extends View {
         const im = await this.keepImage(a, `${this.dir}/assets`, stem);
         if (im) links.push(`![](assets/${encodeURI(im.path.split("/").pop())})`);
       }
-      if (links.length && this.editor) { this.editor.replace(links.join("\n\n")); this.editor.focus(); }
+      if (links.length && this.editor) { const r = this.editor.selected_range(); this.editor.replace(ownParagraph(this.editor.value(), r.start, r.end, links.join("\n\n"))); this.editor.focus(); }
       cx.notify();
     });
   }

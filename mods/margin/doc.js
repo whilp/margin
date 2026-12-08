@@ -128,3 +128,12 @@ export function remap(prev, next, comments) {
   }
   return moved;
 }
+
+// TEXT to put in place of SRC[start, end] as a paragraph of its own: blank
+// lines added where it would otherwise run into the text around it.
+export function ownParagraph(src, start, end, text) {
+  const before = src.slice(0, start), after = src.slice(end);
+  const lead = !before || before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
+  const tail = !after || after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
+  return lead + text + tail;
+}

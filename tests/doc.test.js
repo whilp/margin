@@ -1,6 +1,6 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest } from "../mods/margin/doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, queueReply, resend, setResolved, unread, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
@@ -9,6 +9,16 @@ const eq = (name, got, want) => {
   results.push(ok ? `ok   ${name}` : `FAIL ${name}\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`);
 };
 const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
+
+// a pasted image is a paragraph of its own
+{
+  const src = "# Title\n\nText here.";
+  eq("image pasted at the very start", ownParagraph(src, 0, 0, "![](a.png)"), "![](a.png)\n\n");
+  eq("image pasted mid-line", ownParagraph(src, 13, 13, "![](a.png)"), "\n\n![](a.png)\n\n");
+  eq("image pasted on an empty line", ownParagraph(src, 8, 8, "![](a.png)"), "\n![](a.png)\n");
+  eq("image pasted at a line start", ownParagraph(src, 9, 9, "![](a.png)"), "![](a.png)\n\n");
+  eq("image pasted at the end", ownParagraph(src, src.length, src.length, "![](a.png)"), "\n\n![](a.png)");
+}
 
 // blocks
 {
