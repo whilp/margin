@@ -135,12 +135,12 @@ class Pane:
             self.ctrl_c = 0
         if k == "escape":
             if self.turn:
-                self.interrupt()
+                self.stop_turn()
             else:
                 self.editor.set("")
         elif k == "ctrl-c":
             if self.turn:
-                self.interrupt()
+                self.stop_turn()
             elif self.editor.text:
                 self.editor.set("")
             elif time.time() - self.ctrl_c < 2:
@@ -164,6 +164,15 @@ class Pane:
             else:
                 self.chat.scroll = 0
                 self.submit(self.editor.take())
+
+    def stop_turn(self):
+        """Esc or ctrl-c in a turn: interrupt it, and what they queued comes
+        back to the draft instead of starting the moment the turn ends."""
+        self.interrupt()
+        if self.queue:
+            self.editor.set("\n".join(self.queue + [self.editor.text]).rstrip("\n"))
+            self.queue = []
+            self.note("Your queued messages are back in the draft.")
 
     def completions(self, word, first):
         """What WORD (the text before the caret, back to a space) can become:

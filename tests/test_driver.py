@@ -535,6 +535,12 @@ class Mapping(unittest.TestCase):
         self.d.pump()
         self.assertEqual((self.d.queue, self.d.editor.text), ([], "second\nthird\ndraft"))
 
+    def test_interrupting_keeps_the_queue_in_the_draft(self):
+        self.d.submit("first")
+        self.d.submit("second")
+        self.d.key("key", "escape")
+        self.assertEqual((self.d.queue, self.d.editor.text), ([], "second"))
+
     def test_queued_messages_can_be_edited_or_dropped(self):
         self.d.submit("first")
         self.d.submit("second")
