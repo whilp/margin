@@ -292,7 +292,7 @@ export default class Margin extends View {
     const cl = this.claude();
     // Whenever the pane has the keyboard and no field of ours wants it, the
     // document takes it (zooming or a reload can drop it on the floor).
-    if (me.focused && !this.editing && !this.typing.size && !this.handle.is_focused()) this.handle.focus();
+    if (me.focused && !this.editing && !this.fieldOpen() && !this.handle.is_focused()) this.handle.focus();
     const others = panes().filter((p) => p.tab === me.tab && p.pane !== me.pane);
     if (!cl && !others.length && !this.autostarted) { this.autostarted = true; this.startClaude(cx); }
     if (cl && this.startedAt && !this.tucked) {
@@ -525,13 +525,18 @@ export default class Margin extends View {
     else if (c === "terminal") this.toggleTerminal(cx);
   }
 
+  // A field (comment, reply, find) has the keys. Its focus event can come a
+  // tick or more after we focus it, and keys typed before then must not run
+  // document commands (e opened the editor and the comment went into the file).
+  fieldOpen() { return Boolean(this.typing.size || this.composing || this.replyTo || this.finding); }
+
   key(e, cx) {
     const k = e.keystroke;
     if (this.hints) { this.hintKey(k, cx); return cx.stop_propagation(); }
     if (k === "escape") { if (this.cancel(cx)) return cx.stop_propagation(); if (this.editing) { this.edit(false, cx); cx.stop_propagation(); } return; }
     if (k === "ctrl-e" || k === "cmd-e") { this.edit(!this.editing, cx); return cx.stop_propagation(); }
     if (k === "ctrl-s" || k === "cmd-s") { this.save(cx); return cx.stop_propagation(); }
-    if (this.editing || this.typing.size || !this.blocks.length) return;
+    if (this.editing || this.fieldOpen() || !this.blocks.length) return;
     if (this.sel?.point && this.nudge(k)) { this.kb = true; cx.stop_propagation(); return cx.notify(); }
     const act = KEYS[k];
     if (!act) return;
