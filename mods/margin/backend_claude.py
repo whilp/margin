@@ -24,8 +24,6 @@ from asks import render, said, short, system_prompt
 from backend import Process
 
 EDIT_TOOLS = ("Edit", "MultiEdit", "Write")
-# Claude Code's --permission-mode choices; "default" is the old name of manual.
-MODES = ("manual", "default", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions")
 
 
 def config_dir():
@@ -36,7 +34,7 @@ class Claude(Process):
     app = "claude-code"        # OSC 7501 app=: Herdr's sounds, icon and status for Claude
     name = "Claude"
     program = "claude"
-    modes = ("manual", "acceptEdits", "auto", "plan")   # what /mode offers
+    modes = ("manual", "acceptEdits", "auto", "plan")   # the --permission-mode choices /mode offers
     quiet_modes = ("manual", "default")
     commands = "/model, /compact, /cost, /effort and the rest that work headlessly"
 
@@ -131,7 +129,7 @@ class Claude(Process):
     def set_mode(self, mode):
         """Changes the permission mode of the running session, and of the
         next start."""
-        if mode not in MODES:
+        if mode not in self.modes:
             return False
         self.mode = mode
         return not self.alive() or self.ask({"subtype": "set_permission_mode", "mode": mode})
