@@ -134,6 +134,8 @@ export default class Margin extends View {
     this.editing = false;
     this.showResolved = false;
     this.bh = []; this.ch = {}; this.expanded = new Set(); this.more = new Set();
+    this.full = {};                // a long answer's whole height, measured even while folded
+    this.cardTop = {};             // where each card sat in the last frame
     this.images = new Map();       // absolute path -> { file, w, h } copied where Herdr can draw it
     this.cursor = 0;               // the block the keyboard is on
     this.folds = new Set();        // folded headings, by headingKeys()
@@ -1508,6 +1510,7 @@ export default class Margin extends View {
     if (items.length) pos[0] = Math.max(0, pos[0]);
     for (let i = 1; i < items.length; i++) pos[i] = Math.max(pos[i], pos[i - 1] + h(items[i - 1]));
     let bottom = items.length ? pos.at(-1) + h(items.at(-1)) : 0;
+    this.cardTop = Object.fromEntries(items.map((it, i) => [it.key, pos[i]]));
     this.revealCard(items[focus], pos[focus], h, tops);
     if (!items.length && !this.data.comments.length && !this.sel && !this.hints) {
       // First visit: the empty margin says how to start, then never again.
@@ -1571,6 +1574,8 @@ export default class Margin extends View {
     const sig = `${it.key}:${Math.round(h(it))}`;
     const now = Math.abs(this.scroll.offset().y), off = this.landing ?? now;
     this.landing = null;
+    // Show more / Show less keeps the view where it is.
+    if (this.stay?.id === it.key && Date.now() < this.stay.until) { this.revealed = sig; return; }
     if (sig === this.revealed) return;
     const vh = this.scroll.viewport_size().height;
     const bTop = tops[it.block] ?? 0, bBottom = bTop + (this.bh[it.block] ?? 0);
@@ -1700,8 +1705,16 @@ export default class Margin extends View {
     // A long answer shows its first lines and "Show more", so one card
     // doesn't push the other threads far down the gutter.
     const long = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER && !this.more.has(`${c.id}-${i}`);
+    // The card's new height is known before the frame (the answer's whole
+    // height is measured even while folded), so the cards below move in the
+    // same frame instead of one frame later, and the view stays put.
     const more = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER ? link(`more-${c.id}-${i}`, long(m, i) ? "Show more" : "Show less", () => {
-      const k = `${c.id}-${i}`; if (this.more.has(k)) this.more.delete(k); else this.more.add(k); }, t.muted) : null;
+      const k = `${c.id}-${i}`, grow = Math.max(0, (this.full[k] ?? LONG_HEIGHT) - LONG_HEIGHT), open = !this.more.has(k);
+      if (open) this.more.add(k); else this.more.delete(k);
+      if (this.ch[c.id] !== undefined) this.ch[c.id] += open ? grow : -grow;
+      // Show less from far down the answer: back to its passage, not an empty gutter.
+      if (!open && (this.cardTop[c.id] ?? 0) < Math.abs(this.scroll.offset().y)) this.scroll.scroll_to_item(this.blockAt(c.start));
+      this.stay = { id: c.id, until: Date.now() + 500 }; }, t.muted) : null;
     // Your answer to the agent's question: one quiet line in the thread.
     const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(13)
       .child(div().flex_none().text_size(12).text_color(t.dim).child("You picked"))
@@ -1712,7 +1725,9 @@ export default class Margin extends View {
         .when(long(m, i), (el) => el.max_h(LONG_HEIGHT).overflow_hidden())
         // Markdown draws in the theme's foreground whatever colour it is given, so at rest it fades instead.
         .when(fromAgent(m) && !active, (el) => el.opacity(0.62))
-        .child(fromAgent(m) ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))
+        .child(!fromAgent(m) ? m.text : m.text.length <= LONG_ANSWER ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false)
+          : div().id(`full-${c.id}-${i}`).flex_none().on_size_change((size, _cx) => { this.full[`${c.id}-${i}`] = size.height / (Number(settings()?.zoom ?? 1) || 1); })
+            .child(TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false))))
       .when(Boolean(m.images?.length), (el) => el.child(div().pt(4).child(this.thumbs(`${c.id}-${i}`, m.images, t))))
       .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
       .when(Boolean(m.edits), (el) => el.child(div().id(`chg-${c.id}-${i}`).pt(3).text_size(12).text_color(t.dim)
