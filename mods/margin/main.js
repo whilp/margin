@@ -102,7 +102,12 @@ function hintLabels(n, skip) {
 const lineOf = (src, at) => src.slice(0, at).split("\n").length;
 const oneLine = (s, n) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
 const sidecarOf = (file) => file.replace(/([^/]+)$/, ".$1.comments.json");
-const parse = (raw) => { try { const d = JSON.parse(raw); return { version: 1, comments: [], ...d }; } catch { return { version: 1, comments: [] }; } };
+// The threads file; null when it is there but unreadable, so nothing
+// overwrites threads someone could still recover.
+const parse = (raw) => {
+  if (!raw?.trim()) return { version: 1, comments: [] };
+  try { const d = JSON.parse(raw); return Array.isArray(d.comments) ? { version: 1, ...d } : null; } catch { return null; }
+};
 
 // Keeps each comment on its passage as the text moves: the exact quote
 // nearest its last place, or detached when the quote is gone.
@@ -134,36 +139,6 @@ function claudePrompt(file, script) {
   ].join("\n");
 }
 
-// The answer to one margin message: the text Claude ended its turn with,
-// and the new text of each edit it made to the document on the way.
-function turnAnswer(entries, asked, file) {
-  const prompt = (e) => e.type === "user" && !e.isSidechain && (typeof e.message?.content === "string"
-    ? e.message.content : (e.message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join(""));
-  let at = -1;
-  for (let i = entries.length - 1; i >= 0 && at < 0; i--) { const p = prompt(entries[i]); if (p && p.includes(asked.slice(0, 80))) at = i; }
-  if (at < 0) return null;
-  let text = [], edits = [], ended = false;
-  for (let i = at + 1; i < entries.length; i++) {
-    const e = entries[i];
-    if (prompt(e)) { ended = true; break; }
-    if (e.type === "system" && !e.isSidechain) ended = true;
-    if (e.type !== "assistant" || e.isSidechain) continue;
-    for (const b of e.message?.content ?? []) {
-      if (b.type === "text" && b.text.trim()) text.push(b.text.trim());
-      if (b.type === "tool_use") {
-        text = [];
-        const inp = b.input ?? {};
-        if (inp.file_path === file) {
-          if (typeof inp.new_string === "string") edits.push(inp.new_string.trim());
-          for (const m of inp.edits ?? []) if (typeof m.new_string === "string") edits.push(m.new_string.trim());
-        }
-      }
-    }
-  }
-  if (!text.length) return null;
-  return { text: text.join("\n\n"), edits: edits.filter((x) => x.length > 2), ended };
-}
-
 // One key, one verb. Movement is j/k and the arrows; selection grows from a
 // sentence; c comments; / finds and selects; ] and [ walk the threads.
 const KEYS = {
@@ -193,10 +168,10 @@ const KEYS = {
   "n": (v) => v.findFrom((v.sel?.start ?? 0) + 1, 1), "shift-n": (v) => v.findFrom((v.sel?.start ?? 1) - 1, -1),
   "]": (v) => v.thread(1), "[": (v) => v.thread(-1),
   "o": (v) => { const c = v.current(); if (c) v.open = v.open === c.id ? null : c.id; },
-  "r": (v) => { const c = v.current(); if (c && c.status !== "resolved") { v.open = c.id; v.replyTo = c.id; v.sel = null; v.composing = false; v.reply.focus(); } },
+  "r": (v) => { const c = v.current(); if (c) v.startReply(c.id); },
   "x": (v, cx) => { const c = v.current(); if (c) v.resolve(c.id, c.status !== "resolved", cx); },
   "e": (v, cx) => v.edit(true, cx),
-  "t": (v) => v.toggleTerminal(),
+  "t": (v, cx) => v.toggleTerminal(cx),
   "?": (v) => { v.help = !v.help; }, "shift-/": (v) => { v.help = !v.help; },
 };
 
@@ -269,11 +244,18 @@ export default class Margin extends View {
     cx.spawn(async (cx) => {
       const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]);
       this.setSource(src, cx);
-      this.sideRaw = raw;
-      this.data = parse(raw ?? "");
-      this.reanchor();
+      this.readThreads(raw);
       cx.notify();
     });
+  }
+
+  readThreads(raw) {
+    this.sideRaw = raw;
+    const data = parse(raw);
+    if (!data) { this.banner = `${this.side.split("/").pop()} isn't valid JSON; fix it and Margin will pick it up.`; return; }
+    if (this.banner?.includes("valid JSON")) this.banner = null;
+    this.data = this.adopt(data);
+    this.reanchor();
   }
 
   setSource(src, cx) {
@@ -285,7 +267,11 @@ export default class Margin extends View {
     this.blocks = splitBlocks(src);
     if (prev !== null && this.remap(prev, src)) this.persistAnchors = true;
     this.reanchor();
-    if (this.editing && this.editor && !this.dirty && this.editor.value() !== src) this.editor.set_value(src);
+    if (this.editing && this.editor) {
+      // Someone else (usually Claude) changed the file under the editor.
+      if (!this.dirty) { this.base = src; if (this.editor.value() !== src) this.editor.set_value(src); }
+      else if (src !== this.base) { this.conflict = true; this.banner = "The file changed on disk while you were editing."; }
+    }
   }
 
   // When a passage is rewritten in place (Claude acting on its comment),
@@ -298,7 +284,7 @@ export default class Margin extends View {
     const oldEnd = prev.length - q, newEnd = next.length - q, delta = next.length - prev.length;
     let moved = false;
     for (const c of this.data.comments) {
-      if (next.slice(c.start, c.end) === c.quote) continue;
+      if (next.includes(c.quote)) continue;   // still there: anchor() finds it
       if (c.end <= p) continue;
       if (c.start >= oldEnd) { c.start += delta; c.end += delta; moved = true; continue; }
       const start = Math.min(c.start, p), end = c.end >= oldEnd ? c.end + delta : newEnd;
@@ -326,10 +312,10 @@ export default class Margin extends View {
         let paths;
         try { paths = await watchFolder(this.dir); } catch { paths = null; }
         if (paths === null) { await new Promise((r) => cx.timer.after(2000, r)); paths = [this.file, this.side]; }
-        if (!paths.some((p) => p === this.file || p === this.side || p === this.dir)) continue;
-        const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]);
+        if (!paths?.some((p) => p === this.file || p === this.side || p === this.dir)) continue;
+        const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]).catch(() => [this.src, this.sideRaw]);
         this.setSource(src, cx);
-        if (raw !== this.sideRaw) { this.sideRaw = raw; this.data = this.adopt(parse(raw ?? "")); this.reanchor(); }
+        if (raw !== this.sideRaw) this.readThreads(raw);
         cx.notify();
       }
     });
@@ -339,7 +325,8 @@ export default class Margin extends View {
   async mutate(fn) {
     for (let i = 0; i < 4; i++) {
       const raw = await readTextFile(this.side);
-      const data = parse(raw ?? "");
+      const data = parse(raw);
+      if (!data) { this.readThreads(raw); return false; }
       this.adopt(data);
       fn(data);
       if (this.src !== null) for (const c of data.comments) { anchor(this.src, c); delete c.detached; }
@@ -379,27 +366,41 @@ export default class Margin extends View {
     return panes().find((p) => p.tab === me.tab && p.terminal && (CLAUDE.has(p.app) || p.program?.key === "claude")) ?? null;
   }
 
-  startClaude() {
+  // pane.split has no folder: start Claude beside the document. A session
+  // whose transcript exists resumes, so the conversation survives restarts;
+  // a new one gets an id we choose, which names its transcript.
+  startClaude(cx) {
     const me = this.self();
-    if (!me) return;
-    // pane.split has no folder: start Claude beside the document.
-    // A known session resumes, so the conversation survives restarts; a new
-    // one gets an id we choose, which names its transcript.
-    const resume = this.data.session && this.transcriptPath;
-    const session = resume ? this.data.session : randomUUID();
-    const argv = ["sh", "-c", 'cd "$0" && exec claude "$@"', this.dir, "-n", `margin: ${this.name}`,
-      ...(resume ? ["--resume", session] : ["--session-id", session]),
-      "--append-system-prompt", claudePrompt(this.file, this.script),
-      "--allowedTools", `Bash(python3 ${this.script}:*)`];
-    run("pane.split", { pane: me.pane, direction: "down", argv });
+    if (!me || this.starting) return;
+    this.starting = true;
     this.startedAt = Date.now();
-    if (!resume) { this.transcriptPath = null; this.mutate((d) => { d.session = session; }); }
+    cx.spawn(async (cx) => {
+      try {
+        const old = this.data.session && await this.transcript(this.data.session);
+        const session = old ? this.data.session : randomUUID();
+        const argv = ["sh", "-c", 'cd "$0" && exec claude "$@"', this.dir, "-n", `margin: ${this.name}`,
+          ...(old ? ["--resume", session] : ["--session-id", session]),
+          "--append-system-prompt", claudePrompt(this.file, this.script),
+          "--allowedTools", `Bash(python3 ${this.script}:*)`];
+        run("pane.split", { pane: me.pane, direction: "down", argv });
+        this.transcriptPath = old || null;
+        if (!old) await this.mutate((d) => { d.session = session; });
+      } finally {
+        this.starting = false; cx.notify();
+      }
+    });
   }
 
-  toggleTerminal() {
+  // The transcript file Claude Code keeps for a session, if there is one.
+  async transcript(session) {
+    const r = await exec("sh", ["-c", 'ls -t "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | head -1', "margin", session]).catch(() => null);
+    return r?.stdout.trim() || null;
+  }
+
+  toggleTerminal(cx) {
     const me = this.self(), cl = this.claude();
     if (!me) return;
-    if (!cl) { this.startClaude(); return; }
+    if (!cl) { this.startClaude(cx); return; }
     if (me.zoomed) { this.fitTerminal(me); run("pane.zoom", { pane: me.pane }); run("pane.focus", { pane: cl.pane }); }
     else { run("pane.zoom", { pane: me.pane }); run("pane.focus", { pane: me.pane }); }
   }
@@ -437,17 +438,23 @@ export default class Margin extends View {
     if (me.focused && !this.editing && !this.typing.size && !this.handle.is_focused()) this.handle.focus();
     this.wasFocused = me.focused;
     const others = panes().filter((p) => p.tab === me.tab && p.pane !== me.pane);
-    if (!cl && !others.length && !this.autostarted) { this.autostarted = true; this.startClaude(); }
+    if (!cl && !others.length && !this.autostarted) { this.autostarted = true; this.startClaude(cx); }
     if (cl && this.startedAt && !this.tucked) {
       this.tucked = true;
       if (!me.zoomed && cl.status !== "blocked") run("pane.zoom", { pane: me.pane });
     }
-    if (cl && !this.sending && cl.status && cl.status !== "blocked") this.flush(cl, cx);
+    if (cl && cl.pane !== this.clPane) { this.clPane = cl.pane; this.transcriptPath = null; }
+    // One message at a time, and only to a Claude at rest: text typed while
+    // it works lands mid-turn, where its answer can't be told apart.
+    const atRest = cl && (cl.status === "idle" || cl.status === "done");
+    const f = this.inflight;
+    if (f && cl?.status === "working") f.worked = true;
+    if (f && (f.worked ? atRest && !this.data.comments.some((c) => c.status === "sent") : Date.now() - f.at > 45000)) this.inflight = null;
+    if (atRest && !this.sending && !this.inflight && !this.harvesting) this.flush(cl, cx);
     // A turn ended: take Claude's answer from its transcript.
-    const settled = cl && (cl.status === "idle" || cl.status === "done");
-    if (settled && !this.harvesting && this.data.comments.some((c) => c.status === "sent" && c.asked)
+    if (atRest && !this.harvesting && this.data.comments.some((c) => c.status === "sent" && c.asked)
       && Date.now() - (this.harvestedAt ?? 0) > 1200) this.harvest(cx);
-    if (this.editing && this.dirty && Date.now() - this.editedAt > 700) this.save(cx);
+    if (this.editing && this.dirty && !this.saving && !this.conflict && Date.now() - this.editedAt > 700) this.save(cx);
     if (this.persistAnchors && !this.sending) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}); cx.notify(); }); }
   }
 
@@ -455,44 +462,52 @@ export default class Margin extends View {
     const next = this.data.comments.find((c) => c.pending);
     if (!next) return;
     this.sending = true;
+    this.inflight = { id: next.id, at: Date.now(), worked: false };
     cx.spawn(async (cx) => {
-      const msg = next.pending;
-      const r = await hc(["send", cl.terminal, msg]).catch(() => ({ code: 1 }));
-      if (r.code === 0) await this.mutate((d) => { const c = d.comments.find((x) => x.id === next.id); if (c) { c.asked = msg; delete c.pending; c.status = "sent"; c.sent = Date.now(); } });
-      this.sending = false;
-      cx.notify();
+      try {
+        const msg = next.pending;
+        const r = await hc(["send", cl.terminal, msg]).catch(() => ({ code: 1 }));
+        if (r.code !== 0) { this.inflight = null; return; }
+        await this.mutate((d) => { const c = d.comments.find((x) => x.id === next.id); if (c) { c.asked = msg; delete c.pending; c.status = "sent"; c.sent = Date.now(); } });
+      } finally {
+        this.sending = false; cx.notify();
+      }
     });
   }
 
   // Claude Code records every turn in a JSONL transcript. The session id we
   // gave it names the file; for a Claude we didn't start, find the file
   // holding our message.
-  async locate(marker) {
+  async locate(asked) {
     if (this.transcriptPath) return this.transcriptPath;
-    const script = this.data.session
-      ? 'ls -t "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | head -1'
-      : 'grep -lF -- "$2" "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | xargs -r ls -t | head -1';
-    const r = await exec("sh", ["-c", script, "margin", this.data.session ?? "", marker]).catch(() => null);
-    const path = r?.stdout.trim();
-    if (path) this.transcriptPath = path;
-    return path || null;
+    let path = this.data.session ? await this.transcript(this.data.session) : null;
+    if (!path) {
+      const r = await exec("sh", ["-c", 'grep -lF -- "$1" "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | xargs -r ls -t | head -1',
+        "margin", asked.split("]")[0]]).catch(() => null);
+      path = r?.stdout.trim() || null;
+    }
+    this.transcriptPath = path;
+    return path;
   }
 
+  // Transcripts outgrow what a mod can read (an image Claude looks at is
+  // inlined), so margin.py reads them.
   harvest(cx) {
     this.harvesting = true;
+    const f = this.inflight;
     cx.spawn(async (cx) => {
       try {
         const open = this.data.comments.filter((c) => c.status === "sent" && c.asked);
         const path = await this.locate(open[0].asked);
-        const raw = path ? await readTextFile(path) : null;
-        if (!raw) return;
-        const entries = raw.split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
-        const answers = new Map();
-        for (const c of open) { const a = turnAnswer(entries, c.asked, this.file); if (a) answers.set(c.id, a); }
-        if (!answers.size) return;
+        if (!path) return;
+        const asked = Object.fromEntries(open.map((c) => [c.id, c.asked]));
+        const r = await exec("python3", [this.script, "answers", path, this.file, JSON.stringify(asked)], { timeout: 20000 }).catch(() => null);
+        let answers = {};
+        try { answers = JSON.parse(r?.stdout || "{}"); } catch { /* none */ }
+        if (!Object.keys(answers).length) return;
         await this.mutate((d) => {
           for (const c of d.comments) {
-            const a = answers.get(c.id);
+            const a = answers[c.id];
             if (!a || c.status !== "sent") continue;
             const already = c.thread.some((m) => m.who === "claude" && m.at >= (c.sent ?? 0));
             if (!already) c.thread.push({ who: "claude", text: a.text, at: Date.now(), ...(a.edits.length ? { edits: a.edits.length } : {}) });
@@ -501,6 +516,8 @@ export default class Margin extends View {
           }
         });
       } finally {
+        // The turn our message started has ended and been read: the next can go.
+        if (f && f === this.inflight && f.worked) this.inflight = null;
         this.harvesting = false; this.harvestedAt = Date.now(); cx.notify();
       }
     });
@@ -576,6 +593,13 @@ export default class Margin extends View {
     });
   }
 
+  startReply(id) {
+    const c = this.data.comments.find((x) => x.id === id);
+    if (!c || c.status === "resolved" || c.status === "queued" || c.status === "sent") return;
+    this.open = id; this.replyTo = id; this.sel = null; this.composing = false;
+    this.reply.focus();
+  }
+
   resolve(id, resolved, cx) {
     cx.spawn(async (cx) => {
       await this.mutate((d) => { const c = d.comments.find((x) => x.id === id); if (c) { c.status = resolved ? "resolved" : "answered"; delete c.pending; } });
@@ -600,7 +624,8 @@ export default class Margin extends View {
       this.editor = EditorState.new({ language: "markdown", value: this.src, line_numbers: false, folding: false, soft_wrap: true,
         syntax: { heading: "#fafafa", strong: "#fafafa", emphasis: "#d4d4d4", code: "#97c4ff", quote: "#737373",
           list: "#69b1ff", link: "#68cdf2", keyword: "#b969f3", string: "#97c4ff", comment: t.dim, function: "#68cdf2" } });
-      this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.src; this.editedAt = Date.now(); cx.notify(); });
+      this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.base; this.editedAt = Date.now(); cx.notify(); });
+      this.base = this.src;   // what the editor started from: saves expect the file to still say this
       this.editing = true;
       this.sel = null; this.replyTo = null;
       this.editor.focus();
@@ -612,17 +637,20 @@ export default class Margin extends View {
 
   save(cx, then) {
     if (!this.editor) { then?.(); return; }
-    const text = this.editor.value(), was = this.src;
+    const text = this.editor.value(), was = this.base;
     if (text === was) { this.dirty = false; then?.(); cx.notify(); return; }
+    if (this.saving) { cx.timer.after(150, (cx) => this.save(cx, then)); return; }
     this.saving = true;
     cx.spawn(async (cx) => {
       try {
         await writeTextFile(this.file, text, was);
+        this.base = text;
         this.dirty = this.editor ? this.editor.value() !== text : false;
         this.setSource(text, cx);
         this.banner = null;
         then?.();
       } catch {
+        this.conflict = true;
         this.banner = "The file changed on disk while you were editing.";
       }
       this.saving = false;
@@ -633,8 +661,9 @@ export default class Margin extends View {
   discardEdits(cx) {
     cx.spawn(async (cx) => {
       const src = await readTextFile(this.file);
+      this.dirty = false; this.banner = null; this.conflict = false;
       this.src = null; this.setSource(src, cx);
-      this.editor?.set_value(this.src ?? ""); this.dirty = false; this.banner = null;
+      this.base = this.src; this.editor?.set_value(this.src ?? "");
       cx.notify();
     });
   }
@@ -643,7 +672,7 @@ export default class Margin extends View {
     if (c === "focus") this.handle.focus();
     else if (c === "edit") this.edit(!this.editing, cx);
     else if (c === "save") this.save(cx);
-    else if (c === "terminal") this.toggleTerminal();
+    else if (c === "terminal") this.toggleTerminal(cx);
     else if (c === "resolved") this.showResolved = !this.showResolved;
   }
 
@@ -984,19 +1013,21 @@ export default class Margin extends View {
     return h_flex().h(34).flex_none().px(20).gap(6).items_center().text_size(12)
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.name + (this.dirty ? " ·" : "")))
       .child(h_flex().id("claude-state").gap(7).items_center().px(8).py(3).rounded(5).cursor_pointer()
-        .hover((s) => s.bg(t.hover)).on_click(() => cl ? this.toggleTerminal() : this.startClaude())
+        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggleTerminal(cx))
         .child(div().size(7).rounded(4).bg(state[1]).when(st === "working", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1100 })))
         .child(div().text_color(st === "blocked" ? t.blocked : t.muted).child(state[0])))
       .when(open > 0, (el) => el.child(div().px(6).text_color(t.dim).child(`${open} open`)))
       .child(btn("edit", this.editing ? "Done" : "Edit", (cx) => this.edit(!this.editing, cx)))
-      .child(btn("term", me?.zoomed === false && cl ? "Hide terminal" : "Terminal", () => this.toggleTerminal()))
+      .child(btn("term", me?.zoomed === false && cl ? "Hide terminal" : "Terminal", (cx) => this.toggleTerminal(cx)))
       .child(btn("keys", "?", () => { this.help = !this.help; }));
   }
 
   bannerRow(t) {
     return h_flex().flex_none().mx(20).mb(6).px(12).py(7).gap(10).rounded(6).bg(t.raised).text_size(12.5).items_center()
       .child(div().flex_1().text_color(t.blocked).child(this.banner))
-      .when(this.editing, (el) => el.child(div().id("discard").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.discardEdits(cx)).child("Reload from disk")))
+      .when(this.editing && Boolean(this.conflict), (el) => el
+        .child(div().id("discard").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.discardEdits(cx)).child("Take theirs"))
+        .child(div().id("keep").cursor_pointer().text_color(t.accent).on_click((_e, cx) => { this.base = this.src; this.conflict = false; this.banner = null; this.save(cx); }).child("Keep mine")))
       .child(div().id("dismiss").cursor_pointer().text_color(t.dim).on_click((_e, cx) => { this.banner = null; cx.notify(); }).child("×"));
   }
 
@@ -1200,8 +1231,8 @@ export default class Margin extends View {
         .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.background).text_size(13).text_color(t.foreground))
         .child(h_flex().gap(10).text_size(11).text_color(t.dim).child(div().flex_1().child("⏎ send · esc"))
           .child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.accent)))))
-      .when(!replying && !waiting, (el) => el.child(h_flex().pt(8).gap(12).text_size(11.5)
-        .when(c.status !== "resolved", (r) => r.child(link(`reply-${c.id}`, "Reply", () => { this.replyTo = c.id; this.sel = null; this.reply.focus(); })))
+      .when(!replying, (el) => el.child(h_flex().pt(8).gap(12).text_size(11.5)
+        .when(c.status !== "resolved" && !waiting, (r) => r.child(link(`reply-${c.id}`, "Reply", () => this.startReply(c.id))))
         .child(link(`res-${c.id}`, c.status === "resolved" ? "Reopen" : "Resolve", (cx) => this.resolve(c.id, c.status !== "resolved", cx)))
         .when(this.open === c.id, (r) => r.child(div().flex_1()).child(link(`fold-${c.id}`, "Fold", () => { this.open = null; })))));
   }
