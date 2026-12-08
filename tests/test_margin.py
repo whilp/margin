@@ -128,6 +128,9 @@ class AgentReplies(unittest.TestCase):
         self.assertEqual(got, {"c1": ("sent", 0), "c2": ("resolved", 1)})
 
 
+    def test_next_id_counts_only_c_ids(self):
+        self.assertEqual(margin.next_id({"comments": [{"id": "c2x"}, {"id": "r9"}, {"id": "c²"}, {"id": "c3"}]}), "c4")
+
     def test_an_agent_resolve_keeps_resend_for_a_reopen(self):
         d = tempfile.mkdtemp()
         doc = os.path.join(d, "doc.md")

@@ -230,6 +230,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   }
   const id = addComment(d, { quote: "q", start: 0, end: 1, point: { x: 0.12345, y: 0.5 } }, "why?", ask, 7);
   const c = d.comments[0];
+  eq("next id: only ids shaped c<n> count, as in margin.py", nextId({ comments: [{ id: "c2x" }, { id: "r9" }, { id: "c3" }] }), "c4");
   eq("add: next id, queued with its ask, point rounded", [id, c.status, c.ask, c.point, nextId(d)], ["c1", "queued", { kind: "comment", id: "c1" }, { x: 0.123, y: 0.5 }, "c2"]);
   eq("reply: refused while queued (it would replace that ask), sent or resolved",
     ["queued", "sent", "resolved"].map((st) => { c.status = st; return queueReply(d, "c1", "more", ask); }), [false, false, false]);

@@ -29,7 +29,8 @@ export const parse = (raw) => {
 // takes queued ones and ends them.
 
 // The next free comment id: c<n>, one past the highest.
-export const nextId = (data) => `c${1 + Math.max(0, ...data.comments.map((c) => parseInt(c.id.slice(1), 10) || 0))}`;
+// The next free id, c<n>; ids of another shape don't count (as margin.py next_id).
+export const nextId = (data) => `c${1 + Math.max(0, ...data.comments.map((c) => +(/^c([0-9]+)$/.exec(c.id)?.[1] ?? 0)))}`;
 
 // A comment queues ASK: an earlier turn's id and words go, so a late end of
 // that turn can't land on it. So does any batch: it goes again on its own.

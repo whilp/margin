@@ -48,8 +48,11 @@ class Threads:
             return None
 
     def flush(self):
-        """Writes the turn ends that failed to write before."""
-        self.unwritten = [fn for fn in self.unwritten if self.change(fn, warn=False) is None]
+        """Writes the turn ends that failed to write before, once the file
+        reads again (read() is cached: a broken file costs nothing here,
+        where each try would wait out update's retries every pump)."""
+        if self.unwritten and self.read() is not None:
+            self.unwritten = [fn for fn in self.unwritten if self.change(fn, warn=False) is None]
 
     def quote(self, cid):
         """Comment CID's passage, or None."""
@@ -57,8 +60,8 @@ class Threads:
         return next((c.get("quote") for c in d["comments"] if c.get("id") == cid), None) if d else None
 
     def next_queued(self):
-        d = self.read()
-        return next((c for c in d["comments"] if c.get("status") == "queued" and c.get("ask")), None) if d else None
+        """The oldest queued comment, or None."""
+        return (self.next_batch() or [None])[0]
 
     def next_batch(self):
         """The comments the next turn carries: the oldest queued one, and
@@ -137,8 +140,7 @@ class Threads:
         """The conversation id backend KEY keeps for this document. Each
         backend has its own: ids mean nothing to another agent. (The
         top-level session of older files was Claude's.)"""
-        d = self.read() or {}
-        return (d.get("sessions") or {}).get(key) or (d.get("session") if key == "claude" else None)
+        return saved_session(self.read() or {}, key)
 
     def session_or_new(self, key, make):
         """Backend KEY's conversation for this document, or a new one from
@@ -147,7 +149,7 @@ class Threads:
         the saved conversation to a new one."""
         got = {}
         def go(d):
-            got["s"] = (d.get("sessions") or {}).get(key) or (d.get("session") if key == "claude" else None)
+            got["s"] = saved_session(d, key)
             if got["s"]:
                 return False
             got["s"] = make()
@@ -184,6 +186,12 @@ class Threads:
             return out
         self.change(go, retry=True)      # applying twice changes nothing, so a failed write can wait
         return why[0] if why else None
+
+
+def saved_session(d, key):
+    """Backend KEY's conversation in the threads D (the top-level session
+    of older files was Claude's)."""
+    return (d.get("sessions") or {}).get(key) or (d.get("session") if key == "claude" else None)
 
 
 SYNC = ("thread", "message", "resolve", "reopen")
@@ -339,9 +347,10 @@ def end(c, status):
 
 def touches(c, old):
     """An edit that replaced OLD changed comment C's passage: one holds the
-    other, or they overlap at an end by 3 characters or more."""
+    other, or they overlap at an end, by 3 characters or more (a 1-letter
+    quote is in almost any edit)."""
     q = (c.get("quote") or (c.get("asked") or {}).get("quote") or "").strip()
     old = (old or "").strip()
     if not (q and old):
         return False
-    return q in old or old in q or any(old.endswith(q[:k]) or q.endswith(old[:k]) for k in range(3, min(len(q), len(old)) + 1))
+    return (len(q) >= 3 and q in old) or (len(old) >= 3 and old in q) or any(old.endswith(q[:k]) or q.endswith(old[:k]) for k in range(3, min(len(q), len(old)) + 1))

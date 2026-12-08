@@ -345,7 +345,9 @@ def resolve_comment(c):
 
 
 def next_id(data):
-    return "c" + str(1 + max([int(c["id"][1:]) for c in data["comments"] if c["id"][1:].isdigit()] or [0]))
+    """The next free id, c<n>; ids of another shape don't count (as protocol.js nextId)."""
+    ns = [re.fullmatch(r"c([0-9]+)", str(c.get("id"))) for c in data["comments"]]
+    return "c" + str(1 + max([int(m[1]) for m in ns if m] or [0]))
 
 
 def command(doc, argv, name=None):
