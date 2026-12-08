@@ -167,7 +167,7 @@ def inline(s):
     return re.sub(r"\x00(\d+)\x00", lambda m: codes[int(m.group(1))], s)
 
 
-TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+TABLE_RULE = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|\s*$")
 
 
 def _cells_of(row):
@@ -179,17 +179,30 @@ def _cells_of(row):
     return [c.strip() for c in re.split(r"(?<!\\)\|", row)]
 
 
+def align(s, width, how):
+    """S padded to WIDTH cells: left, right or centre."""
+    gap = max(0, width - cells(s))
+    if how == "right":
+        return " " * gap + s
+    if how == "center":
+        return " " * (gap // 2) + s + " " * (gap - gap // 2)
+    return s + " " * gap
+
+
 def table(rows, width):
     head, body = _cells_of(rows[0]), [_cells_of(r) for r in rows[2:]]
     n = len(head)
     body = [(r + [""] * n)[:n] for r in body]
+    rule = (_cells_of(rows[1]) + ["-"] * n)[:n]
+    how = ["center" if r.startswith(":") and r.endswith(":") else "right" if r.endswith(":") else "left" for r in rule]
     styled = [[inline(c) for c in head]] + [[inline(c) for c in r] for r in body]
     ws = [max(cells(r[i]) for r in styled) for i in range(n)]
     if sum(ws) + 3 * (n - 1) <= width:
-        out = [" │ ".join(f"{BOLD}{pad(c, ws[i])}{RESET}" for i, c in enumerate(styled[0])),
+        sep = f" {GREY}│{RESET} "
+        out = [sep.join(f"{BOLD}{align(c, ws[i], how[i])}{RESET}" for i, c in enumerate(styled[0])).rstrip(),
                f"{GREY}" + "─┼─".join("─" * w for w in ws) + RESET]
-        out += [" │ ".join(pad(c, ws[i]) for i, c in enumerate(r)).rstrip() for r in styled[1:]]
-        return [l.replace(" │ ", f" {GREY}│{RESET} ") for l in out]
+        out += [sep.join(align(c, ws[i], how[i]) for i, c in enumerate(r)).rstrip() for r in styled[1:]]
+        return out
     # Too wide: one record per row, "header: value" wrapped.
     out = []
     for r in styled[1:]:

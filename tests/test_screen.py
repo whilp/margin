@@ -70,6 +70,10 @@ class Markdown(unittest.TestCase):
         self.assertTrue(all(cells(r) <= 20 for r in narrow))
         self.assertTrue(narrow[0].startswith("name: x"))
 
+    def test_table_aligns_as_the_rule_asks(self):
+        md = "| item | n | mid |\n|:--|--:|:-:|\n| apple | 3 | x |\n| fig | 120 | yyy |"
+        self.assertEqual([bare(r) for r in markdown(md, 40)][2:], ["apple │   3 │  x", "fig   │ 120 │ yyy"])
+
     def test_unclosed_fence_streams_as_code(self):
         self.assertEqual(bare(markdown("```\nhalf", 20)[-1]), "│ half")
 
