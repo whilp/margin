@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
@@ -115,6 +116,13 @@ class AgentReplies(unittest.TestCase):
 
 
 class Images(unittest.TestCase):
+    def test_no_clipboard_reader_is_not_an_empty_clipboard(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}
+        with unittest.mock.patch.dict(os.environ, env, clear=True), \
+                unittest.mock.patch.object(margin.shutil, "which", return_value=None), \
+                unittest.mock.patch.object(margin.sys, "platform", "linux"):
+            self.assertIsNone(margin.clipboard_png())      # nothing can read it, unlike b"" (no image)
+
     def test_png_and_svg_sizes(self):
         d = tempfile.mkdtemp()
         png = os.path.join(d, "a.png")

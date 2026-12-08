@@ -912,14 +912,21 @@ export default class Margin extends View {
 
   // The clipboard held something that isn't text: attach it to BOX.
   pasteImage(box, cx) {
-    cx.spawn(async (cx) => { const im = await this.keepImage(["paste"], this.imageDir, "c"); if (im) this.attach[box].push(im); cx.notify(); });
+    cx.spawn(async (cx) => { const im = await this.keepImage(["paste"], this.imageDir, "c"); if (im) this.attachTo(box, im); cx.notify(); });
   }
+
+  // The same picture twice (files are named by content) is attached once.
+  attachTo(box, im) { if (!this.attach[box].some((x) => x.path === im.path)) this.attach[box].push(im); }
 
   // ⌘V on the document: an image starts a comment with it on the selection.
   docPaste(cx) {
     if (cx.read_from_clipboard?.() !== undefined) return;
-    this.compose();
-    this.pasteImage("draft", cx);
+    // The comment box opens only once there is a picture to put in it.
+    cx.spawn(async (cx) => {
+      const im = await this.keepImage(["paste"], this.imageDir, "c");
+      if (im) { if (!this.composing) this.compose(); this.attachTo("draft", im); }
+      cx.notify();
+    });
   }
 
   // Files dropped on Margin: into the doc while editing, else onto the open box
@@ -929,7 +936,7 @@ export default class Margin extends View {
     if (!this.replyTo && !this.composing) this.compose();
     const box = this.replyTo ? "reply" : "draft";
     cx.spawn(async (cx) => {
-      for (const p of paths) { const im = await this.keepImage(["attach", p], this.imageDir, "c"); if (im) this.attach[box].push(im); }
+      for (const p of paths) { const im = await this.keepImage(["attach", p], this.imageDir, "c"); if (im) this.attachTo(box, im); }
       cx.notify();
     });
   }

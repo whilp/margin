@@ -236,8 +236,9 @@ def keep(data, ext, dest, stem):
 
 
 def clipboard_png():
-    """The clipboard's image as PNG bytes, or None. macOS through osascript
-    (no install), Wayland through wl-paste, X11 through xclip."""
+    """The clipboard's image as PNG bytes, b"" when it holds none, or None
+    when nothing here can read it. macOS through osascript (no install),
+    Wayland through wl-paste, X11 through xclip, else GTK."""
     import subprocess
     def run(*cmd):
         try:
@@ -253,16 +254,38 @@ def clipboard_png():
                      "-e", "on error", "-e", "close access f", "-e", "error number -1", "-e", "end try",
                      "-e", "close access f")
             if ok is None or not os.path.getsize(out):
-                return None
+                return b""                    # osascript is always there: no image
             with open(out, "rb") as f:
                 return f.read()
     if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
         types = (run("wl-paste", "--list-types") or b"").decode(errors="replace").split()
-        return run("wl-paste", "--no-newline", "--type", "image/png") if "image/png" in types else None
+        return run("wl-paste", "--no-newline", "--type", "image/png") if "image/png" in types else b""
     if shutil.which("xclip"):
         types = (run("xclip", "-selection", "clipboard", "-t", "TARGETS", "-o") or b"").decode(errors="replace").split()
-        return run("xclip", "-selection", "clipboard", "-t", "image/png", "-o") if "image/png" in types else None
-    return None
+        return run("xclip", "-selection", "clipboard", "-t", "image/png", "-o") if "image/png" in types else b""
+    return gtk_clipboard_png()
+
+
+def gtk_clipboard_png():
+    """The clipboard's image through GTK, which most Linux desktops ship
+    (python3-gi), for when neither xclip nor wl-paste is installed. None
+    without GTK or a display, or when the clipboard holds no image."""
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return None
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        gi.require_version("Gdk", "3.0")
+        from gi.repository import Gdk, Gtk
+        if not Gtk.init_check([])[0]:
+            return None
+        pb = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).wait_for_image()
+        if pb is None:
+            return b""
+        ok, data = pb.save_to_bufferv("png", [], [])
+        return bytes(data) if ok else None
+    except Exception:
+        return None
 
 
 def main(argv):
@@ -275,8 +298,8 @@ def main(argv):
     elif cmd == "paste" and len(rest) == 1:
         data = clipboard_png()
         if not data or not data.startswith(b"\x89PNG"):
-            print("The clipboard holds no image" + ("" if data is not None or sys.platform == "darwin"
-                  or shutil.which("xclip") or shutil.which("wl-paste") else " (install xclip or wl-clipboard)"), file=sys.stderr)
+            print("The clipboard holds no image" if data is not None else
+                  "Margin can't read images from the clipboard here: install xclip (X11) or wl-clipboard (Wayland)", file=sys.stderr)
             return 1
         keep(data, ".png", doc, rest[0])
     elif cmd == "attach" and len(rest) == 2:
