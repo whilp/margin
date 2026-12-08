@@ -29,9 +29,13 @@ Everything works from the keyboard; the mouse does the same things.
 
 | Keys | Does |
 |---|---|
-| `j` `k` `↑` `↓` | move between blocks (a faint rule marks where you are) |
-| `space` `⇧space` (`ctrl-d` `ctrl-u`) | page down, up |
-| `g` `G` | top, end |
+| `j` `k` `↑` `↓` (`ctrl-n` `ctrl-p`) | move between blocks (a faint rule marks where you are) |
+| `space` `⇧space` (`ctrl-d` `ctrl-u`, `ctrl-v` `alt-v`) | page down, up |
+| `g` `G` (`alt-<` `alt->`) | top, end |
+| `f`, a letter, a label | jump: words on screen starting with that letter get one-key labels; the label selects the word |
+| `⇧f`, a letter, a label | stretch the selection to that word |
+| `w` `b` (`alt-f` `alt-b`) | select the next, previous word |
+| `+` `-` | grow the selection to the sentence, then the block; walk it back |
 | `v`, then `h` `l` / `←` `→` | select a sentence, move to the previous or next one |
 | `⇧←` `⇧→` (`alt-⇧←` `alt-⇧→`) | shrink or grow the selection's end (start) by a word |
 | `⇧v` | select the whole block |
@@ -43,7 +47,7 @@ Everything works from the keyboard; the mouse does the same things.
 | `t` (ctrl-`) | show or hide Claude's terminal |
 | `?` | this list; `esc` cancels anything |
 
-With the mouse: select rendered text to comment, click a folded thread to
+With the mouse: select rendered text to comment (it snaps to whole words), click a folded thread to
 open it, hover a thread to see the passage and the text Claude changed.
 
 ## How it fits together

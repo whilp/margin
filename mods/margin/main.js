@@ -971,7 +971,7 @@ export default class Margin extends View {
     if (items.length) pos[0] = Math.max(0, pos[0]);
     for (let i = 1; i < items.length; i++) pos[i] = Math.max(pos[i], pos[i - 1] + h(items[i - 1]));
     let bottom = items.length ? pos.at(-1) + h(items.at(-1)) : 0;
-    if (!items.length && !this.data.comments.length) {
+    if (!items.length && !this.data.comments.length && !this.sel && !this.hints) {
       // First visit: the empty margin says how to start, then never again.
       items.push({ key: "hint", el: () => v_flex().gap(4).px(12).py(2).border_l(2).border_color(t.border).text_size(12).text_color(t.dim)
         .child(div().child("Select text to comment, or press f and a word's first letter."))
