@@ -17,7 +17,10 @@ Calls the driver makes:
   send(msg) -> bool             one message, bound to a turn id the driver made:
                                   {turn, text}  typed by the person
                                   {turn, ask}   a margin comment, as data (below)
-                                The backend words an ask itself (asks.py).
+                                  {turn, asks}  comments the person sent together, as
+                                                one message; the agent answers each in its
+                                                thread (margin.py reply)
+                                The backend words an ask itself (asks.wording).
   interrupt()                   stop the turn
   answer(request, decision, message=None, answers=None)
                                 a permission request: allow / always / deny;

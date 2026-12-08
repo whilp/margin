@@ -20,7 +20,7 @@ import os
 import re
 import uuid
 
-from asks import question_title, render, short, system_prompt, unrender
+from asks import question_title, render, short, system_prompt, unrender, unrender_all, wording  # noqa: F401 (render, unrender: tests import them here)
 from backend import Process, margin_title
 
 EDIT_TOOLS = ("Edit", "MultiEdit", "Write")
@@ -163,7 +163,7 @@ class Claude(Process):
 
     def send(self, msg):
         """MSG: {turn, text} typed by the person, or {turn, ask} from the margin."""
-        text = render(msg["ask"]) if msg.get("ask") else msg.get("text", "")
+        text = wording(msg)
         ok = self.write({"type": "user", "uuid": msg["turn"], "session_id": "", "parent_tool_use_id": None,
                          "message": {"role": "user", "content": text}})
         if ok:
@@ -302,7 +302,7 @@ class Claude(Process):
                         if words.startswith("[Request interrupted"):
                             out.append({"kind": "notice", "text": "Interrupted."})
                         elif words and not words.startswith("<"):
-                            out.append(unrender(words))
+                            out.extend(unrender_all(words))
                         if isinstance(content, str):
                             continue
                     e = {k: v for k, v in e.items() if k not in ("parent_tool_use_id", "isReplay")}

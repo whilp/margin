@@ -47,7 +47,9 @@ A comment:
     the mod queues it when they send it, or removes it when they discard it.
     Until then the person may edit its messages or add more; its ask's
     `text` is all of them, joined by blank lines.
-  - `queued`: waiting for the driver. Has `ask`.
+  - `queued`: waiting for the driver. Has `ask`, and `batch` when the
+    person sent it with other drafts (the mod gives them one id, `b<ms>`).
+    The driver takes a batch together, as one turn.
   - `sent`: the driver gave it to the agent. Has `asked` (the ask), `turn`
     (the turn id), `sent` (ms) and `backend` (the key of the backend it
     went to: after a crash only that one is asked how the turn ended).
@@ -57,6 +59,16 @@ A comment:
     which copies `asked` back to `ask` and sets `queued`.
   - `resolved`: closed. A turn that ends after this leaves it resolved.
     `was` keeps an `interrupted` or `error` status it had, for a reopen.
+- A batch in flight: every comment in it is `sent` with the same `turn`.
+  The agent answers each thread with `margin.py reply` during the turn. At
+  the turn's end, a comment it answered is `answered` whatever ended the
+  turn (its reply stays the last message, with `edits` added); one it did
+  not answer gets the turn's final message (done) or is `interrupted` or
+  `error`. Each edit goes to the comment whose passage it changed (one
+  holds the other, or they overlap), else to the batch's first comment.
+  An agent's question during the turn is answered in the first comment's
+  thread. Resolving one comment of a batch leaves the turn running for the
+  others; queueing it again (Resend, a reply) drops its `batch`.
 - `seen`: true once the person opened a thread the agent started; until
   then the mod marks it unread. The mod writes it.
 - `follow`: the new text of each edit the turn made to the document, so
@@ -108,7 +120,9 @@ removed when the driver stops cleanly:
   agent can't start, or the driver crashed; see `error`; a `retry` in the
   inbox tries again), `tui` (the agent's own screen has the pane).
 - `comment`, `activity`: the comment the running turn answers (null for a
-  typed message), and what it is doing.
+  typed message; a batch's first comment), and what it is doing.
+  `comments`: every comment the running turn answers (more than one for a
+  batch; empty for a typed message).
 - `permissions`: every request waiting, oldest first:
   `{id, title, tool, always, preview, questions}`. `preview` and
   `questions` are as in `backend.py`.

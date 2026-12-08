@@ -32,10 +32,10 @@ export const parse = (raw) => {
 export const nextId = (data) => `c${1 + Math.max(0, ...data.comments.map((c) => parseInt(c.id.slice(1), 10) || 0))}`;
 
 // A comment queues ASK: an earlier turn's id and words go, so a late end of
-// that turn can't land on it.
+// that turn can't land on it. So does any batch: it goes again on its own.
 function queue(c, ask) {
   c.ask = ask; c.status = "queued";
-  for (const k of ["turn", "asked", "sent", "error", "changed"]) delete c[k];
+  for (const k of ["turn", "asked", "sent", "error", "changed", "batch"]) delete c[k];
 }
 
 // A message from the person; IMAGES ([{path, w, h}]) are pictures they
@@ -59,14 +59,24 @@ export function addComment(data, sel, text, ask, now = Date.now(), images = []) 
   return c.id;
 }
 
-// Drafts: IDS (default: every draft) queue, oldest first, so the driver
-// sends them one after another. Returns how many it queued.
+// Drafts: IDS (default: every draft) queue, oldest first. Two or more
+// share a batch id, so the driver sends them to the agent as one turn: it
+// reads them together and answers each in its own thread. Returns how
+// many it queued.
 export const drafts = (data) => data.comments.filter((c) => c.status === "draft");
-export function sendDrafts(data, ask, ids = null) {
+export function sendDrafts(data, ask, ids = null, now = Date.now()) {
   const go = drafts(data).filter((c) => !ids || ids.includes(c.id)).sort((p, q) => (p.created ?? 0) - (q.created ?? 0));
-  for (const c of go) queue(c, ask(c, draftAsk(c)));
+  for (const c of go) {
+    queue(c, ask(c, draftAsk(c)));
+    if (go.length > 1) c.batch = `b${now}`;
+  }
   return go.length;
 }
+
+// The comments sent with C in one turn (C among them), oldest first: more
+// than one while a batch is in flight.
+export const batchOf = (data, c) =>
+  c?.status === "sent" && c.turn ? data.comments.filter((x) => x.status === "sent" && x.turn === c.turn) : c ? [c] : [];
 
 // What a draft says when it goes: every message you added to it, as one
 // comment ({text, images}).
@@ -121,12 +131,13 @@ export function resend(data, id) {
 }
 
 // Resolves or reopens a thread. Returns the turn to stop: the agent's turn
-// on it, when it is being answered. Reopening brings back an interrupted or
-// failed status (and its Resend). A draft is discarded, never resolved.
+// on it, when it is being answered and carries no other thread (a batch
+// goes on for the rest). Reopening brings back an interrupted or failed
+// status (and its Resend). A draft is discarded, never resolved.
 export function setResolved(data, id, resolved) {
   const c = data.comments.find((x) => x.id === id);
   if (!c || c.status === "draft") return null;
-  const stop = resolved && c.status === "sent" ? c.turn : null;
+  const stop = resolved && c.status === "sent" && batchOf(data, c).length === 1 ? c.turn : null;
   if (resolved) {
     if (c.status === "interrupted" || c.status === "error") c.was = c.status;
     c.status = "resolved"; delete c.ask;

@@ -9,7 +9,7 @@ import {
   theme, settings, appHome, checking, nextCommand, pickFiles, shared, setShared,
 } from "herdr";
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans, readline, READLINE_KEYS } from "./doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
@@ -791,8 +791,8 @@ export default class Margin extends View {
     this.reply.focus();
   }
 
-  // Drafts go to the agent: one (ID) or all, oldest first; the driver
-  // answers each in its own thread, one after another.
+  // Drafts go to the agent: one (ID) or all, oldest first. All of them go
+  // as one turn (a batch); the agent answers each in its own thread.
   sendDrafts(cx, id = null) {
     cx.spawn(async (cx) => {
       await this.mutate((d) => { sendDrafts(d, (c, a) => this.message(c, a.text, false, a.images), id ? [id] : null); }, cx);
@@ -2010,7 +2010,7 @@ export default class Margin extends View {
 
   // What a thread is waiting on, and the one thing to do about it.
   footer(c, t) {
-    const d = this.driver(), n = this.agentName(), mine = d?.comment === c.id;
+    const d = this.driver(), n = this.agentName(), mine = d?.comment === c.id || Boolean(d?.comments?.includes(c.id));
     const resend = ["Resend", (cx) => this.resend(c.id, cx)];
     if (c.status === "draft") return { text: "Draft · not sent", color: t.dim, action: ["Send", (cx) => this.sendDrafts(cx, c.id)] };
     if (c.status === "queued") {
@@ -2024,7 +2024,9 @@ export default class Margin extends View {
       // A new driver asks the agent whether that turn finished, and answers or offers Resend.
       if (!d) return { text: "The terminal below stopped before answering", color: t.dim, action: ["Start", (cx) => this.startAgent(cx)] };
       if (mine && this.perms().length) return { text: `${n} needs you`, color: t.blocked };
-      if (mine) return { text: d.activity ? `${d.activity}…` : `${n} is working…`, color: t.working, spin: true, action: ["Stop", () => this.tell({ type: "interrupt", turn: c.turn })] };
+      // A batch is one turn: Stop stops it for every thread in it.
+      const many = batchOf(this.data, c).length, stop = many > 1 ? `Stop all ${many}` : "Stop";
+      if (mine) return { text: d.activity ? `${d.activity}…` : `${n} is working…`, color: t.working, spin: true, action: [stop, () => this.tell({ type: "interrupt", turn: c.turn })] };
       return { text: `Sent to ${n}`, color: t.dim };
     }
     const changed = c.changed ? ` · changed ${c.changed === 1 ? "1 passage" : `${c.changed} passages`}` : "";

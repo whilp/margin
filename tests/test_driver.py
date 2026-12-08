@@ -173,6 +173,15 @@ class ClaudeTurns(unittest.TestCase):
         self.assertEqual((self.out[-1]["uuid"], self.out[-1]["message"]["content"]), ("T1", '[margin d.md c1 · line 3] on "a b": why?'))
         self.assertIn("--replay-user-messages", self.c.argv("s"))
 
+    def test_batch_wording_round_trips(self):
+        from asks import wording, unrender_all
+        a1 = {"kind": "comment", "doc": "d.md", "id": "c1", "line": 1, "quote": "x", "text": "one\n\nstill one"}
+        a2 = {"kind": "reply", "doc": "d.md", "id": "c2", "line": 4, "text": "two"}
+        msg = wording({"turn": "T", "asks": [a1, a2]})
+        self.assertTrue(msg.startswith("[margin batch · 2 comments]\n[margin d.md c1 "))
+        self.assertEqual([(u["comment"], u["text"]) for u in unrender_all(msg)], [("c1", "one\n\nstill one"), ("c2", "two")])
+        self.assertEqual(unrender_all("hi"), [{"kind": "user", "text": "hi"}])
+
     def test_render(self):
         from backend_claude import render
         self.assertEqual(render({"kind": "reply", "doc": "d.md", "id": "c1", "line": 3, "text": "ok"}), "[margin d.md c1 · line 3] reply: ok")
@@ -893,6 +902,77 @@ class Mapping(unittest.TestCase):
         self.assertEqual(open(os.path.join(self.dir, "chan", "mode.fake")).read(), "auto")
         self.d.submit("/mode nope")
         self.assertEqual(self.be.mode, "auto")
+
+    def batch(self):
+        """c1 and c2 sent together (one batch), and taken as one turn."""
+        self.d.record.change(lambda d: [c.update(batch="b1") for c in d["comments"]])
+        self.d.pump()
+        return self.be.last()
+
+    def test_a_batch_goes_as_one_turn(self):
+        tid = self.batch()
+        msg = self.be.sent[-1]
+        self.assertEqual(([a["id"] for a in msg["asks"]], "ask" in msg), (["c1", "c2"], False))
+        th = self.threads()
+        self.assertEqual([(th[c]["status"], th[c]["turn"]) for c in ("c1", "c2")], [("sent", tid), ("sent", tid)])
+        self.assertEqual(self.state()["comments"], ["c1", "c2"])
+        self.d.pump()
+        self.assertEqual(len(self.be.sent), 1)              # nothing more while it runs
+
+    def test_a_batch_answers_each_thread(self):
+        tid = self.batch()
+        margin.update(self.doc, lambda d: d["comments"][1]["thread"].append(margin.said("A cat because it rhymes.", "Fake")))
+        self.edit("e1", "the mat")
+        self.d.on({"kind": "tool_done", "id": "e1", "ok": True, "output": ""})
+        self.end([tid], text="Fixed the typo; answered the cat.")
+        th = self.threads()
+        self.assertEqual([th[c]["status"] for c in ("c1", "c2")], ["answered", "answered"])
+        # c1 got no reply of its own: the summary, with the edit to its passage
+        self.assertEqual((th["c1"]["thread"][-1]["text"], th["c1"]["thread"][-1]["edits"], th["c1"]["follow"]), ("Fixed the typo; answered the cat.", 1, ["the mat"]))
+        # c2's own reply stands, and the summary is not added again
+        self.assertEqual([m["text"] for m in th["c2"]["thread"]], ["fix", "A cat because it rhymes."])
+        self.assertNotIn("edits", th["c2"]["thread"][-1])
+
+    def test_a_batch_edit_goes_to_the_passage_it_changed(self):
+        self.d.record.change(lambda d: d["comments"][1].update(quote="sat on teh mat"))
+        tid = self.batch()
+        self.edit("e1", "the mat")                          # "teh mat": inside both, c1 first
+        self.d.on({"kind": "tool_done", "id": "e1", "ok": True, "output": ""})
+        self.d.on({"kind": "tool", "id": "e2", "name": "Edit", "title": "Edit(doc.md)",
+                   "edit": {"path": self.doc, "pairs": [("The cat sat", "A cat sits")], "whole": False}})
+        self.d.on({"kind": "tool_done", "id": "e2", "ok": True, "output": ""})
+        self.d.on({"kind": "tool", "id": "e3", "name": "Edit", "title": "Edit(doc.md)",
+                   "edit": {"path": self.doc, "pairs": [("elsewhere", "far away")], "whole": False}})
+        self.d.on({"kind": "tool_done", "id": "e3", "ok": True, "output": ""})
+        self.end([tid])
+        th = self.threads()
+        self.assertEqual((th["c1"]["follow"], th["c1"]["thread"][-1]["edits"]), (["the mat", "far away"], 2))   # touched none: the first thread
+        self.assertEqual((th["c2"]["follow"], th["c2"]["thread"][-1]["edits"]), (["A cat sits"], 1))
+
+    def test_a_stopped_batch_keeps_the_answers_it_gave(self):
+        tid = self.batch()
+        margin.update(self.doc, lambda d: d["comments"][0]["thread"].append(margin.said("Fixed.", "Fake")))
+        self.end([tid], reason="interrupted", text="")
+        th = self.threads()
+        self.assertEqual((th["c1"]["status"], th["c2"]["status"]), ("answered", "interrupted"))
+        self.assertEqual([m["text"] for m in th["c1"]["thread"]], ["fix", "Fixed."])
+
+    def test_a_batch_takes_all_or_none(self):
+        self.d.record.change(lambda d: [c.update(batch="b1") for c in d["comments"]])
+        cs = self.d.record.next_batch()
+        self.d.record.change(lambda d: d["comments"][1]["ask"].update(text="changed"))
+        self.assertFalse(self.d.record.take(cs, "T", "fake"))
+        self.assertEqual([c["status"] for c in self.threads().values()], ["queued", "queued"])
+
+    def test_recover_settles_a_batch_once(self):
+        self.write({"version": 1, "comments": [self.comment("c1", "sent", asked={}, turn="T1", sent=5), self.comment("c2", "sent", asked={}, turn="T1", sent=5)]})
+        self.be.recalled = {"T1": {"done": True, "text": "Both done."}}
+        calls = []
+        real = self.be.recall
+        self.be.recall = lambda s, t: calls.append(t) or real(s, t)
+        self.d.recover()
+        th = self.threads()
+        self.assertEqual((calls, th["c1"]["thread"][-1]["text"], th["c2"]["thread"][-1]["text"]), (["T1"], "Both done.", "Both done."))
 
     def test_recover_asks_the_agent_first(self):
         self.write({"version": 1, "comments": [self.comment("c1", "sent", asked={}, turn="T1"), self.comment("c2", "sent", asked={}, turn="T2"),

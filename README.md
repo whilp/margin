@@ -55,7 +55,7 @@ tucks it away; `t` shows it.
 | `⇧v` | select the whole block |
 | `/` text `⏎`, `n` `N` | find and select a passage, next, previous |
 | `c` or `⏎` | comment on the selection (or the block); `⏎` keeps it as a draft, `⌃⏎` (`⌘⏎`) sends it now, `⇧⏎` newline |
-| `⌃⏎` (`⌘⏎`) | send every draft: the agent answers each in its own thread, one after another (also **Send N drafts** in the title bar, **Send** on a draft) |
+| `⌃⏎` (`⌘⏎`) | send every draft as one turn: the agent reads them together and answers each in its own thread; **Stop all N** stops the batch (also **Send N drafts** in the title bar, **Send** on a draft) |
 | `r` on a draft | add to it; **Edit** on its card changes your last message. `⏎` keeps it a draft, `⌃⏎` sends it now; the agent gets all its messages as one comment |
 | `]` `[` | next, previous thread: opens it beside its passage |
 | `r` `x` `o` | reply, resolve (stops Claude if it is answering it), fold the thread here |

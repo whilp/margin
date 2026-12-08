@@ -5,8 +5,11 @@ oldest, marks it sent with a turn id, and writes the turn's end back to
 exactly that comment. margin.py does the safe read-modify-write (a lock
 for Python writers, compare-before-replace against the mod).
 
-A turn here is the driver's dict: {id, comment, texts, count, edits, ...};
-count is the edits to the document, edits their new text (follow).
+A turn here is the driver's dict: {id, comment, comments, texts, count,
+edits, pairs, ...}; count is the edits to the document, edits their new
+text (follow), pairs each edit as (old, new, whole). comments lists every
+comment the turn carries: one, or a batch the person sent together
+(comment is the first of them).
 """
 import margin
 
@@ -57,28 +60,43 @@ class Threads:
         d = self.read()
         return next((c for c in d["comments"] if c.get("status") == "queued" and c.get("ask")), None) if d else None
 
+    def next_batch(self):
+        """The comments the next turn carries: the oldest queued one, and
+        with it every queued comment of its batch (sent together), oldest
+        first. Empty when nothing waits."""
+        d = self.read()
+        first = next((c for c in d["comments"] if c.get("status") == "queued" and c.get("ask")), None) if d else None
+        if not first or not first.get("batch"):
+            return [first] if first else []
+        same = [c for c in d["comments"] if c.get("status") == "queued" and c.get("ask") and c.get("batch") == first["batch"]]
+        return sorted(same, key=lambda c: c.get("created") or 0)
+
     def by_turn(self, turn):
-        """The id of the comment TURN carried, or None."""
+        """The ids of the comments TURN carried, oldest first ([] for none)."""
         d = self.read() if turn else None
-        return next((c["id"] for c in d["comments"] if c.get("turn") == turn), None) if d else None
+        return [c["id"] for c in d["comments"] if c.get("turn") == turn] if d else []
 
     def in_flight(self):
         """Comments marked sent: after a crash, still waiting on an answer."""
         d = self.read()
         return [c for c in d["comments"] if c.get("status") == "sent"] if d else []
 
-    def take(self, c, turn, backend=None):
-        """Marks queued comment C sent as TURN to BACKEND (its key), if it
-        is unchanged. Only then may its ask go out: a crash can find the
-        answer by the id, from the backend that has it."""
+    def take(self, cs, turn, backend=None):
+        """Marks queued comments CS (one, or a batch) sent as TURN to
+        BACKEND (its key), if every one is unchanged: all or none. Only
+        then may their asks go out: a crash can find the answer by the id,
+        from the backend that has it."""
+        cs = [cs] if isinstance(cs, dict) else cs
         def go(d):
-            for x in d["comments"]:
-                if x.get("id") == c["id"] and x.get("status") == "queued" and x.get("ask") == c["ask"]:
-                    x.update(status="sent", asked=c["ask"], turn=turn, sent=margin.now(), backend=backend)
-                    x.pop("ask", None)
-                    x.pop("error", None)
-                    return True
-            return False
+            byid = {x.get("id"): x for x in d["comments"]}
+            xs = [byid.get(c["id"]) for c in cs]
+            if not xs or any(x is None or x.get("status") != "queued" or x.get("ask") != c["ask"] for x, c in zip(xs, cs)):
+                return False
+            at = margin.now()
+            for x in xs:
+                x.update(status="sent", asked=x.pop("ask"), turn=turn, sent=at, backend=backend)
+                x.pop("error", None)
+            return True
         return self.change(go) is True
 
     def fail(self, cid, turn, why):
@@ -93,13 +111,17 @@ class Threads:
 
     def answer(self, t, reason, text, error=None):
         """Turn T ended for REASON (done, interrupted, error). A turn answers
-        only the message it carried, and a thread resolved meanwhile stays
+        only the messages it carried, and a thread resolved meanwhile stays
         resolved. A turn already called interrupted or failed (the driver
         gave up on it) still lands when the agent took it up after all:
-        Resend gives a comment a new turn id, so this never hits a resent one."""
+        Resend gives a comment a new turn id, so this never hits a resent one.
+        A batch (several comments in T) goes to settle()."""
+        ids = t.get("comments") or [t["comment"]]
+        if len(ids) > 1:
+            return self.change(lambda d: settle(d, t, ids, reason, text, error, self.agent), retry=True)
         def go(d):
             for c in d["comments"]:
-                if c.get("id") != t["comment"] or c.get("turn") != t["id"] or c.get("status") not in ("sent", "resolved", "interrupted", "error"):
+                if c.get("id") != ids[0] or c.get("turn") != t["id"] or c.get("status") not in ENDABLE:
                     continue
                 if reason == "done":
                     c["thread"] = c.get("thread", []) + [margin.said(text or "(No answer.)", self.agent, **({"edits": t["count"]} if t["count"] else {}))]
@@ -125,6 +147,7 @@ class Threads:
         def go(d):
             for c in d["comments"]:
                 if c.get("id") == t["comment"] and c.get("turn") == t["id"] and c.get("status") == "sent":
+                    # In a batch, the first comment's thread: the question may be about any of them.
                     c["thread"] = c.get("thread", []) + [{"who": "you", "text": text, "at": margin.now(), "picked": True}]
                     return True
             return False
@@ -164,3 +187,56 @@ class Threads:
                 d["sessions"].setdefault("claude", d.pop("session"))
             return True
         self.change(go, retry=True)
+
+
+ENDABLE = ("sent", "resolved", "interrupted", "error")
+
+
+def settle(d, t, ids, reason, text, error, agent):
+    """The end of turn T, which carried the batch IDS. The agent answers
+    each thread itself (margin.py reply, during the turn); a thread it
+    didn't answer gets the turn's final message when the turn ended well,
+    else it is interrupted (or failed) and offers Resend. Each edit goes to
+    the thread whose passage it changed; one that changed none goes to the
+    first thread. Returns whether anything changed."""
+    cs = [c for i in ids for c in d["comments"] if c.get("id") == i and c.get("turn") == t["id"] and c.get("status") in ENDABLE]
+    if not cs:
+        return False          # resent or deleted meanwhile: write nothing
+    mine = {c["id"]: [] for c in cs}
+    for old, new, whole in t.get("pairs") or []:
+        hit = next((c for c in cs if touches(c, old)), cs[0])
+        mine[hit["id"]].append((new, whole))
+    for c in cs:
+        pairs = mine[c["id"]]
+        follow = [n.strip() for n, whole in pairs if not whole and len(n.strip()) > 2]
+        replies = [m for m in c.get("thread", []) if m.get("who") == "agent" and (m.get("at") or 0) >= (c.get("sent") or 0)]
+        if follow:
+            c["follow"] = follow
+        if replies:               # it answered this one: that answer stands, whatever ended the turn
+            if pairs:
+                replies[-1]["edits"] = len(pairs)
+            if c.get("status") != "resolved":
+                c["status"] = "answered"
+                c.pop("error", None)
+        elif reason == "done":
+            c["thread"] = c.get("thread", []) + [margin.said(text or "(No answer.)", agent, **({"edits": len(pairs)} if pairs else {}))]
+            if c.get("status") != "resolved":
+                c["status"] = "answered"
+                c.pop("error", None)
+        elif c.get("status") != "resolved":
+            c["status"] = reason
+            if pairs:
+                c["changed"] = len(pairs)
+            if error:
+                c["error"] = error
+    return True
+
+
+def touches(c, old):
+    """An edit that replaced OLD changed comment C's passage: one holds the
+    other, or they overlap at an end by 3 characters or more."""
+    q = (c.get("quote") or (c.get("asked") or {}).get("quote") or "").strip()
+    old = (old or "").strip()
+    if not (q and old):
+        return False
+    return q in old or old in q or any(old.endswith(q[:k]) or q.endswith(old[:k]) for k in range(3, min(len(q), len(old)) + 1))

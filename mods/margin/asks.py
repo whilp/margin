@@ -37,6 +37,9 @@ def system_prompt(doc, script):
         "Look at each one.",
         "A reply in a thread reaches you as: [margin <doc> <id> · line <n>] reply: <their reply>. A comment may run over several lines.",
         "Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document.",
+        "Several comments may come in one message, after a line [margin batch · <n> comments]: the person wrote them together. "
+        "Read them all before you change anything, so your edits agree. Answer each one in its own thread with "
+        f"{run} reply {d} <id> \"your answer\" (one to three sentences), then end with a one-line summary.",
         "Messages without that header come from the person typing to you directly.",
         "Your final message in the turn is shown to them in the margin next to the passage, so end with a short answer addressed to them: "
         "one to three sentences on what you changed or what you think. Light Markdown is fine. "
@@ -67,6 +70,24 @@ def render(ask):
     return f'{at} on "{quote}": {text}'
 
 
+BATCH = re.compile(r"\[margin batch · (\d+) comments?\]\n")
+
+
+def wording(msg):
+    """The text a backend sends for MSG (backend.py's send): what the person
+    typed, one ask, or a batch of asks as one message."""
+    if msg.get("asks"):
+        return render_batch(msg["asks"])
+    return render(msg["ask"]) if msg.get("ask") else msg.get("text", "")
+
+
+def render_batch(asks):
+    """Several asks the person sent together, as one message: a header
+    line, then each ask as render() words it, a blank line apart."""
+    n = len(asks)
+    return f"[margin batch · {n} comment{'s' if n != 1 else ''}]\n" + "\n\n".join(render(a) for a in asks)
+
+
 def attached(images):
     """The pictures the person attached, one line each, after their words."""
     out = ""
@@ -91,6 +112,15 @@ def detach(text):
 # The document's name and an image's path may hold spaces.
 HEADER = re.compile(r'\[margin .+? (\S+) · line \d+\] (?:on "((?:[^"\\]|\\.)*)"|(reply)|on image (.+?)'
                     r'(?: \(\d+×\d+\))?(?: at \d+% from the left, \d+% from the top)?): (.*)$', re.S)
+
+
+def unrender_all(text):
+    """unrender(), for a message that may be a batch: one event per comment."""
+    m = BATCH.match(text)
+    if not m:
+        return [unrender(text)]
+    parts = re.split(r"\n\n(?=\[margin )", text[m.end():])
+    return [unrender(p) for p in parts]
 
 
 def unrender(text):

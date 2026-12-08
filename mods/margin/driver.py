@@ -9,6 +9,8 @@ It owns one agent process for the document's conversation, shows that
 conversation as a chat with an input line, and answers the document's
 threads file: each queued comment becomes one turn, and that turn's final
 message, its edits to DOC and its errors go back to exactly that comment.
+Comments the person sent together (a batch) go as one turn: the agent
+answers each in its thread, and the turn's end settles all of them.
 
 Talking to the mod is all files. The threads file (.<doc>.comments.json) is
 the queue and the answers. In the channel DIR the driver keeps state.json
@@ -65,7 +67,7 @@ class Driver(Pane):
         self.chat = chat or Chat()
         self.keys = Keys()
         self.editor = Editor(os.path.join(channel, "history"))
-        # The turn running: {id, comment, about, texts, tools, edits, count, started, activity, out, begun?}.
+        # The turn running: {id, comment, comments, about, texts, tools, edits, pairs, count, started, activity, out, begun?}.
         # One at a time: ours from the moment its message is sent until a
         # turn_end names it, or the agent's own (id None) while nothing of ours is.
         self.turn = None
@@ -107,11 +109,18 @@ class Driver(Pane):
         may have finished some of them: ask it before calling them
         interrupted. What it finds (its words, its edits) is answered the
         way a live turn is."""
-        for c in self.record.in_flight():
+        flying = self.record.in_flight()
+        done_with = set()
+        for c in flying:
+            key = (c.get("turn"), c.get("backend"))
+            if c.get("turn") and key in done_with:
+                continue                       # a batch: its first comment settled it
+            done_with.add(key)
+            batch = [x["id"] for x in flying if c.get("turn") and (x.get("turn"), x.get("backend")) == key]
             # Only the backend it went to knows the turn (the tab may have switched agents since).
             ours = c.get("backend") in (None, self.backend_key)
             r = self.backend.recall(self.session, c["turn"]) if c.get("turn") and ours else None
-            t = self.new_turn(c.get("turn"), c["id"])
+            t = self.new_turn(c.get("turn"), c["id"], batch or None)
             for edit in (r or {}).get("edits", []):
                 self.landed(t, edit)
             done = bool(r and r.get("done"))
@@ -123,6 +132,7 @@ class Driver(Pane):
         if os.path.realpath(edit["path"]) == self.doc_real:    # /tmp and /private/tmp are one file
             t["count"] += len(edit["pairs"])
             t["edits"] += [n.strip() for _, n in edit["pairs"] if not edit["whole"] and len(n.strip()) > 2]
+            t["pairs"] += [(o, n, edit["whole"]) for o, n in edit["pairs"]]
 
     # ------------------------------------------------------------ agent
 
@@ -160,24 +170,31 @@ class Driver(Pane):
             self.on({"kind": "exit", "code": 1, "error": f"{self.backend.name} failed: {e or type(e).__name__}."})
             return None
 
-    def new_turn(self, tid, cid=None):
-        return {"id": tid, "comment": cid, "about": cid and first_words(self.record.quote(cid)), "texts": [], "tools": {}, "edits": [], "count": 0, "started": time.time(), "activity": None, "out": 0}
+    def new_turn(self, tid, cid=None, cids=None):
+        """CIDS: every comment the turn carries (a batch); CID the first."""
+        cids = cids or ([cid] if cid else [])
+        about = (f"{len(cids)} comments" if len(cids) > 1 else cid and first_words(self.record.quote(cid)))
+        return {"id": tid, "comment": cids[0] if cids else None, "comments": cids, "about": about, "texts": [], "tools": {}, "edits": [], "pairs": [], "count": 0,
+                "started": time.time(), "activity": None, "out": 0}
 
-    def begin(self, text=None, cid=None, ask=None, tid=None):
-        """Sends one message as a new turn: TEXT typed by the person, or
-        ASK for comment CID. A comment's turn id was already written to its
-        thread (pump), so a crash can still find its answer."""
+    def begin(self, text=None, cs=None, tid=None):
+        """Sends one message as a new turn: TEXT typed by the person, or the
+        comments CS (one, or a batch sent together, as one message). Their
+        turn id was already written to their threads (pump), so a crash can
+        still find the answer."""
         tid = tid or str(uuid.uuid4())
-        msg = {"turn": tid, "ask": ask} if ask else {"turn": tid, "text": text}
+        cs = cs or []
+        asks = [c["ask"] for c in cs]
+        msg = {"turn": tid, "asks": asks} if len(asks) > 1 else {"turn": tid, "ask": asks[0]} if asks else {"turn": tid, "text": text}
         if not self.ensure() or not self.call(self.backend.send, msg):
             why = self.error or f"{self.backend.name} isn't running."
-            if cid:
-                self.record.fail(cid, tid, why)
+            for c in cs:
+                self.record.fail(c["id"], tid, why)
             return False
-        self.turn = self.new_turn(tid, cid)
-        if ask:
-            self.chat.you(*echo(ask, self.record.quote(cid)))
-        else:
+        self.turn = self.new_turn(tid, cids=[c["id"] for c in cs])
+        for c in cs:
+            self.chat.you(*echo(c["ask"], self.record.quote(c["id"])))
+        if not cs:
             self.chat.you(text)
         return True
 
@@ -194,12 +211,12 @@ class Driver(Pane):
                 return
             self.queue.pop(0)
             return
-        nxt = self.record.next_queued()
+        nxt = self.record.next_batch()
         if not nxt or (self.error and self.failing()):
             return
         tid = str(uuid.uuid4())
         if self.record.take(nxt, tid, self.backend_key):    # not marked as sent (changed, or unwritable): send nothing
-            self.begin(cid=nxt["id"], ask=nxt["ask"], tid=tid)
+            self.begin(cs=nxt, tid=tid)
 
     def on(self, ev):
         """One event from the backend. Every string in it is cleaned of
@@ -229,8 +246,8 @@ class Driver(Pane):
                 # driver already gave up on (a second Esc before it began):
                 # that one still answers its comment.
                 tid = ev.get("turn")
-                cid = self.record.by_turn(tid)
-                self.turn = self.new_turn(tid if cid else None, cid)
+                cids = self.record.by_turn(tid)
+                self.turn = self.new_turn(tid if cids else None, cids=cids)
                 self.turn["begun"] = True
             elif ev.get("turn") == self.turn["id"]:
                 self.turn["begun"] = True
@@ -455,7 +472,7 @@ class Driver(Pane):
         perms = [{k: x.get(k) for k in ("id", "title", "tool", "always", "preview", "questions")} for x in self.perms.values()]
         return {"pid": os.getpid(), "child": self.backend.pid(), "saved": self.call(self.backend.saved) or {}, "terminal": self.terminal, "backend": self.backend.name,
                 "model": self.model_label(),
-                "state": st, "comment": t and t["comment"], "activity": t and t["activity"],
+                "state": st, "comment": t and t["comment"], "comments": (t and t["comments"]) or [], "activity": t and t["activity"],
                 "permissions": perms, "error": self.error}
 
     def model_label(self):

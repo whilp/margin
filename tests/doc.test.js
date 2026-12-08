@@ -1,7 +1,7 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows, readline } from "../mods/margin/doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -85,6 +85,21 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   sendDrafts(d, (c, a) => (got = a, { id: c.id, text: a.text }));
   eq("draft send: the ask has it all", [d.comments[0].status, d.comments[0].ask.text, got.images.length], ["queued", "first, better\n\nand more", 1]);
   eq("draft edit: never once it is sent", [editDraft(d, id, 0, "late"), addToDraft(d, id, "late")], [false, false]);
+}
+// drafts sent together share a batch: one turn for all; one alone has none
+{
+  const d = { version: 1, comments: [] };
+  const sel = (q) => ({ quote: q, start: 0, end: q.length });
+  const a = addComment(d, sel("one"), "first", null, 10), b = addComment(d, sel("two"), "second", null, 20), c = addComment(d, sel("three"), "third", null, 30);
+  sendDrafts(d, (x) => ({ id: x.id }), [c]);
+  eq("batch: a draft sent alone has none", "batch" in d.comments[2], false);
+  eq("batch: the rest go together", [sendDrafts(d, (x) => ({ id: x.id }), null, 99), d.comments.map((x) => x.batch)], [2, ["b99", "b99", undefined]]);
+  for (const x of d.comments.slice(0, 2)) Object.assign(x, { status: "sent", turn: "T", asked: x.ask }), delete x.ask;
+  eq("batch: in flight, each knows the others", batchOf(d, d.comments[1]).map((x) => x.id), [a, b]);
+  eq("batch: resolving one leaves the turn running for the rest", [setResolved(d, a, true), batchOf(d, d.comments[1]).length], [null, 1]);
+  eq("batch: the last one in it stops the turn", setResolved(d, b, true), "T");
+  d.comments[1].status = "interrupted";
+  eq("batch: a resent comment goes on its own", [resend(d, b), "batch" in d.comments[1]], [true, false]);
 }
 // tables
 {

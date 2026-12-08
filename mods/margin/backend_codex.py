@@ -39,7 +39,7 @@ import signal
 import subprocess
 import time
 
-from asks import question_title, render, short, system_prompt, unrender
+from asks import question_title, short, system_prompt, unrender_all, wording
 from backend import Process, allowed, margin_title
 
 
@@ -176,7 +176,7 @@ class Codex(Process):
         for turn in (self.fetch(session) or {}).get("turns") or []:
             for it in turn.get("items") or []:
                 if it.get("type") == "userMessage":
-                    out.append(unrender(self.words(it)))
+                    out.extend(unrender_all(self.words(it)))
                 else:
                     out += self.item(True, it) + self.item(False, it)
         self.tools = {}
@@ -211,7 +211,7 @@ class Codex(Process):
         return self.write({"jsonrpc": "2.0", "id": rid, "method": method, "params": params})
 
     def send(self, msg):
-        text = render(msg["ask"]) if msg.get("ask") else msg.get("text", "")
+        text = wording(msg)
         if not self.thread:
             self.queued.append((text, msg["turn"]))
             return self.alive()
