@@ -1,11 +1,11 @@
-# Margin
+# Margin (Claude mod design)
 
-A Herdr app mod for working on a Markdown document with Claude Code. The
+A Herdr app mod for working on a Markdown document with an agent. The
 document is rendered, close to just its text, in Pierre dark (colorblind,
 protanopia/deuteranopia). Select any passage to comment; the comment goes to
-the Claude Code terminal paired with the document, which edits the file if
-asked and answers in the right gutter. Claude reads and writes the document
-directly, and can start its own threads.
+the agent in the terminal below the document (Claude Code), which edits the
+file if asked and answers in the right gutter. The agent can start threads
+of its own.
 
 ## Install
 
@@ -13,18 +13,24 @@ directly, and can start its own threads.
 ./install.sh
 ```
 
-It copies `mods/margin` (`main.js`, `doc.js`, `protocol.js`, `margin.py`,
-`mod.json`), `layouts/margin.json` and
-`themes/pierre-dark-colorblind.json` into `~/.config/herdr-app` and merges
-`keys.json` into yours (it never replaces a key you already use).
+It installs beside any other Margin, as the mod `margin-mod`: `mods/margin-mod`
+and `layouts/margin-mod.json` into `~/.config/herdr-app`, the
+`pierre-dark-colorblind` theme, the Claude Code mod into
+`data/margin-mod/claude-mod`, and merges `keys.json` into yours (it never
+replaces a key you already use). Nothing is installed into Claude Code or
+`~/.claude`: Margin loads its Claude mod into the Claude it starts, with
+`--plugin-dir`, and nowhere else.
 
 ## Use
 
-Open: command palette **Margin: open a Markdown document**, or
-`herdr-app do tab.new '{"mod":"margin","props":{"file":"/abs/path/doc.md"}}'`
-then `herdr-app do layout.switch '{"name":"margin"}'`. The tab starts Claude
-Code in a pane below the document, in its folder, and tucks it away.
-ctrl-shift-l goes back to your usual layout.
+Open: command palette **Margin (Claude mod): open a Markdown document**, or
+`herdr-app do tab.new '{"mod":"margin-mod","props":{"file":"/abs/path/doc.md"}}'`
+(and `herdr-app do layout.switch '{"name":"margin-mod"}'` for its look). The
+tab starts Claude Code in a pane below the document, in its folder, and
+tucks it away once Claude has said hello. If Claude first asks something
+(trust this folder, sign in), the terminal stays up and gets the keyboard.
+`"agentArgs": ["--model", "haiku"]` in the props adds arguments to Claude's
+command line. ctrl-shift-l goes back to your usual layout.
 
 Everything works from the keyboard; the mouse does the same things.
 
@@ -44,6 +50,7 @@ Everything works from the keyboard; the mouse does the same things.
 | `c` or `⏎` | comment on the selection (or the block); `⏎` sends, `⇧⏎` newline |
 | `]` `[` | next, previous thread: opens it beside its passage |
 | `r` `x` `o` | reply, resolve, fold the thread here |
+| `⇧r` | send an interrupted message again |
 | `e` (ctrl-e) | edit the Markdown source; saves as you type; `esc` returns |
 | `t` (ctrl-`) | show or hide Claude's terminal |
 | `?` | this list; `esc` cancels anything |
@@ -57,47 +64,74 @@ comment on a point in it. Click where you mean (or `v`, then the arrows or
 gets the image's path, its size and the point as percentages, and looks at it
 with its Read tool. Numbered pins mark each thread's point.
 
-## Claude needs no setup
-
-Nothing to configure on the Claude Code side: no hooks, no MCP server, no
-settings. Herdr already knows Claude's state, Margin starts Claude itself with
-an appended system prompt that explains the message format, and the answers
-come from the transcript Claude Code writes anyway.
-
 ## How it fits together
 
-Each layer already owns one truth; Margin only joins them.
+Each layer owns one truth; Margin only joins them.
 
 - **herdr-core owns live state and the terminal.** Claude Code reports
   working / blocked / done / idle over OSC 7501, so the tab, sidebar, sounds
-  and notifications are right with no help, and Margin reads the same status.
-  Comments go in with `hc send`, one per turn and only while Claude is at
-  rest, so each answer belongs to one comment; the rest wait in the margin.
-- **Claude Code's transcript owns the conversation.** Margin starts Claude
-  with a `--session-id` it chooses (and `--resume`s it whenever that
-  transcript exists), so it knows the transcript file. When a turn settles,
-  `margin.py answers` reads that turn (transcripts grow past what a mod can
-  read once Claude looks at an image): the final message
-  becomes the margin reply, and every Edit to the document gives the exact new
-  text, which highlights on hover and keeps the thread on rewritten passages.
-  Claude needs no reply protocol; it just answers. The terminal stays a full
-  Claude session you can talk to directly.
+  and notifications are right with no help, and Margin reads the same status
+  ("Claude needs you" on a permission question).
 - **The document is the artifact** both sides read and write; edits from
   either side show live.
-- **`.<name>.comments.json`** holds only what nothing else knows: which
-  passage each thread is on, the person's words, and the session id.
-  `margin.py comment` lets Claude start a thread of its own. Both sides
-  write it compare-and-swap, and an unreadable file is never overwritten.
+- **Two files beside it are the channel** between Margin and the agent, each
+  with one writer (`protocol.js`):
+  - `.<name>.comments.json` is Margin's: which passage each thread is on and
+    the person's words. A message waiting for the agent is a comment's `ask`.
+  - `.<name>.agent.json` is the agent's: who it is (version, a warning if
+    it isn't the tested one, the conversation to resume), what became of each
+    ask (submitted, working, then answered / aborted / refused / failed, with
+    the final message and the text it wrote into the document), and threads
+    it started. Margin merges it into the threads; the agent never writes
+    Margin's file.
+- **The Claude mod** (`claude-mod/`, loaded with `--plugin-dir`, `MARGIN_DOC`
+  naming the document) is the agent's half. It watches the threads file,
+  hands each ask to Claude with `$.prompt.submit(asUser)` as a turn of its
+  own once Claude is idle (the terminal shows "Prompt from the margin
+  plugin"), binds that turn's id to the ask, and at `turn.complete` writes
+  the answer and why the turn ended. Edits come from the `Edit` calls' exact
+  `new_string`s, or, for a `Write` or a shell edit, from comparing the
+  document before and after the turn; threads follow the rewritten text. It
+  adds a short brief to Claude's system prompt, a `margin comment` tool for
+  Claude's own threads (no permission prompt: it only writes the margin), and
+  a dim row above the prompt: "Margin · notes.md · 2 open threads".
+- **The terminal stays a full Claude session.** What you type there is
+  yours: it never lands in a thread. If you type while a comment's turn runs,
+  Claude folds it into that turn, and the thread notes it.
+- **Interrupting** (Esc) ends the turn as aborted: the thread says
+  Interrupted, with Resend. After a stop Claude takes no prompt from a mod
+  until you type to it, so waiting comments say so and go on after your next
+  message. If Claude exits mid-turn the thread says it stopped.
+- **Restarts**: Margin starts Claude with `--resume` and the conversation the
+  mod last reported (falling back to a fresh one if that fails). Herdr
+  restarts and mod reloads lose nothing: the state is in the two files.
+- **Versions**: the Claude mod's plugin API is early access and moves between
+  releases. It was written and tested on Claude Code 2.1.335; on another
+  version Margin shows a banner, and if the mod never says hello within 30 s
+  the margin says comments can't reach Claude.
 - **Editing**: `e` saves as you type, against the text you started from; if
   the file changed underneath (Claude edited it), Margin stops and asks:
   keep yours or take theirs.
 
+## Other agents
+
+Margin talks to "an agent backend" only through the channel files and the
+agent's terminal (`mods/margin-mod/agents.js`): a backend has a label, knows
+its pane, checks it can run, and gives the command for the pane below. The
+Claude-specific parts (`--plugin-dir`, `$.prompt.submit`, the brief) live in
+the adapter and its mod. Another backend writes the same records from its own
+side: a wrapper around an agent's JSON event stream, or a client of a remote
+agent.
+
 ## Code
 
-- `mods/margin/doc.js`: the text model, pure: blocks, sentences, words,
+- `mods/margin-mod/doc.js`: the text model, pure: blocks, sentences, words,
   images, jump labels, and where each comment sits as the text moves.
-- `mods/margin/protocol.js`: the threads file and the message format.
-- `mods/margin/main.js`: the view, keys, pairing with Claude.
-- `mods/margin/margin.py`: transcript answers, image copies, and the
-  commands Claude uses.
-- `tests/run.sh`: margin.py tests with python3, the JS modules in headless Chrome.
+- `mods/margin-mod/protocol.js`: the channel files, the merge, the message format.
+- `mods/margin-mod/agents.js`: the agent backends (Claude Code).
+- `mods/margin-mod/main.js`: the view, keys, pairing.
+- `mods/margin-mod/margin.py`: image copies Herdr can draw.
+- `claude-mod/`: the Claude Code mod (`hooks/register.ts`; `hooks/channel.js`,
+  its pure half). Check it with `claude plugin validate claude-mod`.
+- `tests/run.sh`: margin.py with python3, the JS modules (both halves of the
+  channel) in headless Chrome.
