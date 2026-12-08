@@ -9,34 +9,41 @@ home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 name=margin
 [ -d "$home" ] || { echo "$name: no Herdr app home at $home; open Herdr once first" >&2; exit 1; }
 
-mkdir -p "$home/mods/$name/fonts" "$home/layouts" "$home/themes" "$home/data/$name"
-# The layout's fonts (IBM Plex Sans and Mono, SIL OFL): Herdr loads a mod's
-# fonts/ at start and on the next look change. Copy only what changed.
-for f in "$here"/mods/$name/fonts/*; do
-  cmp -s "$f" "$home/mods/$name/fonts/${f##*/}" 2>/dev/null || cp "$f" "$home/mods/$name/fonts/"
-done
-# Copy to a temporary name, then move: every write under mods/ reloads the
-# mod, so main.js (what Herdr loads) and mod.json land last, after what they import.
+mkdir -p "$home/mods/$name/fonts" "$home/mods/$name-toast" "$home/layouts" "$home/themes" "$home/data/$name"
+# put SRC DST: copies only what changed, through a temporary file outside
+# mods/, then a move: every write under mods/ reloads the mod, so no file
+# there is ever half written.
+stage="$home/data/$name/.install-tmp"
+put() {
+  cmp -s "$1" "$2" 2>/dev/null && return 0
+  cp "$1" "$stage" && mv "$stage" "$2"
+}
 rm -f "$home"/data/$name/.install-*
-for f in "$here"/mods/$name/*.js "$here"/mods/$name/*.py "$here"/mods/$name/mod.json; do
-  cp "$f" "$home/data/$name/.install-$(basename "$f")"
+# The layout's fonts (IBM Plex Sans and Mono, SIL OFL): Herdr loads a mod's
+# fonts/ at start and on the next look change.
+for f in "$here"/mods/$name/fonts/*; do put "$f" "$home/mods/$name/fonts/${f##*/}"; done
+# main.js (what Herdr loads) and mod.json land last, after what they import.
+for f in "$here"/mods/$name/*.js "$here"/mods/$name/*.py; do
+  [ "${f##*/}" = main.js ] || put "$f" "$home/mods/$name/${f##*/}"
 done
-for f in "$home"/data/$name/.install-*; do
-  case $f in */.install-main.js|*/.install-mod.json) continue ;; esac
-  mv "$f" "$home/mods/$name/${f##*/.install-}"
-done
-mv "$home/data/$name/.install-main.js" "$home/mods/$name/main.js"
-mv "$home/data/$name/.install-mod.json" "$home/mods/$name/mod.json"
+put "$here/mods/$name/main.js" "$home/mods/$name/main.js"
+put "$here/mods/$name/mod.json" "$home/mods/$name/mod.json"
 # A file the repo no longer has (a renamed backend) would still load: remove it.
 for f in "$home"/mods/$name/*.js "$home"/mods/$name/*.py; do
   [ -e "$f" ] && [ ! -e "$here/mods/$name/${f##*/}" ] && rm -f "$f"
 done
 # The layout's notifications: quiet about the agent of a Margin tab you're in.
-mkdir -p "$home/mods/$name-toast"
-cp "$here/mods/$name-toast/main.js" "$home/mods/$name-toast/main.js.tmp" && mv "$home/mods/$name-toast/main.js.tmp" "$home/mods/$name-toast/main.js"
-cp "$here/mods/$name-toast/mod.json" "$home/mods/$name-toast/"
-cp "$here/layouts/$name.json" "$here/layouts/$name.svg" "$home/layouts/"
-cp "$here/themes/pierre-dark-colorblind.json" "$home/themes/"
+put "$here/mods/$name-toast/main.js" "$home/mods/$name-toast/main.js"
+put "$here/mods/$name-toast/mod.json" "$home/mods/$name-toast/mod.json"
+put "$here/layouts/$name.json" "$home/layouts/$name.json"
+put "$here/layouts/$name.svg" "$home/layouts/$name.svg"
+# The theme lives in Herdr's shared themes folder: a copy that differs is kept aside, not lost.
+theme="$home/themes/pierre-dark-colorblind.json"
+if [ -e "$theme" ] && ! cmp -s "$here/themes/pierre-dark-colorblind.json" "$theme"; then
+  cp "$theme" "$theme.bak"
+  echo "$name: updating $theme; the copy that was there is in $theme.bak" >&2
+fi
+put "$here/themes/pierre-dark-colorblind.json" "$theme"
 
 # Merge our key sections into the person's keys.json without replacing theirs.
 python3 - "$home/keys.json" "$here/keys.json" <<'PY'
