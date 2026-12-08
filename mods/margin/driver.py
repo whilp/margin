@@ -15,41 +15,9 @@ the queue and the answers. In the channel DIR the driver keeps state.json
 (what it is doing, any permission it waits on) and reads inbox/*.json
 (permission answers, interrupt, hand-off) that the mod drops there.
 
-The agent sits behind a small backend interface, so another agent (Codex,
+The agent sits behind the interface in backend.py, so another agent (Codex,
 a remote agent behind a web or gRPC API) can take Claude's place. Nothing
-in this file knows Claude's wire format, tools or prompt.
-
-  backend.app, backend.name     what Herdr (OSC 7501 app=) and people call it
-  start(session)                start or resume that conversation (OSError: can't run)
-  send(msg)                     one message, bound to a turn id the driver made:
-                                  {turn, text}  typed by the person
-                                  {turn, ask}   a margin comment, as data (below)
-                                The backend words an ask for its agent itself.
-  interrupt()                   stop the turn
-  answer(request, decision, message=None, answers=None)
-                                a permission request: allow / always / deny;
-                                ANSWERS {question: label | [labels]} for questions
-  read() -> [event]             what it said since last time (fds() are readable)
-  fds(), alive(), pid(), stop() its process; stop() waits, never two on one session
-  tui(session) -> argv | None   its own interactive program for the same conversation
-  optional: set_mode(mode), modes, recall(session, turn) -> {done, text} | None
-
-An ask: {kind: comment | reply, doc, id, line, quote, text,
-image?: {path, w, h, point?: {x, y}}}. doc is the file name, id the thread,
-line the passage's first line, quote the passage, text what the person wrote.
-
-Events are dicts with a "kind": ready {session, model, mode?}, mode {mode},
-turn_start {turn}, turn_end {turns: [turn ids], reason: done|interrupted|error,
-text, error?, cost?, local}, text {text}, tool {id, name, title,
-edit?: {path, pairs, whole}}, tool_done {id, ok, output},
-permission {id, tool, tool_id, title, input, always, preview?, questions?},
-permission_cancel {id}, activity {text}, notice {text}, exit {code, error}.
-
-A turn id names a message the driver sent. turn_start {turn: None} is a turn
-the agent began on its own; a turn_end whose turns name nothing of ours
-never touches the threads file. A preview is {kind: diff, path, pairs, whole}
-| {kind: command, text} | {kind: text, text}. A question is {question,
-header, multi, options: [{label, description}]}.
+in this file knows an agent's wire format, tools, prompt or process.
 """
 import argparse
 import base64
@@ -57,7 +25,6 @@ import codecs
 import fcntl
 import json
 import os
-import re
 import selectors
 import signal
 import subprocess
@@ -69,6 +36,7 @@ import uuid
 
 sys.dont_write_bytecode = True   # never write into the installed mod's folder: that reloads it
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import backend  # noqa: E402
 import margin  # noqa: E402
 from screen import (ACCENT, BOLD, DIM, GREY, RESET, SPIN, WARN, MINUS, Banner, Chat, Editor, Keys,  # noqa: E402
                     cells, clip, diff, wrap)
@@ -90,7 +58,7 @@ You can talk to {name} directly too.
 When {name} asks for permission: ↑ ↓ and ⏎, or a number. tab moves between
 the request and your draft. Several requests wait in line.
 
-Other /commands go to {name}: /model, /compact, /cost, …"""
+Other /commands go to {name}{commands}."""
 
 
 def osc(state, app, kind=None, msg=None):
@@ -178,24 +146,14 @@ class Driver:
             return False
 
     def orphan(self):
-        """An agent process an earlier driver left behind (it was killed
-        before it could stop it). Two processes on one session silently
-        lose turns, so it goes before ours starts."""
+        """Whatever an earlier driver left running when it was killed
+        before it could stop it: the backend knows what that is."""
         try:
             with open(os.path.join(self.channel, "state.json"), encoding="utf-8") as f:
-                old = json.load(f)
-            pid = int(old.get("child") or 0)
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                mine = self.session.encode() in f.read()
-        except (OSError, ValueError, TypeError):
+                previous = json.load(f)
+        except (OSError, ValueError):
             return
-        if pid and mine:
-            for sig in (signal.SIGTERM, signal.SIGTERM, signal.SIGKILL):
-                try:
-                    os.killpg(pid, sig)
-                except OSError:
-                    return
-                time.sleep(1.5)
+        self.backend.cleanup(previous, self.session)
 
     def recover(self):
         """Comments left in flight by an earlier driver that died. The agent
@@ -204,8 +162,7 @@ class Driver:
         left = [c for c in d["comments"] if c.get("status") == "sent"] if d else []
         if not left:
             return
-        recall = getattr(self.backend, "recall", None)
-        found = {c["id"]: recall(self.session, c.get("turn")) if recall and c.get("turn") else None for c in left}
+        found = {c["id"]: self.backend.recall(self.session, c["turn"]) if c.get("turn") else None for c in left}
 
         def fix(d):
             for c in d["comments"]:
@@ -237,7 +194,7 @@ class Driver:
             self.backend.start(self.session)
         except OSError as e:
             self.failures = [now] * 3
-            prog = getattr(self.backend, "program", None) or "it"
+            prog = self.backend.program or "it"
             self.error = (f"{self.backend.name} isn't installed here: no `{prog}` on PATH. Install it, then press ⏎ to try again."
                           if isinstance(e, FileNotFoundError) else f"{self.backend.name} can't start: {e.strerror or e}.")
             self.note(self.error, MINUS)
@@ -474,8 +431,9 @@ class Driver:
         if cmd in ("/exit", "/quit"):
             self.quit = True
         elif cmd == "/help":
-            modes = ", ".join(getattr(self.backend, "modes", ())) or "none"
-            self.chat.note(HELP.format(name=self.backend.name, modes=modes))
+            modes = ", ".join(self.backend.modes) or "none"
+            cmds = f": {self.backend.commands}" if self.backend.commands else ""
+            self.chat.note(HELP.format(name=self.backend.name, modes=modes, commands=cmds))
         elif cmd == "/mouse":
             self.chat.set_mouse(not self.chat.mouse)
             self.note("Mouse on: the wheel scrolls, a click folds a tool call; hold ⇧ to select text." if self.chat.mouse
@@ -654,8 +612,8 @@ class Driver:
         return True
 
     def set_mode(self, mode):
-        modes = getattr(self.backend, "modes", ())
-        if not hasattr(self.backend, "set_mode") or not modes:
+        modes = self.backend.modes
+        if not modes:
             self.note(f"{self.backend.name} has no permission modes.")
         elif not mode:
             self.note(f"Mode: {self.mode or 'default'}. Choose one with /mode <{' | '.join(modes)}>.")
@@ -750,13 +708,11 @@ class Driver:
         p = self.perm_focus()
         busy = self.turn or self.sent
         st = "tui" if self.handing else "blocked" if p else "working" if busy else "down" if self.error and not self.backend.alive() else "ready"
-        pid = getattr(self.backend, "pid", None)
-        child = pid() if callable(pid) else getattr(getattr(self.backend, "proc", None), "pid", None)
         t = self.turn
         perms = [{"id": x["id"], "title": x["title"], "tool": x["tool"], "always": x.get("always", False), "detail": perm_text(x),
                   "preview": x.get("preview"), "question": bool(x.get("questions")), "questions": x.get("questions"),
                   "comment": t and t["comment"]} for x in self.perms.values()]
-        return {"pid": os.getpid(), "child": child, "terminal": self.terminal, "backend": self.backend.name, "app": self.backend.app,
+        return {"pid": os.getpid(), "child": self.backend.pid(), "terminal": self.terminal, "backend": self.backend.name, "app": self.backend.app,
                 "session": self.session, "state": st, "turn": t and t["id"],
                 "comment": t and t["comment"], "activity": t and t["activity"], "since": t and int(t["started"] * 1000),
                 "permissions": perms, "permission": perms[0] if perms else None, "mode": self.mode,
@@ -865,7 +821,7 @@ class Driver:
             left = f"{MINUS}{self.error}{RESET}"
         elif self.chat.scroll:
             left = f"{GREY}reading back · ctrl-end or pgdn to return{RESET}"
-        model = re.sub(r"-(\d+)-(\d+)$", r" \1.\2", (self.model or "").replace("claude-", ""))
+        model = self.backend.label(self.model)
         right = []
         if model:
             right.append(model)
@@ -874,7 +830,7 @@ class Driver:
             right.append((WARN if pct >= 80 else "") + f"{pct}% context" + (GREY if pct >= 80 else ""))
         if (self.cost or 0) >= 0.01:
             right.append(f"${self.cost:.2f}")
-        if self.mode and self.mode != "default":
+        if self.mode and self.mode not in self.backend.quiet_modes:
             right.append(f"{WARN}{self.mode}{GREY}")
         right = " · ".join(right)
         room = w - cells(right) - 2
@@ -891,9 +847,8 @@ class Driver:
 
     def replay(self):
         """The conversation so far, from the agent's own record (if it keeps one)."""
-        history = getattr(self.backend, "history", None)
         try:
-            events = history(self.session) if history else None
+            events = self.backend.history(self.session)
         except Exception:      # a record we can't read is no reason not to start
             events = None
         if not events:
@@ -914,8 +869,8 @@ class Driver:
             return
         self.tty = raw_tty()
         self.chat.enter()
-        resumed = getattr(self.backend, "known", lambda s: False)(self.session)
-        self.mode = getattr(self.backend, "mode", None)
+        resumed = self.backend.known(self.session)
+        self.mode = self.backend.mode
         self.banner(resumed)
         if resumed:
             self.replay()
@@ -1029,13 +984,6 @@ def restore_tty(old):
             pass          # the terminal is gone (the pane closed)
 
 
-def backend_for(name, cwd, doc, script, mode, allow, args):
-    if name == "claude":
-        from backend_claude import Claude
-        return Claude(cwd, doc=doc, script=script, mode=mode, allow=allow, args=args)
-    sys.exit(f"margin: no backend {name!r}")
-
-
 def saved_mode(channel):
     try:
         with open(os.path.join(channel, "mode")) as f:
@@ -1051,14 +999,23 @@ def main(argv):
     ap.add_argument("--session", required=True)
     ap.add_argument("--script", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "margin.py"))
     ap.add_argument("--mode", default=None, help="the agent's permission mode; /mode in the pane overrides it")
-    ap.add_argument("--allow", action="append", default=[])
+    ap.add_argument("--allow", action="append", default=[], help="a command the agent may run without asking")
     ap.add_argument("--backend", default="claude")
     ap.add_argument("args", nargs="*")
     a = ap.parse_args(argv)
     doc = os.path.abspath(a.doc)
     os.makedirs(a.channel, exist_ok=True)
     mode = saved_mode(a.channel) or a.mode or os.environ.get("MARGIN_PERMISSION_MODE") or None
-    d = Driver(doc, a.channel, a.session, backend_for(a.backend, os.path.dirname(doc), doc, a.script, mode, a.allow, a.args))
+    try:
+        agent = backend.load(a.backend, cwd=os.path.dirname(doc), doc=doc, script=a.script, mode=mode, allow=a.allow, args=a.args)
+    except LookupError as e:
+        print(f"Margin can't start: {e}. Press enter to close; t in the document tries again.")
+        try:
+            input()
+        except EOFError:
+            pass
+        return 1
+    d = Driver(doc, a.channel, a.session, agent)
 
     def bye(*_):
         raise Stop()

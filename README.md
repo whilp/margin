@@ -23,7 +23,7 @@ only. Nothing is typed into a TUI.
 
 It installs everything under the name `margin`, beside any other
 Margin: `mods/margin` (`main.js`, `doc.js`, `protocol.js`,
-`driver.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
+`driver.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
 `margin.py`, `mod.json`),
 `layouts/margin.json`, `themes/pierre-dark-colorblind.json`, and its
 keys merged into `keys.json` (it never replaces a key you already use).
@@ -165,19 +165,25 @@ session (for an edit, usually `acceptEdits`).
 
 ### Other agents
 
-The driver talks to the agent through a small backend interface (documented
-at the top of `driver.py`): `start(session)`, `send({turn, text | ask})`,
+The driver talks to the agent through the interface in `backend.py`, which
+documents every call and event: `start(session)`, `send({turn, text | ask})`,
 `interrupt()`, `answer(request, decision, message, answers)`, `read()`
 returning neutral events (`turn_start` / `turn_end` with turn ids, `text`,
 `tool` with any edit's `path` and `pairs`, `tool_done`, `permission` with a
-`preview` and any `questions`, `exit`, …), `stop()` and `tui(session)`;
-optionally `set_mode`, `recall`. Everything Claude-specific (flags,
-stream-json, the control protocol, how a comment is worded, the system
-prompt, `app=claude-code`, where sessions live) is in `backend_claude.py`.
-`backend_codex.py` sketches Codex's app-server on the same interface; it is
-not wired in or tested against Codex. A remote agent (a web or gRPC
-service) would be one more file of the same shape. The mod's `backend`
-prop picks one.
+`preview` and any `questions`, `exit`, …), `stop()`; and, with safe
+defaults, `tui`, `set_mode`, `known`, `history`, `recall`, `cleanup` (what
+a killed driver left running) and `label`. `Process` there is the base for
+an agent run as a local child speaking JSON lines. `asks.py` words a
+comment as plain text and reads it back; any backend may use it.
+
+A backend is one file, `backend_<name>.py`, holding a `Backend` subclass;
+the tab's `backend` prop (`--backend <name>`) loads it by name. Everything
+Claude-specific (flags, stream-json, the control protocol, the system
+prompt's extras, `app=claude-code`, where sessions live) is in
+`backend_claude.py`. `backend_codex.py` drives Codex's app-server on the
+same interface; nobody has run it against a real Codex yet. A remote agent
+(a web or gRPC service) is one more file: its `fds()` is its socket and
+its `pid()` is `None`.
 
 ## Code
 
@@ -189,9 +195,11 @@ prop picks one.
   the permission card.
 - `mods/margin/driver.py`: the pane: the threads pump, turn-to-comment
   mapping, the inbox and state, Herdr status, the hand-off.
+- `mods/margin/backend.py`: the agent interface, its events, and loading a
+  backend by name.
+- `mods/margin/asks.py`: a comment worded for an agent, and read back.
 - `mods/margin/backend_claude.py`: Claude Code over stream-json.
-- `mods/margin/backend_codex.py`: a sketch of Codex's app-server
-  (not wired in).
+- `mods/margin/backend_codex.py`: Codex's app-server (untested on Codex).
 - `mods/margin/screen.py`: terminal drawing, Markdown and diffs,
   the input line.
 - `mods/margin/margin.py`: image copies, and the commands the agent

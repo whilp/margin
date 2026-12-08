@@ -1,0 +1,217 @@
+"""The agent behind Margin's driver, as an interface.
+
+The driver talks to one agent through a Backend. It never sees the agent's
+wire format, tools, prompt or process: only the calls and events below.
+Another agent (Codex, a remote agent behind a web or gRPC API) is one more
+file, backend_<name>.py, holding a Backend subclass; the tab's `backend`
+prop (driver.py --backend <name>) picks it.
+
+Calls the driver makes:
+
+  start(session)                start or resume that conversation (OSError: can't run)
+  send(msg) -> bool             one message, bound to a turn id the driver made:
+                                  {turn, text}  typed by the person
+                                  {turn, ask}   a margin comment, as data (below)
+                                The backend words an ask itself (asks.py).
+  interrupt()                   stop the turn
+  answer(request, decision, message=None, answers=None)
+                                a permission request: allow / always / deny;
+                                ANSWERS {question: label | [labels]} for questions
+  read() -> [event]             what it said since last time (fds() are readable)
+  fds(), alive(), stop()        stop() waits: never two agents on one session
+  pid() -> int | None           a local process, if there is one
+  tui(session) -> argv | None   its own interactive program for the conversation
+  set_mode(mode) -> bool        change the permission mode (one of `modes`)
+  known(session) -> bool        it has a record of SESSION (resume, not start)
+  history(session) -> [event]   that record as user / text / tool / tool_done events
+  recall(session, turn) -> {done, text} | None
+                                after a crash: did TURN finish, and its last words
+  cleanup(previous, session)    after a crash: end what the dead driver left
+                                running; PREVIOUS is its last state.json
+  label(model) -> str           a model id as people read it
+
+An ask: {kind: comment | reply, doc, id, line, quote, text,
+image?: {path, w, h, point?: {x, y}}}. doc is the file name, id the thread,
+line the passage's first line, quote the passage, text what the person wrote.
+Text and quote are whole; shortening them is wording.
+
+Events are dicts with a "kind":
+  ready {session, model, mode?}       the conversation is up (session may be new)
+  mode {mode}
+  turn_start {turn}                   turn None: a turn the agent began on its own
+  turn_end {turns: [turn ids], reason: done|interrupted|error, text, error?, cost?, local}
+                                      a turn_end naming nothing of ours never
+                                      touches the threads file
+  text_delta {text}, text {text}      streamed text, then the finished block
+  user {text, head?, quote?}          history only: what the person said
+  tool {id, name, title, edit?: {path, pairs, whole}}
+  tool_done {id, ok, output}
+  permission {id, tool, tool_id, title, input, always, preview?, questions?}
+  permission_cancel {id}
+  usage {context?, window?, output?}  tokens in the context window, its size, output so far
+  activity {text}, notice {text}
+  exit {code, error}                  the agent stopped; comes last
+
+A preview is {kind: diff, path, pairs, whole} | {kind: command, text} |
+{kind: text, text}. A question is {question, header, multi, options:
+[{label, description}]}.
+"""
+import importlib
+import json
+import os
+import re
+import signal
+import subprocess
+import time
+
+
+class Backend:
+    app = "agent"              # OSC 7501 app=: what Herdr calls it
+    name = "Agent"             # what people call it
+    program = None             # the command it runs, for "isn't installed" messages
+    modes = ()                 # permission modes /mode offers
+    quiet_modes = ()           # modes the pane's footer doesn't mention
+    commands = ""              # for /help: the agent's own /commands that work here
+
+    def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
+        self.cwd, self.doc, self.script = cwd, doc, script
+        self.mode, self.allow, self.args = mode or None, list(allow), list(args)
+
+    # Every backend has these.
+    def start(self, session):
+        raise NotImplementedError
+
+    def send(self, msg):
+        raise NotImplementedError
+
+    def interrupt(self):
+        raise NotImplementedError
+
+    def answer(self, req, decision, message=None, answers=None):
+        raise NotImplementedError
+
+    def read(self):
+        raise NotImplementedError
+
+    def fds(self):
+        return []
+
+    def alive(self):
+        return False
+
+    def stop(self):
+        pass
+
+    # These have safe defaults.
+    def pid(self):
+        return None
+
+    def tui(self, session):
+        return None
+
+    def set_mode(self, mode):
+        return False
+
+    def known(self, session):
+        return False
+
+    def history(self, session):
+        return []
+
+    def recall(self, session, turn):
+        return None
+
+    def cleanup(self, previous, session):
+        pass
+
+    def label(self, model):
+        return model or ""
+
+
+class Process(Backend):
+    """An agent run as a local child process speaking JSON lines on stdio."""
+
+    proc = None
+
+    def spawn(self, argv, stderr=True):
+        """Runs ARGV in its own process group, its pipes non-blocking."""
+        self.proc = subprocess.Popen(argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE if stderr else subprocess.DEVNULL, start_new_session=True,
+                                     env=dict(os.environ, MARGIN_AGENT=self.name))
+        for f in self.fds():
+            os.set_blocking(f.fileno(), False)
+
+    def write(self, obj):
+        try:
+            self.proc.stdin.write((json.dumps(obj) + "\n").encode())
+            self.proc.stdin.flush()
+            return True
+        except (OSError, AttributeError, ValueError):
+            return False
+
+    def fds(self):
+        return [f for f in (self.proc.stdout, self.proc.stderr) if f] if self.proc else []
+
+    def alive(self):
+        return self.proc is not None and self.proc.poll() is None
+
+    def pid(self):
+        return self.proc.pid if self.proc else None
+
+    def stop(self):
+        """Closes its input and waits; then TERM, then KILL its group."""
+        p, self.proc = self.proc, None
+        if not p:
+            return
+        try:
+            p.stdin.close()
+        except OSError:
+            pass
+        for sig in (None, signal.SIGTERM, signal.SIGKILL):
+            if sig:
+                try:
+                    os.killpg(p.pid, sig)
+                except OSError:
+                    pass
+            try:
+                p.wait(3)
+                return
+            except subprocess.TimeoutExpired:
+                continue
+        p.wait()
+
+    def cleanup(self, previous, session):
+        """A child a killed driver left running (its own process group
+        outlives the driver). If it is still on this session, it goes
+        before ours starts: two agents on one session lose turns."""
+        try:
+            pid = int((previous or {}).get("child") or 0)
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                mine = pid and session.encode() in f.read()
+        except (OSError, ValueError, TypeError):
+            return
+        if not mine:
+            return
+        for sig in (signal.SIGTERM, signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(pid, sig)
+            except OSError:
+                return
+            time.sleep(1.5)
+
+
+def load(name, **kw):
+    """The Backend subclass in backend_NAME.py, made with KW. LookupError
+    when there is no such backend."""
+    if not re.fullmatch(r"[a-z][a-z0-9_]*", name or ""):
+        raise LookupError(f"no backend {name!r}")
+    try:
+        mod = importlib.import_module(f"backend_{name}")
+    except ModuleNotFoundError as e:
+        if e.name != f"backend_{name}":
+            raise
+        raise LookupError(f"no backend {name!r}") from None
+    for v in vars(mod).values():
+        if isinstance(v, type) and issubclass(v, Backend) and v.__module__ == mod.__name__:
+            return v(**kw)
+    raise LookupError(f"backend_{name}.py has no Backend")

@@ -1,8 +1,9 @@
 """A sketch of OpenAI Codex as a Margin backend, through `codex app-server`.
 
-NOT WIRED IN and not run against Codex: driver.backend_for() does not offer
-it. It is here to show that the driver's backend interface (see driver.py)
-holds a second agent with no change to the driver or the mod. Method and
+NOT RUN against Codex: the tab's `backend: "codex"` prop loads it, but
+nobody has tried it on a real Codex yet. It is here to show that the
+backend interface (backend.py) holds a second agent with no change to the
+driver or the mod. Method and
 field names follow the Codex app-server protocol as documented in
 openai/codex (codex-rs/app-server/README.md); check them against the Codex
 version you run before wiring this in.
@@ -24,22 +25,21 @@ turn_end. A turn Codex starts itself has no Margin id.
 """
 import json
 import os
-import signal
-import subprocess
 
-from backend_claude import render, short, system_prompt   # the wording of an ask is plain text; reuse it
+from asks import render, short, system_prompt
+from backend import Process
 
 
-class Codex:
+class Codex(Process):
     app = "codex"              # OSC 7501 app=: Herdr's name for Codex, if it has one
     name = "Codex"
     program = "codex"
     modes = ("untrusted", "on-request", "never")   # Codex approval policies
 
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
-        self.cwd, self.mode, self.args = cwd, mode, list(args)
+        super().__init__(cwd, doc, script, mode, allow, args)
         self.prompt = system_prompt(doc, script) if doc else ""
-        self.proc, self.buf, self.next_id = None, b"", 1
+        self.buf, self.next_id = b"", 1
         self.thread = None         # Codex thread id: Margin's session
         self.calls = {}            # JSON-RPC id -> (method, Margin turn id)
         self.turns = {}            # Codex turn id -> Margin turn id
@@ -50,47 +50,17 @@ class Codex:
     # ---------------------------------------------------------- process
 
     def start(self, session):
-        self.proc = subprocess.Popen([self.program, "app-server", *self.args], cwd=self.cwd, stdin=subprocess.PIPE,
-                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True,
-                                     env=dict(os.environ, MARGIN_AGENT=self.name))
-        os.set_blocking(self.proc.stdout.fileno(), False)
+        self.spawn([self.program, "app-server", *self.args], stderr=False)
         self.call("initialize", {"clientInfo": {"name": "margin", "version": "1"}})
         # Margin's session id names a Codex thread once Codex has made one.
         params = {"cwd": self.cwd, "baseInstructions": self.prompt, **({"approvalPolicy": self.mode} if self.mode else {})}
         self.call("thread/resume" if session and session.startswith("codex:") else "thread/start",
                   dict(params, threadId=session[6:]) if session and session.startswith("codex:") else params)
 
-    def alive(self):
-        return self.proc is not None and self.proc.poll() is None
-
-    def pid(self):
-        return self.proc.pid if self.proc else None
-
-    def fds(self):
-        return [self.proc.stdout] if self.proc else []
-
-    def stop(self):
-        p, self.proc = self.proc, None
-        if p:
-            try:
-                p.stdin.close()
-                p.wait(3)
-            except (OSError, subprocess.TimeoutExpired):
-                os.killpg(p.pid, signal.SIGKILL)
-                p.wait()
-
     def tui(self, session):
         return [self.program, "resume", session[6:]] if session and session.startswith("codex:") else [self.program]
 
     # ---------------------------------------------------------- talking
-
-    def write(self, obj):
-        try:
-            self.proc.stdin.write((json.dumps(obj) + "\n").encode())
-            self.proc.stdin.flush()
-            return True
-        except (OSError, AttributeError, ValueError):
-            return False
 
     def call(self, method, params, turn=None):
         rid, self.next_id = self.next_id, self.next_id + 1
@@ -108,8 +78,10 @@ class Codex:
         return bool(self.current) and self.call("turn/interrupt", {"threadId": self.thread, "turnId": self.current})
 
     def set_mode(self, mode):
+        if mode not in self.modes:
+            return False
         self.mode = mode          # takes effect on the next turn/start
-        return mode in self.modes
+        return True
 
     def answer(self, req, decision, message=None, answers=None):
         rid = self.requests.pop(req["id"], None)

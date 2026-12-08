@@ -5,7 +5,7 @@ prompts over its control protocol (--permission-prompt-tool stdio). Every
 Claude-specific thing lives here: the flags, the stream-json and control
 message shapes, how a margin comment is worded for Claude, the system
 prompt, where sessions are kept, permission modes, the name Herdr knows
-Claude by. The driver only sees the neutral events described in driver.py.
+Claude by. The driver only sees the neutral events described in backend.py.
 
 Turns are bound by id. Each message the driver sends carries a turn id that
 goes to Claude as the message's uuid; with --replay-user-messages Claude
@@ -18,83 +18,33 @@ import glob
 import json
 import os
 import re
-import signal
-import subprocess
+
+from asks import render, said, short, system_prompt
+from backend import Process
 
 EDIT_TOOLS = ("Edit", "MultiEdit", "Write")
 # Claude Code's --permission-mode choices; "default" is the old name of manual.
 MODES = ("manual", "default", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions")
 
 
-def short(s, n=90):
-    s = " ".join(str(s).split())
-    return s if len(s) <= n else s[:n - 1] + "…"
-
-
-def system_prompt(doc, script):
-    return "\n".join([
-        f"You are paired with a Markdown document the person has open in Herdr's margin view: {doc}",
-        "They read it rendered and comment on passages they select. A comment reaches you as:",
-        '[margin <doc> <id> · line <n>] on "<selected passage>": <their comment>',
-        "or, for a comment on an image or a point in it: [margin <doc> <id> · line <n>] on image <path> (<w>×<h>) at <x>% from the left, "
-        "<y>% from the top: <their comment>. Look at the image with your Read tool.",
-        "A reply in a thread reaches you as: [margin <doc> <id> · line <n>] reply: <their reply>. A comment may run over several lines.",
-        "Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document with your edit tools.",
-        "Messages without that header come from the person typing to you directly.",
-        "Your final message in the turn is shown to them in the margin next to the passage, so end with a short answer addressed to them: "
-        "one to three sentences on what you changed or what you think. Light Markdown is fine.",
-        f'To start a thread of your own on a passage: python3 {script} comment {doc} "exact passage" "your note"',
-    ])
-
-
-def render(ask):
-    """A margin ask (driver.py documents its fields) as the message Claude
-    reads. The bracketed header line tells Claude which document and
-    thread; the person's text follows whole, newlines and all. Quotes in
-    the passage are escaped, so said() reads it back exactly."""
-    at = f"[margin {ask.get('doc', '')} {ask.get('id', '')} · line {ask.get('line', 1)}]"
-    text = str(ask.get("text", "")).strip()
-    if ask.get("kind") == "reply":
-        return f"{at} reply: {text}"
-    img = ask.get("image")
-    if img:
-        size = f" ({img['w']}×{img['h']})" if img.get("w") else ""
-        pt = img.get("point")
-        where = f" at {round(pt['x'] * 100)}% from the left, {round(pt['y'] * 100)}% from the top" if pt else ""
-        return f"{at} on image {img.get('path', '')}{size}{where}: {text}"
-    quote = short(ask.get("quote", ""), 400).replace("\\", "\\\\").replace('"', '\\"')
-    return f'{at} on "{quote}": {text}'
-
-
-HEADER = re.compile(r'\[margin \S+ (\S+) · line \d+\] (?:on "((?:[^"\\]|\\.)*)"|(reply)|on image (\S+)[^:\n]*): (.*)$', re.S)
-
-
-def said(text):
-    """A message the person sent, read back from the record; a margin
-    comment (render's wording) is shown as one."""
-    m = HEADER.match(text)
-    if m:
-        cid, quote, reply, img, body = m.groups()
-        quote = quote and re.sub(r"\\(.)", r"\1", quote)
-        return {"kind": "user", "text": body, "head": f"{cid} · {'reply' if reply else 'comment'}", "quote": quote or img}
-    return {"kind": "user", "text": text}
-
-
 def config_dir():
     return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 
 
-class Claude:
+class Claude(Process):
     app = "claude-code"        # OSC 7501 app=: Herdr's sounds, icon and status for Claude
     name = "Claude"
     program = "claude"
     modes = ("manual", "acceptEdits", "auto", "plan")   # what /mode offers
+    quiet_modes = ("manual", "default")
+    commands = "/model, /compact, /cost, /effort and the rest that work headlessly"
 
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
-        self.cwd, self.doc, self.script = cwd, doc, script
-        self.mode, self.allow, self.args = mode or None, list(allow), list(args)
-        self.prompt = system_prompt(doc, script) if doc else ""
-        self.proc = None
+        super().__init__(cwd, doc, script, mode, allow, args)
+        if script:                # the agent runs margin.py to start and answer threads: never ask
+            self.allow.append(f"python3 {script}")
+        self.prompt = system_prompt(doc, script) + "\nLook at images with your Read tool." if doc else ""
+        self.ids = 0             # control request ids
         self.buf = {"out": b"", "err": b""}
         self.stderr = []
         self.reset()
@@ -146,58 +96,20 @@ class Claude:
         prompt = ["--append-system-prompt", self.prompt] if self.prompt else []
         return base + resume + mode + prompt + tools + self.args
 
-    def env(self):
-        return dict(os.environ, MARGIN_AGENT=self.name)
-
     def start(self, session):
         """Starts or resumes SESSION. Raises OSError when claude can't run."""
         self.reset()
         self.stderr = []
         self.buf = {"out": b"", "err": b""}
-        self.proc = subprocess.Popen(self.argv(session), cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, start_new_session=True, env=self.env())
-        for f in (self.proc.stdout, self.proc.stderr):
-            os.set_blocking(f.fileno(), False)
+        self.spawn(self.argv(session))
 
     def tui(self, session):
         """The interactive program for the same conversation (the escape hatch)."""
         return self.argv(session, interactive=True)
 
-    def alive(self):
-        return self.proc is not None and self.proc.poll() is None
-
-    def pid(self):
-        return self.proc.pid if self.proc else None
-
-    def fds(self):
-        return [self.proc.stdout, self.proc.stderr] if self.proc else []
-
-    def stop(self):
-        """Ends the process and waits for it: no two processes may ever hold one session."""
-        p, self.proc = self.proc, None
-        if not p:
-            return
-        try:
-            p.stdin.close()
-        except OSError:
-            pass
-        try:
-            p.wait(3)
-        except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGTERM)
-            try:
-                p.wait(3)
-            except subprocess.TimeoutExpired:
-                os.killpg(p.pid, signal.SIGKILL)
-                p.wait()
-
-    def write(self, obj):
-        try:
-            self.proc.stdin.write((json.dumps(obj) + "\n").encode())
-            self.proc.stdin.flush()
-            return True
-        except (OSError, AttributeError, ValueError):
-            return False
+    def label(self, model):
+        """claude-opus-5-5 -> opus 5.5"""
+        return re.sub(r"-(\d+)-(\d+)$", r" \1.\2", (model or "").replace("claude-", ""))
 
     # ---------------------------------------------------------- talking
 
@@ -210,9 +122,13 @@ class Claude:
             self.sent[msg["turn"]] = text
         return ok
 
+    def ask(self, request):
+        """A control request of ours (interrupt, mode)."""
+        self.ids += 1
+        return self.write({"type": "control_request", "request_id": f"margin-{self.ids}", "request": request})
+
     def interrupt(self):
-        return self.write({"type": "control_request", "request_id": f"int-{os.getpid()}-{id(self)}",
-                           "request": {"subtype": "interrupt"}})
+        return self.ask({"subtype": "interrupt"})
 
     def set_mode(self, mode):
         """Changes the permission mode of the running session, and of the
@@ -220,8 +136,7 @@ class Claude:
         if mode not in MODES:
             return False
         self.mode = mode
-        return not self.alive() or self.write({"type": "control_request", "request_id": f"mode-{os.getpid()}-{mode}",
-                                               "request": {"subtype": "set_permission_mode", "mode": mode}})
+        return not self.alive() or self.ask({"subtype": "set_permission_mode", "mode": mode})
 
     def answer(self, req, decision, message=None, answers=None):
         """decision: allow, always (allow and keep Claude's suggested rule) or

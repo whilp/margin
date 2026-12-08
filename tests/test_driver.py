@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
 sys.dont_write_bytecode = True
 import margin  # noqa: E402
 import screen  # noqa: E402
+import backend  # noqa: E402
 from backend_claude import Claude  # noqa: E402
 from driver import Driver  # noqa: E402
 
@@ -217,7 +218,22 @@ class CodexSketch(unittest.TestCase):
         self.assertEqual((end["turns"], end["reason"]), (["T1"], "done"))
 
 
-class FakeBackend:
+class Loading(unittest.TestCase):
+    def test_backends_load_by_name(self):
+        self.assertEqual(type(backend.load("claude", cwd="/w")).__name__, "Claude")
+        self.assertEqual(type(backend.load("codex", cwd="/w")).__name__, "Codex")
+        for bad in ("nope", "../x", ""):
+            with self.assertRaises(LookupError):
+                backend.load(bad, cwd="/w")
+
+    def test_claude_trusts_its_own_script(self):
+        c = backend.load("claude", cwd="/w", doc="/w/d.md", script="/m/margin.py")
+        argv = c.argv("s")
+        self.assertIn("Bash(python3 /m/margin.py:*)", argv)
+        self.assertEqual(c.label("claude-opus-5-5"), "opus 5.5")
+
+
+class FakeBackend(backend.Backend):
     app, name = "fake-agent", "Fake"
     modes = ("manual", "auto")
 
