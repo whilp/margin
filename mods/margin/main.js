@@ -336,9 +336,10 @@ export default class Margin extends View {
         const extra = props()?.agent_args ?? [];
         const mode = props()?.permission_mode;
         const backend = props()?.backend;
+        const allow = (props()?.allow ?? []).flatMap((c) => ["--allow", String(c)]);
         const argv = ["sh", "-c", 'cd "$0" && exec python3 -B "$@"', this.dir, `${this.home}/driver.py`, this.file,
           "--channel", this.channel, "--script", this.script,
-          ...(mode ? ["--mode", mode] : []), ...(backend ? ["--backend", backend] : []), ...(extra.length ? ["--", ...extra] : [])];
+          ...(mode ? ["--mode", mode] : []), ...(backend ? ["--backend", backend] : []), ...allow, ...(extra.length ? ["--", ...extra] : [])];
         run("pane.split", { pane: me.pane, direction: "down", argv });
       } finally {
         this.starting = false; cx.notify();

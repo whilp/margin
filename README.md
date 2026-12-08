@@ -129,6 +129,10 @@ for edits and commands), `acceptEdits` (edits without asking), `auto`
    Claude ignores a project's `.claude/settings.json` mode in an untrusted
    folder.)
 
+The tab's `allow` prop lists commands the agent may run without asking, each
+a command prefix (`{"allow":["pay agent workspace list"]}` lets Claude run
+`pay agent workspace list --json`).
+
 `/mode` alone shows the current mode; the pane's footer always names it
 (`manual` plainly, the others in the warning colour). "Always" on a card adds Claude's own suggested rule for the
 session (for an edit, usually `acceptEdits`).
