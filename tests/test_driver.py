@@ -181,6 +181,28 @@ class ClaudeTurns(unittest.TestCase):
                 os.environ["CLAUDE_CONFIG_DIR"] = old
 
 
+class CodexSketch(unittest.TestCase):
+    """The unwired Codex sketch speaks the same neutral events."""
+
+    def test_turns_and_approvals(self):
+        from backend_codex import Codex
+        c, out = Codex("/w", "/w/doc.md", "/m/margin.py"), []
+        c.write = lambda obj: out.append(obj) or True
+        c.proc = type("P", (), {"poll": lambda self: None})()
+        c.calls[1] = ("thread/start", None)
+        self.assertEqual(c.parse({"id": 1, "result": {"thread": {"id": "th"}}})[0]["session"], "codex:th")
+        c.send({"turn": "T1", "ask": {"kind": "reply", "doc": "d.md", "id": "c1", "line": 1, "text": "ok"}})
+        call = out[-1]
+        self.assertEqual((call["method"], call["params"]["input"][0]["text"]), ("turn/start", "[margin d.md c1 · line 1] reply: ok"))
+        c.parse({"id": call["id"], "result": {"turn": {"id": "x1"}}})
+        self.assertEqual(c.parse({"method": "turn/started", "params": {"turn": {"id": "x1"}}}), [{"kind": "turn_start", "turn": "T1"}])
+        perm = c.parse({"id": 9, "method": "item/commandExecution/requestApproval", "params": {"itemId": "i1", "command": "ls"}})[0]
+        c.answer(perm, "always")
+        self.assertEqual(out[-1], {"jsonrpc": "2.0", "id": 9, "result": {"decision": "acceptForSession"}})
+        end = c.parse({"method": "turn/completed", "params": {"turn": {"id": "x1", "status": "completed"}}})[0]
+        self.assertEqual((end["turns"], end["reason"]), (["T1"], "done"))
+
+
 class FakeBackend:
     app, name = "fake-agent", "Fake"
     modes = ("manual", "auto")
