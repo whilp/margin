@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs Margin into the Herdr app's home: the mod (with its driver and
-# agent backends), its layout, the Pierre dark colorblind theme and its keys,
+# agent backends), its layout with its IBM Plex fonts, the Pierre dark colorblind theme and its keys,
 # all under the name margin, so it never touches another mod.
 # Run again to update; your own keys always win.
 set -eu
@@ -9,7 +9,12 @@ home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 name=margin
 [ -d "$home" ] || { echo "$name: no Herdr app home at $home; open Herdr once first" >&2; exit 1; }
 
-mkdir -p "$home/mods/$name" "$home/layouts" "$home/themes" "$home/data/$name"
+mkdir -p "$home/mods/$name/fonts" "$home/layouts" "$home/themes" "$home/data/$name"
+# The layout's fonts (IBM Plex Sans and Mono, SIL OFL): Herdr loads a mod's
+# fonts/ at start and on the next look change. Copy only what changed.
+for f in "$here"/mods/$name/fonts/*; do
+  cmp -s "$f" "$home/mods/$name/fonts/${f##*/}" 2>/dev/null || cp "$f" "$home/mods/$name/fonts/"
+done
 # Copy to a temporary name, then move: every write under mods/ reloads the
 # mod, so main.js (what Herdr loads) and mod.json land last, after what they import.
 rm -f "$home"/data/$name/.install-*

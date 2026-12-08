@@ -6,8 +6,8 @@
   "preview": "layouts/margin.svg",
   "theme": "pierre-dark-colorblind",
   "background": "canvas",
-  "ui_font": "Geist",
-  "font": "JetBrains Mono",
+  "ui_font": "IBM Plex Sans",
+  "font": "IBM Plex Mono",
   "font_size": 13,
   "terminal_padding": [10, 18],
   "children": [
