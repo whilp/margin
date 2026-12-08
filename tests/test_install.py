@@ -30,11 +30,16 @@ class Install(unittest.TestCase):
     def test_a_second_run_changes_nothing_and_drops_stale_files(self):
         self.install()
         open(os.path.join(self.home, "mods", "margin", "old_backend.py"), "w").close()
+        open(os.path.join(self.home, "mods", "margin", "backend_mine.py"), "w").close()     # the person's own
+        with open(os.path.join(self.home, "data", "margin", "installed"), "a") as f:
+            f.write("old_backend.py\n")                  # an earlier install put it there
+        self.install()
         before = self.files()
         self.install()
         after = self.files()
-        del before["mods/margin/old_backend.py"]
         self.assertEqual(after, before)
+        self.assertNotIn("mods/margin/old_backend.py", after)
+        self.assertIn("mods/margin/backend_mine.py", after)
         self.assertFalse([f for f in after if ".install-" in f])
 
     def test_the_persons_keys_win(self):

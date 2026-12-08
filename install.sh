@@ -28,10 +28,17 @@ for f in "$here"/mods/$name/*.js "$here"/mods/$name/*.py; do
 done
 put "$here/mods/$name/main.js" "$home/mods/$name/main.js"
 put "$here/mods/$name/mod.json" "$home/mods/$name/mod.json"
-# A file the repo no longer has (a renamed backend) would still load: remove it.
-for f in "$home"/mods/$name/*.js "$home"/mods/$name/*.py; do
-  [ -e "$f" ] && [ ! -e "$here/mods/$name/${f##*/}" ] && rm -f "$f"
-done
+# A file an earlier install put there that the repo no longer has (a
+# renamed backend) would still load: remove it. Only those: a backend you
+# added yourself (backend_<name>.py) stays.
+manifest="$home/data/$name/installed"
+if [ -f "$manifest" ]; then
+  while IFS= read -r n; do
+    [ -n "$n" ] && [ ! -e "$here/mods/$name/$n" ] && rm -f "$home/mods/$name/$n"
+  done < "$manifest"
+fi
+(cd "$here/mods/$name" && ls *.js *.py) > "$manifest.new"
+cmp -s "$manifest.new" "$manifest" && rm -f "$manifest.new" || mv "$manifest.new" "$manifest"
 # The layout's notifications: quiet about the agent of a Margin tab you're in.
 put "$here/mods/$name-toast/main.js" "$home/mods/$name-toast/main.js"
 put "$here/mods/$name-toast/mod.json" "$home/mods/$name-toast/mod.json"
