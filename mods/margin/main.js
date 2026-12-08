@@ -1449,7 +1449,9 @@ export default class Margin extends View {
     const key = (r, j) => `${i}:${r}:${j}:${all[r][j].text}`;
     const cw = (r, j) => (this.tw[key(r, j)] ?? plain(all[r][j].text).length * CHAR_W) + 2;
     const w = tbl.head.map((_, j) => Math.max(...all.map((_, r) => cw(r, j))) + 2 * CELL_PAD);
-    const probe = v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).children(all.flatMap((row, r) => row.map((c, j) =>
+    // Once every cell is measured the copy goes: it cost a layout every frame.
+    const measured = all.every((row, r) => row.every((_, j) => this.tw[key(r, j)] !== undefined));
+    const probe = measured ? null : v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).children(all.flatMap((row, r) => row.map((c, j) =>
       h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1).font_weight(600))
         .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
         .child(plain(c.text) || " "))));
@@ -1458,23 +1460,58 @@ export default class Margin extends View {
     const avail = wide ? content : Math.min(MEASURE, this.docW ? W - 2 * PAD - GUTTER - GAP : MEASURE);
     const sum = (a) => a.reduce((x, y) => x + y, 0), total = sum(w);
     const scroll = total > avail;
-    const cell = (c, r, j) => {
+    const box = (j, el) => {
+      el = el.flex_none().w(w[j]).pl(j === 0 ? 0 : CELL_PAD).pr(CELL_PAD).whitespace_nowrap();
+      if (align[j] === "right") el = el.text_right(); else if (align[j] === "center") el = el.text_center();
+      return el;
+    };
+    // The header: one TextView per cell, on a hairline.
+    const head = (c, j) => {
       // A selection or comment in a cell maps back to the file by the cell's offset.
-      const tv = this.paint(TextView.markdown(`blk-${i}-${r}-${j}`, c.text || " ").selectable(true).raw_html(false)
+      const tv = this.paint(TextView.markdown(`blk-${i}-0-${j}`, c.text || " ").selectable(true).raw_html(false)
         .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: s.range.start + c.start, end: s.range.end + c.start } }, cx)),
         b.start + c.start, b.start + c.end, t, live, tinted);
-      const left = j === 0 ? 0 : CELL_PAD;
-      return div().flex_none().w(w[j]).pl(left).pr(CELL_PAD).py(r ? 5 : 4).whitespace_nowrap()
-        .when(r === 0, (el) => el.text_color(t.muted).text_size(TABLE_TEXT - 1).font_weight(600))
-        .child(div().w(w[j] - left - CELL_PAD).when(align[j] === "right", (el) => el.text_right()).when(align[j] === "center", (el) => el.text_center()).child(tv));
+      return box(j, div()).py(4).text_color(t.muted).text_size(TABLE_TEXT - 1).font_weight(600).child(tv);
     };
+    // The body: one TextView per column, a cell a line (hard breaks), each
+    // line as tall as a padded row. A TextView costs a layout every frame
+    // (~0.3 ms each, on screen or not), so N columns replace N × rows of
+    // them. SEGS maps the column's Markdown back to the file, so
+    // selections, comments and tints still land on the cell.
+    const ROW = Math.round(TABLE_TEXT * 1.4) + 10;
+    const column = (j) => {
+      let md = "";
+      const segs = [];
+      for (const row of tbl.rows) {
+        const c = row[j];
+        if (md) md += "\\\n";
+        // A cell that would start a list, heading or quote is escaped.
+        if (/^([-+*#>]|\d+[.)])/.test(c.text)) md += "\\";
+        segs.push({ md: md.length, src: c.start, len: c.text.length });
+        md += c.text || "\u00a0";
+      }
+      const toSrc = (o) => { let g = segs[0]; for (const x of segs) if (x.md <= o) g = x; return g.src + Math.max(0, Math.min(o - g.md, g.len)); };
+      let tv = TextView.markdown(`tcol-${i}-${j}`, md).selectable(true).raw_html(false)
+        .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: toSrc(s.range.start), end: toSrc(s.range.end) } }, cx));
+      for (const g of segs) {
+        if (!g.len) continue;
+        // paint() offsets from the cell's start; this moves them into the column.
+        const cell = { highlight_range: (s, e, color) => { tv = tv.highlight_range(g.md + s, g.md + e, color); return cell; } };
+        this.paint(cell, b.start + g.src, b.start + g.src + g.len, t, live, tinted);
+      }
+      return box(j, div()).line_height(`${ROW}px`).child(tv);
+    };
+    // Row heights for rowTop: the header is measured, body rows are ROW each.
+    const rh = (this.rh[i] ??= []);
+    for (let r = 1; r < all.length; r++) rh[r] = ROW;
     const part = (from, to) => {
-      const width = sum(w.slice(from, to));
-      // The first part's rows are measured, so a thread on a row sits beside it (rowTop).
-      return v_flex().w(width).flex_none().children(all.map((row, r) => h_flex().id(`tr-${i}-${from}-${r}`).w(width).items_start()
-        .when(r === 0, (el) => el.border_b(1).border_color(t.border))
-        .when(from === 0, (el) => el.on_size_change((size, cx) => this.measure(this.rh[i] ??= [], r, size.height / zoom, cx)))
-        .children(row.slice(from, to).map((c, k) => cell(c, r, from + k)))));
+      const width = sum(w.slice(from, to)), cols = [];
+      for (let j = from; j < to; j++) cols.push(j);
+      return v_flex().w(width).flex_none()
+        .child(h_flex().id(`tr-${i}-${from}-0`).w(width).items_start().border_b(1).border_color(t.border)
+          .on_size_change((size, cx) => this.measure(rh, 0, size.height / zoom, cx))
+          .children(cols.map((j) => head(tbl.head[j], j))))
+        .when(tbl.rows.length > 0, (el) => el.child(h_flex().w(width).items_start().children(cols.map(column))));
     };
     let body = part(0, n);
     if (scroll) {
@@ -1499,7 +1536,7 @@ export default class Margin extends View {
         .when(more, (el) => el.child(fade("right")));
     }
     return div().id(`bw-${i}`).relative().w_full().py(10).text_size(TABLE_TEXT).line_height(1.4)
-      .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(probe).child(body);
+      .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).when(Boolean(probe), (el) => el.child(probe)).child(body);
   }
 
   bannerRow(t) {
@@ -1595,7 +1632,7 @@ export default class Margin extends View {
       .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface))
       // A click puts the keyboard's block where you clicked, so ⌘V, a drop or e acts there.
       .on_mouse_down("left", (_e, cx) => { if (this.cursor !== i || this.kb) { this.cursor = i; this.kb = false; cx.notify(); } })
-      .when(Boolean(keys[i]), (el) => el.on_hover((h, cx) => { const next = h ? i : this.hoverHead === i ? null : this.hoverHead; if (next !== this.hoverHead) { this.hoverHead = next; cx.notify(); } })
+      .when(Boolean(keys[i]), (el) => el.on_hover((h, cx) => this.hoverHeading(i, h, cx))
         .child(this.foldMark(i, t)))
       .child(r))
       .when(i === 0, (el) => el.pt(TOP)));
@@ -1649,6 +1686,14 @@ export default class Margin extends View {
       y += hs[r] ?? 0;
     }
     return 10;
+  }
+
+  // The pointer on heading I (or off it). Scrolling slides headings under a
+  // still pointer, and each one would cost two whole frames, so the # marks
+  // follow only once the pointer has stayed a moment.
+  hoverHeading(i, h, cx) {
+    this.wantHead = h ? i : this.wantHead === i ? null : this.wantHead;
+    cx.timer.after(120, (cx) => { if (this.wantHead !== this.hoverHead) { this.hoverHead = this.wantHead; cx.notify(); } });
   }
 
   // In the left margin of heading I, its own # marks (## for level 2),
