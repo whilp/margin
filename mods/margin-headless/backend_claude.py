@@ -3,8 +3,16 @@
 One long-lived `claude -p` speaking stream-json both ways, with permission
 prompts over its control protocol (--permission-prompt-tool stdio). Every
 Claude-specific thing lives here: the flags, the stream-json and control
-message shapes, where sessions are kept, the name Herdr knows Claude by.
-The driver only sees the neutral events described in driver.py.
+message shapes, how a margin comment is worded for Claude, the system
+prompt, where sessions are kept, permission modes, the name Herdr knows
+Claude by. The driver only sees the neutral events described in driver.py.
+
+Turns are bound by id. Each message the driver sends carries a turn id that
+goes to Claude as the message's uuid; with --replay-user-messages Claude
+echoes the message back when it takes it into a turn. The result that ends
+that turn names every turn id echoed since the last result. A turn Claude
+starts on its own (a background task finishing) echoes nothing of ours, so
+its result names no turn and never lands on a comment.
 """
 import glob
 import json
@@ -13,6 +21,8 @@ import signal
 import subprocess
 
 EDIT_TOOLS = ("Edit", "MultiEdit", "Write")
+# Claude Code's --permission-mode choices; "default" is the old name of manual.
+MODES = ("manual", "default", "acceptEdits", "auto", "plan", "dontAsk", "bypassPermissions")
 
 
 def short(s, n=90):
@@ -20,13 +30,55 @@ def short(s, n=90):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+def one_line(s, n):
+    return short(s, n)
+
+
+def system_prompt(doc, script):
+    return "\n".join([
+        f"You are paired with a Markdown document the person has open in Herdr's margin view: {doc}",
+        "They read it rendered and comment on passages they select. A comment reaches you as:",
+        '[margin <doc> <id> · line <n>] on "<selected passage>": <their comment>',
+        "or, for a comment on an image or a point in it: [margin <doc> <id> · line <n>] on image <path> (<w>×<h>) at <x>% from the left, "
+        "<y>% from the top: <their comment>. Look at the image with your Read tool.",
+        "Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document with your edit tools.",
+        "Messages without that header come from the person typing to you directly.",
+        "Your final message in the turn is shown to them in the margin next to the passage, so end with a short answer addressed to them: "
+        "one to three sentences on what you changed or what you think. Light Markdown is fine.",
+        f'To start a thread of your own on a passage: python3 {script} comment {doc} "exact passage" "your note"',
+    ])
+
+
+def render(ask):
+    """A margin ask (driver.py documents its fields) as the message Claude
+    reads. The bracketed header tells Claude which document and thread."""
+    at = f"[margin {ask.get('doc', '')} {ask.get('id', '')} · line {ask.get('line', 1)}]"
+    said = one_line(ask.get("text", ""), 2000)
+    if ask.get("kind") == "reply":
+        return f"{at} reply: {said}"
+    img = ask.get("image")
+    if img:
+        size = f" ({img['w']}×{img['h']})" if img.get("w") else ""
+        pt = img.get("point")
+        where = f" at {round(pt['x'] * 100)}% from the left, {round(pt['y'] * 100)}% from the top" if pt else ""
+        return f"{at} on image {img.get('path', '')}{size}{where}: {said}"
+    return f'{at} on "{one_line(ask.get("quote", ""), 400)}": {said}'
+
+
+def config_dir():
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+
+
 class Claude:
     app = "claude-code"        # OSC 7501 app=: Herdr's sounds, icon and status for Claude
     name = "Claude"
     program = "claude"
+    modes = ("manual", "acceptEdits", "auto", "plan")   # what /mode offers
 
-    def __init__(self, cwd, prompt, allow=(), args=()):
-        self.cwd, self.prompt, self.allow, self.args = cwd, prompt, list(allow), list(args)
+    def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
+        self.cwd, self.doc, self.script = cwd, doc, script
+        self.mode, self.allow, self.args = mode or None, list(allow), list(args)
+        self.prompt = system_prompt(doc, script) if doc else ""
         self.proc = None
         self.buf = {"out": b"", "err": b""}
         self.stderr = []
@@ -36,20 +88,37 @@ class Claude:
         self.tools = {}          # tool_use id -> neutral tool event, until its result
         self.suggest = {}        # permission request id -> Claude's "don't ask again" rules
         self.ready = None        # the init we last reported
+        self.sent = {}           # turn id -> text, sent and not yet echoed
+        self.echoed = []         # turn ids Claude took into the turn now running
+        self.busy = False        # a turn is running, ours or Claude's own
 
     # ---------------------------------------------------------- process
 
     @staticmethod
-    def known(session):
-        """Claude Code keeps each session as ~/.claude/projects/<dir>/<id>.jsonl."""
-        return bool(session) and bool(glob.glob(os.path.expanduser(f"~/.claude/projects/*/{session}.jsonl")))
+    def transcript(session):
+        """Claude Code keeps each session as <config>/projects/<dir>/<id>.jsonl."""
+        if not session:
+            return None
+        hits = glob.glob(os.path.join(config_dir(), "projects", "*", f"{session}.jsonl"))
+        return hits[0] if hits else None
+
+    @classmethod
+    def known(cls, session):
+        return bool(cls.transcript(session))
 
     def argv(self, session, interactive=False):
         resume = ["--resume", session] if self.known(session) else ["--session-id", session]
         tools = [a for p in self.allow for a in ("--allowedTools", f"Bash({p}:*)")]
+        # With no mode of Margin's own, Claude applies the person's settings
+        # (permissions.defaultMode in ~/.claude/settings.json) by itself.
+        mode = ["--permission-mode", self.mode] if self.mode else []
         base = [self.program] if interactive else [self.program, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                                                "--verbose", "--permission-prompt-tool", "stdio"]
-        return base + resume + ["--append-system-prompt", self.prompt] + tools + self.args
+                                                "--verbose", "--permission-prompt-tool", "stdio", "--replay-user-messages"]
+        prompt = ["--append-system-prompt", self.prompt] if self.prompt else []
+        return base + resume + mode + prompt + tools + self.args
+
+    def env(self):
+        return dict(os.environ, MARGIN_AGENT=self.name)
 
     def start(self, session):
         """Starts or resumes SESSION. Raises OSError when claude can't run."""
@@ -57,7 +126,7 @@ class Claude:
         self.stderr = []
         self.buf = {"out": b"", "err": b""}
         self.proc = subprocess.Popen(self.argv(session), cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE, start_new_session=True)
+                                     stderr=subprocess.PIPE, start_new_session=True, env=self.env())
         for f in (self.proc.stdout, self.proc.stderr):
             os.set_blocking(f.fileno(), False)
 
@@ -67,6 +136,9 @@ class Claude:
 
     def alive(self):
         return self.proc is not None and self.proc.poll() is None
+
+    def pid(self):
+        return self.proc.pid if self.proc else None
 
     def fds(self):
         return [self.proc.stdout, self.proc.stderr] if self.proc else []
@@ -100,23 +172,39 @@ class Claude:
 
     # ---------------------------------------------------------- talking
 
-    def send(self, text):
-        return self.write({"type": "user", "message": {"role": "user", "content": text}})
+    def send(self, msg):
+        """MSG: {turn, text} typed by the person, or {turn, ask} from the margin."""
+        text = render(msg["ask"]) if msg.get("ask") else msg.get("text", "")
+        ok = self.write({"type": "user", "uuid": msg["turn"], "session_id": "", "parent_tool_use_id": None,
+                         "message": {"role": "user", "content": text}})
+        if ok:
+            self.sent[msg["turn"]] = text
+        return ok
 
     def interrupt(self):
         return self.write({"type": "control_request", "request_id": f"int-{os.getpid()}-{id(self)}",
                            "request": {"subtype": "interrupt"}})
 
-    def answer(self, req, decision, message=None):
-        """decision: allow, always (allow and keep Claude's suggested rule) or deny.
-        For a question, `answers` maps each question to the chosen label."""
+    def set_mode(self, mode):
+        """Changes the permission mode of the running session, and of the
+        next start."""
+        if mode not in MODES:
+            return False
+        self.mode = mode
+        return not self.alive() or self.write({"type": "control_request", "request_id": f"mode-{os.getpid()}-{mode}",
+                                               "request": {"subtype": "set_permission_mode", "mode": mode}})
+
+    def answer(self, req, decision, message=None, answers=None):
+        """decision: allow, always (allow and keep Claude's suggested rule) or
+        deny. For a question, ANSWERS maps each question to the chosen
+        label(s); Claude's AskUserQuestion takes multi-select as one string."""
         sugg = self.suggest.pop(req["id"], None)
         if decision == "deny":
             res = {"behavior": "deny", "message": message or "The person declined this."}
         else:
             inp = dict(req.get("input") or {})
-            if req.get("answers"):
-                inp["answers"] = req["answers"]
+            if answers:
+                inp["answers"] = {q: ", ".join(a) if isinstance(a, list) else a for q, a in answers.items()}
             res = {"behavior": "allow", "updatedInput": inp}
             if decision == "always" and sugg:
                 res["updatedPermissions"] = sugg
@@ -159,6 +247,13 @@ class Claude:
 
     # ---------------------------------------------------------- stream-json -> neutral events
 
+    def started(self):
+        """Claude is working on something: a turn of its own when nothing of ours was echoed."""
+        if self.busy:
+            return []
+        self.busy = True
+        return [{"kind": "turn_start", "turn": None}]
+
     def parse(self, e):
         t, sub = e.get("type"), e.get("subtype")
         if t == "control_request":
@@ -170,13 +265,14 @@ class Claude:
             return []            # a subagent's inner work: its Task call stands for it
         if t == "system":
             if sub == "init":
-                now = (e.get("session_id"), e.get("model"))
+                now = (e.get("session_id"), e.get("model"), e.get("permissionMode"))
                 if now == self.ready:
                     return []
                 self.ready = now
-                return [{"kind": "ready", "session": now[0], "model": now[1]}]
+                return [{"kind": "ready", "session": now[0], "model": now[1], "mode": now[2]}]
             if sub == "status":
-                return [{"kind": "activity", "text": "Compacting the conversation" if e.get("status") == "compacting" else None}]
+                out = [{"kind": "mode", "mode": e["permissionMode"]}] if e.get("permissionMode") else []
+                return out + [{"kind": "activity", "text": "Compacting the conversation" if e.get("status") == "compacting" else None}]
             if sub == "compact_boundary":
                 return [{"kind": "notice", "text": "Conversation compacted."}]
             if sub == "task_summary":
@@ -191,7 +287,7 @@ class Claude:
         if t == "assistant":
             if (e.get("message") or {}).get("model") == "<synthetic>":
                 return []        # a local /command's output: its result carries the same text
-            out = []
+            out = self.started()
             for b in (e.get("message") or {}).get("content") or []:
                 if b.get("type") == "text" and b.get("text", "").strip():
                     out.append({"kind": "text", "text": b["text"].strip()})
@@ -201,6 +297,14 @@ class Claude:
                     out.append(tool)
             return out
         if t == "user":
+            if e.get("isReplay"):
+                turn = e.get("uuid")
+                if turn in self.sent:
+                    self.sent.pop(turn)
+                    self.echoed.append(turn)
+                    self.busy = True
+                    return [{"kind": "turn_start", "turn": turn}]
+                return []
             out = []
             content = (e.get("message") or {}).get("content")
             for b in content if isinstance(content, list) else []:
@@ -213,6 +317,13 @@ class Claude:
             return out
         if t == "result":
             self.tools.clear()
+            turns, self.echoed, self.busy = self.echoed, [], False
+            if not turns and self.sent and e.get("local_command"):
+                # A local /command may end without an echo: it is the oldest one sent.
+                first = next(iter(self.sent))
+                if self.sent[first].lstrip().startswith("/"):
+                    self.sent.pop(first)
+                    turns = [first]
             reason = e.get("terminal_reason") or ""
             if not e.get("is_error") and sub == "success":
                 end = {"reason": "done"}
@@ -221,7 +332,7 @@ class Claude:
             else:
                 why = e.get("result") or "; ".join(x for x in e.get("errors") or [] if not x.startswith("[ede_diagnostic]")) or sub or "error"
                 end = {"reason": "error", "error": self.explain(why)}
-            return [{"kind": "turn_end", "text": (e.get("result") or "") if end["reason"] == "done" else "",
+            return [{"kind": "turn_end", "turns": turns, "text": (e.get("result") or "") if end["reason"] == "done" else "",
                      "local": bool(e.get("local_command")), "cost": e.get("total_cost_usd"), **end}]
         if t == "rate_limit_event":
             info = e.get("rate_limit_info") or {}
@@ -238,20 +349,42 @@ class Claude:
         name, inp = req.get("tool_name", "?"), req.get("input") or {}
         self.suggest[rid] = req.get("permission_suggestions") or None
         ev = {"kind": "permission", "id": rid, "tool": name, "tool_id": req.get("tool_use_id"), "input": inp, "title": self.title(name, inp),
-              "always": bool(req.get("permission_suggestions"))}
+              "always": bool(req.get("permission_suggestions")), "preview": self.preview(name, inp)}
         if name == "AskUserQuestion":
-            ev["questions"] = [{"question": q.get("question", ""), "options": [o.get("label", "") for o in q.get("options") or []]}
+            ev["title"] = "a question"
+            ev["questions"] = [{"question": q.get("question", ""), "header": q.get("header", ""), "multi": bool(q.get("multiSelect")),
+                                "options": [{"label": o.get("label", ""), "description": o.get("description", "")} for o in q.get("options") or []]}
                                for q in inp.get("questions") or []]
+            ev["always"] = False
         return [ev]
+
+    def edit(self, name, inp):
+        """An edit tool's input as {path, pairs, whole}: what the driver diffs."""
+        if name not in EDIT_TOOLS or not inp.get("file_path"):
+            return None
+        pairs = [(inp.get("old_string", ""), inp.get("new_string", ""))] if name == "Edit" else \
+                [(m.get("old_string", ""), m.get("new_string", "")) for m in inp.get("edits") or []] if name == "MultiEdit" else \
+                [("", inp.get("content", ""))]
+        return {"path": os.path.abspath(os.path.join(self.cwd, inp["file_path"])), "pairs": pairs, "whole": name == "Write"}
+
+    def preview(self, name, inp):
+        """What a permission prompt shows: a diff, a command, or a line of text."""
+        ed = self.edit(name, inp)
+        if ed:
+            return dict(ed, kind="diff")
+        if isinstance(inp.get("command"), str):
+            return {"kind": "command", "text": inp["command"]}
+        for key in ("url", "query", "prompt", "description", "plan"):
+            if isinstance(inp.get(key), str):
+                return {"kind": "text", "text": inp[key]}
+        return None
 
     def tool(self, b):
         name, inp = b.get("name", "?"), b.get("input") or {}
         ev = {"kind": "tool", "id": b.get("id"), "name": name, "title": self.title(name, inp)}
-        if name in EDIT_TOOLS and inp.get("file_path"):
-            pairs = [(inp.get("old_string", ""), inp.get("new_string", ""))] if name == "Edit" else \
-                    [(m.get("old_string", ""), m.get("new_string", "")) for m in inp.get("edits") or []] if name == "MultiEdit" else \
-                    [("", inp.get("content", ""))]
-            ev["edit"] = {"path": os.path.abspath(os.path.join(self.cwd, inp["file_path"])), "pairs": pairs, "whole": name == "Write"}
+        ed = self.edit(name, inp)
+        if ed:
+            ev["edit"] = ed
         return ev
 
     def title(self, name, inp):
@@ -263,6 +396,39 @@ class Claude:
             if isinstance(inp.get(key), str):
                 return f"{name}({short(rel(inp[key]) if key.endswith('path') else inp[key], 70)})"
         return name
+
+    # ---------------------------------------------------------- after a crash
+
+    def recall(self, session, turn):
+        """Whether TURN finished in SESSION's transcript, and its last words:
+        {"done": True, "text": ...}, {"done": False} when it started but
+        never ended, or None when Claude never saw it."""
+        path = self.transcript(session)
+        if not path or not turn:
+            return None
+        try:
+            with open(path, encoding="utf-8") as f:
+                rows = [json.loads(line) for line in f if line.strip()]
+        except (OSError, ValueError):
+            return None
+        at = next((i for i, r in enumerate(rows) if r.get("uuid") == turn and r.get("type") == "user"), None)
+        if at is None:
+            return None
+        last = None
+        for r in rows[at + 1:]:
+            m = r.get("message") if isinstance(r.get("message"), dict) else {}
+            if r.get("type") == "user" and isinstance(m.get("content"), str) and not r.get("isMeta"):
+                break            # the next message the person sent: the turn ended before it
+            if r.get("type") == "assistant" and not r.get("isSidechain"):
+                last = r
+        m = (last or {}).get("message") or {}
+        if not last or m.get("stop_reason") in (None, "tool_use"):
+            return {"done": False}
+        rid = m.get("id")
+        text = "\n".join(b.get("text", "") for r in rows[at + 1:] if r.get("type") == "assistant"
+                         and ((r.get("message") or {}).get("id") == rid) for b in (r["message"].get("content") or [])
+                         if b.get("type") == "text").strip()
+        return {"done": True, "text": text}
 
     @staticmethod
     def explain(text):

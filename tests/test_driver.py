@@ -85,7 +85,7 @@ class ClaudeStream(unittest.TestCase):
         self.assertIn("isn't logged in", end["error"])
 
     def test_resume_only_known_sessions(self):
-        c = Claude("/work", "p", allow=["python3 /m/margin.py"], args=["--model", "haiku"])
+        c = Claude("/work", "/work/doc.md", "/m/margin.py", allow=["python3 /m/margin.py"], args=["--model", "haiku"])
         argv = c.argv("not-a-session-anyone-has")
         self.assertEqual(argv[argv.index("--session-id") + 1], "not-a-session-anyone-has")
         self.assertIn("Bash(python3 /m/margin.py:*)", argv)
@@ -93,11 +93,100 @@ class ClaudeStream(unittest.TestCase):
         self.assertNotIn("-p", c.tui("s"))
 
 
+class ClaudeTurns(unittest.TestCase):
+    """Turn ids: what Claude echoes (--replay-user-messages) binds a result
+    to the messages it answered. Shapes from Claude Code 2.1.339."""
+
+    def setUp(self):
+        self.c, self.out = Claude("/work", "/work/doc.md", "/m/margin.py"), []
+        self.c.write = lambda obj: self.out.append(obj) or True
+
+    def echo(self, turn, text="x"):
+        return self.c.parse({"type": "user", "uuid": turn, "isReplay": True, "message": {"role": "user", "content": text}})
+
+    def end(self):
+        return self.c.parse({"type": "result", "subtype": "success", "is_error": False, "result": "ok", "terminal_reason": "completed"})[-1]
+
+    def test_ask_is_worded_by_the_backend_and_sent_with_its_turn_id(self):
+        self.c.send({"turn": "T1", "ask": {"kind": "comment", "doc": "d.md", "id": "c1", "line": 3, "text": "why?", "quote": "a\nb"}})
+        self.assertEqual((self.out[-1]["uuid"], self.out[-1]["message"]["content"]), ("T1", '[margin d.md c1 · line 3] on "a b": why?'))
+        self.assertIn("--replay-user-messages", self.c.argv("s"))
+
+    def test_render(self):
+        from backend_claude import render
+        self.assertEqual(render({"kind": "reply", "doc": "d.md", "id": "c1", "line": 3, "text": "ok"}), "[margin d.md c1 · line 3] reply: ok")
+        self.assertEqual(render({"kind": "comment", "doc": "d.md", "id": "c2", "line": 5, "text": "this?",
+                                 "image": {"path": "/p.png", "w": 10, "h": 20, "point": {"x": 0.25, "y": 0.5}}}),
+                         "[margin d.md c2 · line 5] on image /p.png (10×20) at 25% from the left, 50% from the top: this?")
+
+    def test_result_names_the_echoed_turn(self):
+        self.c.send({"turn": "T1", "text": "hi"})
+        self.assertEqual(self.echo("T1"), [{"kind": "turn_start", "turn": "T1"}])
+        self.assertEqual(self.end()["turns"], ["T1"])
+
+    def test_claudes_own_turn_names_nothing(self):
+        self.c.send({"turn": "T1", "text": "hi"})
+        ev = self.c.parse({"type": "assistant", "message": {"model": "m", "content": [{"type": "text", "text": "Background task done."}]}})
+        self.assertEqual(ev[0], {"kind": "turn_start", "turn": None})
+        self.assertEqual(self.end()["turns"], [])            # T1 was not echoed: still to come
+        self.echo("T1")
+        self.assertEqual(self.end()["turns"], ["T1"])
+
+    def test_messages_merged_into_one_turn_are_all_named(self):
+        self.c.send({"turn": "T1", "text": "a"})
+        self.c.send({"turn": "T2", "text": "b"})
+        self.echo("T1")
+        self.echo("T2", "a\nb")
+        self.assertEqual(self.end()["turns"], ["T1", "T2"])
+
+    def test_mode_preview_and_questions(self):
+        self.assertIn("--permission-mode", Claude("/w", mode="acceptEdits").argv("s"))
+        self.assertNotIn("--permission-mode", Claude("/w").argv("s"))
+        self.c.proc = type("P", (), {"poll": lambda self: None})()
+        self.assertTrue(self.c.set_mode("auto"))
+        self.assertEqual(self.out[-1]["request"], {"subtype": "set_permission_mode", "mode": "auto"})
+        self.assertFalse(self.c.set_mode("yolo"))
+        ready = self.c.parse({"type": "system", "subtype": "init", "session_id": "s", "model": "m", "permissionMode": "auto"})[0]
+        self.assertEqual(ready["mode"], "auto")
+        bash = self.c.parse({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}})[0]
+        self.assertEqual(bash["preview"], {"kind": "command", "text": "ls"})
+        q = self.c.parse({"type": "control_request", "request_id": "r2", "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {
+            "questions": [{"question": "Which?", "header": "Pick", "multiSelect": True, "options": [{"label": "A", "description": "a"}, {"label": "B"}]}]}}})[0]
+        self.assertEqual(q["questions"], [{"question": "Which?", "header": "Pick", "multi": True,
+                                           "options": [{"label": "A", "description": "a"}, {"label": "B", "description": ""}]}])
+        self.c.answer(q, "allow", answers={"Which?": ["A", "B"]})
+        self.assertEqual(self.out[-1]["response"]["response"]["updatedInput"]["answers"], {"Which?": "A, B"})
+
+    def test_recall_reads_the_transcript(self):
+        cfg = tempfile.mkdtemp()
+        os.makedirs(os.path.join(cfg, "projects", "-w"))
+        rows = [{"type": "user", "uuid": "T1", "message": {"role": "user", "content": "fix it"}},
+                {"type": "assistant", "uuid": "a1", "message": {"id": "m1", "stop_reason": "tool_use", "content": [{"type": "tool_use"}]}},
+                {"type": "user", "uuid": "u2", "message": {"role": "user", "content": [{"type": "tool_result"}]}},
+                {"type": "assistant", "uuid": "a2", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "text", "text": "Fixed."}]}},
+                {"type": "user", "uuid": "T2", "message": {"role": "user", "content": "next"}},
+                {"type": "assistant", "uuid": "a3", "message": {"id": "m3", "stop_reason": "tool_use", "content": [{"type": "tool_use"}]}}]
+        with open(os.path.join(cfg, "projects", "-w", "S.jsonl"), "w") as f:
+            f.write("\n".join(json.dumps(r) for r in rows) + "\n")
+        old = os.environ.get("CLAUDE_CONFIG_DIR")
+        os.environ["CLAUDE_CONFIG_DIR"] = cfg
+        try:
+            self.assertEqual(self.c.recall("S", "T1"), {"done": True, "text": "Fixed."})
+            self.assertEqual(self.c.recall("S", "T2"), {"done": False})
+            self.assertIsNone(self.c.recall("S", "T3"))
+        finally:
+            if old is None:
+                del os.environ["CLAUDE_CONFIG_DIR"]
+            else:
+                os.environ["CLAUDE_CONFIG_DIR"] = old
+
+
 class FakeBackend:
     app, name = "fake-agent", "Fake"
+    modes = ("manual", "auto")
 
     def __init__(self):
-        self.sent, self.answers, self.interrupts, self.up = [], [], 0, False
+        self.sent, self.answers, self.interrupts, self.up, self.mode, self.recalled = [], [], 0, False, None, {}
 
     def start(self, session):
         self.up = True
@@ -105,15 +194,25 @@ class FakeBackend:
     def alive(self):
         return self.up
 
-    def send(self, text):
-        self.sent.append(text)
+    def send(self, msg):
+        self.sent.append(msg)
         return True
+
+    def last(self):
+        return self.sent[-1]["turn"]
 
     def interrupt(self):
         self.interrupts += 1
 
-    def answer(self, req, decision, message=None):
-        self.answers.append((req["id"], decision))
+    def answer(self, req, decision, message=None, answers=None):
+        self.answers.append((req["id"], decision) + ((answers,) if answers else ()))
+
+    def set_mode(self, mode):
+        self.mode = mode
+        return True
+
+    def recall(self, session, turn):
+        return self.recalled.get(turn)
 
     def fds(self):
         return []
@@ -144,10 +243,11 @@ class Mapping(unittest.TestCase):
         open(self.doc, "w").write("The cat sat on teh mat.\n")
         self.side = margin.sidecar(self.doc)
         self.write({"version": 1, "session": "s1", "comments": [
-            self.comment("c1", "queued", pending='[margin doc.md c1 · line 1] on "teh mat": fix'),
+            self.comment("c1", "queued", ask={"kind": "comment", "doc": "doc.md", "id": "c1", "line": 1, "quote": "teh mat", "text": "fix"}),
             self.comment("c2", "queued", pending='[margin doc.md c2 · line 1] on "cat": why a cat?')]})
         self.be = FakeBackend()
         self.d = Driver(self.doc, os.path.join(self.dir, "chan"), "s1", self.be, FakeScreen())
+        self.d.GUARD = 0
 
     def comment(self, cid, status, **kw):
         return dict({"id": cid, "quote": "teh mat", "start": 15, "end": 22, "status": status,
@@ -159,16 +259,31 @@ class Mapping(unittest.TestCase):
     def threads(self):
         return {c["id"]: c for c in json.load(open(self.side))["comments"]}
 
+    def state(self):
+        self.d.sync()
+        return json.load(open(os.path.join(self.dir, "chan", "state.json")))
+
     def edit(self, tid, new, path=None):
         self.d.on({"kind": "tool", "id": tid, "name": "Edit", "title": "Edit(doc.md)",
                    "edit": {"path": path or self.doc, "pairs": [("teh mat", new)], "whole": False}})
+
+    def end(self, turns, reason="done", text="Done."):
+        self.d.on({"kind": "turn_end", "turns": turns, "reason": reason, "text": text, "local": False})
+
+    def perm(self, rid, **kw):
+        self.d.on(dict({"kind": "permission", "id": rid, "tool": "Edit", "tool_id": "t" + rid, "title": f"Edit({rid})", "input": {},
+                        "always": True, "preview": {"kind": "diff", "path": self.doc, "pairs": [("a", "b")], "whole": False}}, **kw))
 
     def test_one_comment_in_flight_and_answer_maps_to_it(self):
         self.d.pump()
         self.d.pump()
         self.assertEqual(len(self.be.sent), 1)
-        self.assertEqual(self.threads()["c1"]["status"], "sent")
+        self.assertEqual(self.be.sent[0]["ask"]["quote"], "teh mat")
+        c1 = self.threads()["c1"]
+        self.assertEqual((c1["status"], c1["turn"]), ("sent", self.be.last()))
+        self.assertNotIn("ask", c1)
         self.assertEqual(self.threads()["c2"]["status"], "queued")
+        self.d.on({"kind": "turn_start", "turn": self.be.last()})
         self.edit("t1", "the mat")
         self.d.on({"kind": "tool_done", "id": "t1", "ok": True, "output": "ok"})
         self.edit("t2", "a rug", path=os.path.join(self.dir, "other.md"))
@@ -176,57 +291,160 @@ class Mapping(unittest.TestCase):
         self.edit("t3", "zzz")
         self.d.on({"kind": "tool_done", "id": "t3", "ok": False, "output": "<tool_use_error>no</tool_use_error>"})
         self.d.on({"kind": "text", "text": "Looking."})
-        self.d.on({"kind": "turn_end", "reason": "done", "text": "Fixed the typo.", "local": False, "cost": 0.01})
+        self.end([self.be.last()], text="Fixed the typo.")
         c1 = self.threads()["c1"]
         self.assertEqual((c1["status"], c1["thread"][-1]["text"], c1["thread"][-1]["edits"], c1["follow"]),
                          ("answered", "Fixed the typo.", 1, ["the mat"]))
-        self.assertNotIn("pending", c1)
+        self.assertEqual((c1["thread"][-1]["who"], c1["thread"][-1]["agent"]), ("agent", "Fake"))
         self.d.pump()
         self.assertEqual((len(self.be.sent), self.threads()["c2"]["status"]), (2, "sent"))
+        self.assertEqual(self.be.sent[-1]["text"], '[margin doc.md c2 · line 1] on "cat": why a cat?')   # an older mod's pending
+
+    def test_the_agents_own_turn_never_lands_on_a_comment(self):
+        self.d.pump()
+        tid = self.be.last()
+        self.d.on({"kind": "turn_start", "turn": None})
+        self.d.on({"kind": "text", "text": "A background task finished."})
+        self.end([], text="Background task finished.")
+        self.assertEqual(self.threads()["c1"]["status"], "sent")
+        self.assertIs(self.d.turn, self.d.sent[tid])            # still waiting for ours
+        self.d.pump()
+        self.assertEqual(len(self.be.sent), 1)
+        self.end([tid], text="Fixed.")
+        self.assertEqual(self.threads()["c1"]["thread"][-1]["text"], "Fixed.")
+
+    def test_a_turn_answers_only_the_message_it_carried(self):
+        self.d.pump()
+        tid = self.be.last()
+        # The person resent c1 meanwhile (a new turn id): the old turn's answer must not land on it.
+        self.d.change(lambda d: d["comments"][0].update(turn="other"))
+        self.end([tid], text="Old answer.")
+        self.assertEqual(len(self.threads()["c1"]["thread"]), 1)
 
     def test_typed_messages_go_before_comments_and_never_touch_threads(self):
         self.d.submit("hello there")
-        self.assertEqual(self.be.sent, ["hello there"])
+        self.assertEqual(self.be.sent[-1]["text"], "hello there")
         self.d.submit("and again")
         self.assertEqual(self.d.queue, ["and again"])
-        self.d.on({"kind": "turn_end", "reason": "done", "text": "Hi.", "local": False})
+        self.end([self.be.last()], text="Hi.")
         self.assertEqual(self.threads()["c1"]["status"], "queued")
         self.d.pump()
-        self.assertEqual(self.be.sent[-1], "and again")
+        self.assertEqual(self.be.sent[-1]["text"], "and again")
 
     def test_interrupted_and_failed_turns(self):
         self.d.pump()
         self.d.key("key", "escape")
         self.assertEqual(self.be.interrupts, 1)
-        self.d.on({"kind": "turn_end", "reason": "interrupted", "text": "", "local": False})
+        self.end([self.be.last()], reason="interrupted", text="")
         self.assertEqual(self.threads()["c1"]["status"], "interrupted")
         self.d.pump()
         self.d.on({"kind": "exit", "code": 1, "error": "boom"})
         c2 = self.threads()["c2"]
         self.assertEqual((c2["status"], c2["error"]), ("error", "boom"))
 
-    def test_permission_first_answer_wins(self):
+    def test_nothing_is_sent_when_marking_sent_fails(self):
+        self.d.change = lambda fn: None
         self.d.pump()
-        self.d.on({"kind": "permission", "id": "p1", "tool": "Edit", "tool_id": "t1", "title": "Edit(doc.md)", "input": {}, "always": True})
-        self.d.sync()
-        state = json.load(open(os.path.join(self.dir, "chan", "state.json")))
-        self.assertEqual((state["state"], state["permission"]["id"], state["comment"]), ("blocked", "p1", "c1"))
+        self.assertEqual(self.be.sent, [])
+
+    def test_resolved_while_working_stays_resolved(self):
+        self.d.pump()
+        self.d.change(lambda d: d["comments"][0].update(status="resolved"))
+        self.end([self.be.last()], text="Done anyway.")
+        c1 = self.threads()["c1"]
+        self.assertEqual((c1["status"], c1["thread"][-1]["text"]), ("resolved", "Done anyway."))
+
+    def test_several_permissions_at_once(self):
+        self.d.pump()
+        self.perm("p1")
+        self.perm("p2")
+        st = self.state()
+        self.assertEqual((st["state"], [p["id"] for p in st["permissions"]], st["permission"]["id"]), ("blocked", ["p1", "p2"], "p1"))
+        self.assertEqual(st["permissions"][1]["detail"], "- a\n+ b")
         box = os.path.join(self.dir, "chan", "inbox")
-        json.dump({"type": "permission", "id": "p1", "decision": "always"}, open(os.path.join(box, "1.json"), "w"))
-        json.dump({"type": "permission", "id": "p1", "decision": "deny"}, open(os.path.join(box, "2.json"), "w"))
-        self.d.inbox()
-        self.d.key("text", "n")          # the pane answers too late: nothing happens
-        self.assertEqual(self.be.answers, [("p1", "always")])
+        json.dump({"type": "permission", "id": "p2", "decision": "deny"}, open(os.path.join(box, "1.json"), "w"))
+        json.dump({"type": "permission", "id": "p2", "decision": "allow"}, open(os.path.join(box, "2.json"), "w"))
+        self.d.inbox()                    # the second answer to p2 comes too late: nothing happens
+        self.assertEqual(self.be.answers, [("p2", "deny")])
+        self.assertEqual([p["id"] for p in self.state()["permissions"]], ["p1"])
+        self.d.key("text", "1")
+        self.assertEqual(self.be.answers[-1], ("p1", "allow"))
+        self.assertEqual(self.state()["state"], "working")
         self.assertEqual(os.listdir(box), [])
 
-    def test_recovers_comment_left_in_flight(self):
-        self.write({"version": 1, "comments": [self.comment("c1", "sent", asked="x")]})
+    def test_typing_never_answers_a_permission(self):
+        self.d.pump()
+        self.d.key("text", "I was wri")
+        self.perm("p1")
+        for k in ("t", "y", "a", "1"):
+            self.d.key("text", k)
+        self.d.key("key", "enter")         # submits the draft (queued), does not allow
+        self.assertEqual(self.be.answers, [])
+        self.assertEqual(self.d.queue, ["I was writya1"])
+        self.d.key("key", "tab")
+        self.d.key("text", "y")            # letters never answer
+        self.assertEqual(self.be.answers, [])
+        self.d.key("key", "down")
+        self.d.key("key", "enter")
+        self.assertEqual(self.be.answers, [("p1", "always")])
+
+    def test_new_prompt_ignores_keys_at_first(self):
+        self.d.GUARD = 10
+        self.d.pump()
+        self.perm("p1")
+        self.d.key("key", "enter")
+        self.d.key("text", "1")
+        self.assertEqual(self.be.answers, [])
+
+    def test_questions_need_answers(self):
+        self.d.pump()
+        self.perm("q1", tool="AskUserQuestion", title="a question", always=False, preview=None,
+                  questions=[{"question": "Which?", "header": "", "multi": False, "options": [{"label": "A"}, {"label": "B"}]},
+                             {"question": "Also?", "header": "", "multi": True, "options": [{"label": "X"}, {"label": "Y"}]}])
+        self.assertFalse(self.d.decide("allow", "margin", rid="q1"))     # no answers: refused
+        self.d.key("text", "2")            # Which? -> B
+        self.d.key("text", "1")            # Also? toggles X
+        self.d.key("text", "2")            # and Y
+        self.assertEqual(self.be.answers, [])
+        self.d.key("text", "3")            # Done
+        self.assertEqual(self.be.answers, [("q1", "allow", {"Which?": "B", "Also?": ["X", "Y"]})])
+
+    def test_question_answered_from_the_margin(self):
+        self.d.pump()
+        self.perm("q1", tool="AskUserQuestion", title="a question", always=False, preview=None,
+                  questions=[{"question": "Which?", "header": "", "multi": False, "options": [{"label": "A"}]}])
+        self.assertTrue(self.state()["permissions"][0]["question"])
+        json.dump({"type": "permission", "id": "q1", "decision": "allow", "answers": {"Which?": "A"}},
+                  open(os.path.join(self.dir, "chan", "inbox", "1.json"), "w"))
+        self.d.inbox()
+        self.assertEqual(self.be.answers, [("q1", "allow", {"Which?": "A"})])
+
+    def test_mode(self):
+        self.d.submit("/mode auto")
+        self.assertEqual((self.be.mode, self.d.mode, self.state()["mode"]), ("auto", "auto", "auto"))
+        self.assertEqual(open(os.path.join(self.dir, "chan", "mode")).read(), "auto")
+        self.d.submit("/mode nope")
+        self.assertEqual(self.be.mode, "auto")
+
+    def test_recover_asks_the_agent_first(self):
+        self.write({"version": 1, "comments": [self.comment("c1", "sent", asked={}, turn="T1"), self.comment("c2", "sent", asked={}, turn="T2"),
+                                               self.comment("c3", "sent", asked="old")]})
+        self.be.recalled = {"T1": {"done": True, "text": "Finished before the crash."}, "T2": {"done": False}}
         self.d.recover()
-        self.assertEqual(self.threads()["c1"]["status"], "interrupted")
+        th = self.threads()
+        self.assertEqual((th["c1"]["status"], th["c1"]["thread"][-1]["text"]), ("answered", "Finished before the crash."))
+        self.assertEqual((th["c2"]["status"], th["c3"]["status"]), ("interrupted", "interrupted"))
 
     def test_new_session_id_is_kept(self):
         self.d.on({"kind": "ready", "session": "s2", "model": "m"})
         self.assertEqual(json.load(open(self.side))["session"], "s2")
+
+    def test_shutdown_leaves_no_state(self):
+        self.d.terminal = "t9"
+        self.assertEqual(self.state()["terminal"], "t9")
+        self.d.shutdown()
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "chan", "state.json")))
+        self.assertIn("\x1b]7501;state=clear", self.d.screen.out.getvalue())
 
 
 class Input(unittest.TestCase):

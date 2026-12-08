@@ -5,7 +5,7 @@ Threads live beside the document in .<name>.comments.json. The mod writes the
 person's comments, the driver (driver.py) writes the agent's answers, and the
 agent can reply, resolve and leave its own comments here.
 
-For Claude (and for you, by hand):
+For the agent (and for you, by hand):
 
   margin.py comment DOC QUOTE TEXT      start a thread on the first exact match of QUOTE
   margin.py list    DOC                 open threads, oldest first
@@ -18,6 +18,8 @@ For the mod:
   margin.py image   PATH CACHE_DIR      copy an image where Herdr can show it;
                                         prints {"file", "w", "h"}
 """
+import contextlib
+import fcntl
 import hashlib
 import json
 import os
@@ -54,23 +56,57 @@ def load(doc):
     return raw, data
 
 
+@contextlib.contextmanager
+def locked(doc):
+    """Python writers (the driver, and margin.py run by the agent) take turns
+    on a lock file beside the threads file. The mod can't take it, so the
+    compare before the replace below still guards against the mod."""
+    path = sidecar(doc) + ".lock"
+    try:
+        f = open(path, "a+")
+    except OSError:
+        yield                      # read-only folder: the compare still guards
+        return
+    with f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def update(doc, change):
     """Read-modify-write on the threads file, done again if the mod wrote it
-    in between (the same rule the mod follows)."""
+    in between (the same rule the mod follows). CHANGE may return False to
+    write nothing; update returns what CHANGE returned."""
     path = sidecar(doc)
-    for _ in range(5):
-        raw, data = load(doc)
-        out = change(data)
-        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".margin-")
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-        if read(path) == raw:
-            os.replace(tmp, path)
-            return out
-        os.unlink(tmp)
-        time.sleep(0.05)
+    with locked(doc):
+        for _ in range(8):
+            raw, data = load(doc)
+            out = change(data)
+            if out is False:
+                return out
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".margin-")
+            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.write("\n")
+            # Only the mod can still write between this compare and the
+            # replace: a window of microseconds, not the whole change.
+            if read(path) == raw:
+                os.replace(tmp, path)
+                return out
+            os.unlink(tmp)
+            time.sleep(0.05)
     sys.exit("margin: the threads file keeps changing; try again")
+
+
+def agent():
+    """Who writes as the agent: the driver tells the agent's process."""
+    return os.environ.get("MARGIN_AGENT") or "Claude"
+
+
+def said(text):
+    return {"who": "agent", "agent": agent(), "text": text, "at": now()}
 
 
 def now():
@@ -90,7 +126,7 @@ def fmt(c, full=False):
         quote = quote[:77] + "..."
     lines = [f"{c['id']} [{c.get('status', 'answered')}] on \"{quote}\""]
     for m in c.get("thread", []):
-        lines.append(f"  {m['who']}: {m['text']}")
+        lines.append(f"  {m.get('agent') or m['who']}: {m['text']}")
     return "\n".join(lines)
 
 
@@ -168,15 +204,16 @@ def main(argv):
     elif cmd == "reply" and len(rest) == 2:
         def reply(data):
             c = find(data, rest[0])
-            c.setdefault("thread", []).append({"who": "claude", "text": rest[1], "at": now()})
-            c["status"] = "answered"
+            c.setdefault("thread", []).append(said(rest[1]))
+            if c.get("status") != "resolved":
+                c["status"] = "answered"
             return c["id"]
         print(f"replied to {update(doc, reply)}")
     elif cmd == "resolve" and len(rest) in (1, 2):
         def resolve(data):
             c = find(data, rest[0])
             if len(rest) == 2:
-                c.setdefault("thread", []).append({"who": "claude", "text": rest[1], "at": now()})
+                c.setdefault("thread", []).append(said(rest[1]))
             c["status"] = "resolved"
             return c["id"]
         print(f"resolved {update(doc, resolve)}")
@@ -195,7 +232,7 @@ def main(argv):
             n = 1 + max([int(c["id"][1:]) for c in data["comments"] if c["id"][1:].isdigit()] or [0])
             data["comments"].append({"id": f"c{n}", "quote": quote, "start": u16(src[:start]),
                                      "end": u16(src[:start]) + u16(quote), "status": "answered", "created": now(),
-                                     "thread": [{"who": "claude", "text": text, "at": now()}]})
+                                     "thread": [said(text)]})
             return f"c{n}"
         print(f"commented {update(doc, comment)}")
     else:

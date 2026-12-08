@@ -50,6 +50,25 @@ class Threads(unittest.TestCase):
         self.assertEqual((len(calls), d.get("touched"), [c["id"] for c in d["comments"]]), (2, True, ["c1", "c9"]))
 
 
+    def test_writers_take_turns(self):
+        """Two processes updating at once lose nothing (the lock file)."""
+        code = ("import sys; sys.path.insert(0, %r); import margin\n"
+                "for _ in range(40): margin.update(%r, lambda d: d.update(n=d.get('n', 0) + 1))") % (os.path.dirname(SCRIPT), self.doc)
+        ps = [subprocess.Popen([sys.executable, "-B", "-c", code]) for _ in range(3)]
+        for p in ps:
+            self.assertEqual(p.wait(), 0)
+        self.assertEqual(json.load(open(margin.sidecar(self.doc)))["n"], 120)
+
+    def test_agent_replies_say_who_and_keep_resolved(self):
+        self.run_cli("comment", self.doc, "the passage", "note")
+        margin.update(self.doc, lambda d: d["comments"][0].update(status="resolved"))
+        r = subprocess.run([sys.executable, SCRIPT, "reply", self.doc, "c1", "late word"], capture_output=True, text=True,
+                           env=dict(os.environ, MARGIN_AGENT="Codex"))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        c = json.load(open(margin.sidecar(self.doc)))["comments"][0]
+        self.assertEqual((c["status"], c["thread"][-1]["who"], c["thread"][-1]["agent"]), ("resolved", "agent", "Codex"))
+
+
 class Images(unittest.TestCase):
     def test_png_and_svg_sizes(self):
         d = tempfile.mkdtemp()

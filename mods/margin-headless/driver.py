@@ -2,7 +2,8 @@
 """Margin's driver: runs in the terminal pane below the document and drives
 a coding agent headlessly for it.
 
-  driver.py DOC --channel DIR --session ID --prompt TEXT [--allow CMD]... [--backend claude] [-- AGENT ARGS]
+  driver.py DOC --channel DIR --session ID [--script MARGIN_PY] [--mode MODE]
+            [--allow CMD]... [--backend claude] [-- AGENT ARGS]
 
 It owns one agent process for the document's conversation, shows that
 conversation as a chat with an input line, and answers the document's
@@ -14,23 +15,41 @@ the queue and the answers. In the channel DIR the driver keeps state.json
 (what it is doing, any permission it waits on) and reads inbox/*.json
 (permission answers, interrupt, hand-off) that the mod drops there.
 
-The agent sits behind a small backend interface, so another agent can take
-Claude's place:
+The agent sits behind a small backend interface, so another agent (Codex,
+a remote agent behind a web or gRPC API) can take Claude's place. Nothing
+in this file knows Claude's wire format, tools or prompt.
 
   backend.app, backend.name     what Herdr (OSC 7501 app=) and people call it
   start(session)                start or resume that conversation (OSError: can't run)
-  send(text)                    a user message: one turn
+  send(msg)                     one message, bound to a turn id the driver made:
+                                  {turn, text}  typed by the person
+                                  {turn, ask}   a margin comment, as data (below)
+                                The backend words an ask for its agent itself.
   interrupt()                   stop the turn
-  answer(request, decision)     a permission request: allow / always / deny
+  answer(request, decision, message=None, answers=None)
+                                a permission request: allow / always / deny;
+                                ANSWERS {question: label | [labels]} for questions
   read() -> [event]             what it said since last time (fds() are readable)
-  fds(), alive(), stop()        its process; stop() waits, never two on one session
-  tui(session) -> argv          its own interactive program for the same conversation
+  fds(), alive(), pid(), stop() its process; stop() waits, never two on one session
+  tui(session) -> argv | None   its own interactive program for the same conversation
+  optional: set_mode(mode), modes, recall(session, turn) -> {done, text} | None
 
-Events are dicts with a "kind": ready {session, model}, text {text},
-tool {id, name, title, edit?: {path, pairs, whole}}, tool_done {id, ok, output},
-permission {id, tool, tool_id, title, input, always, questions?}, permission_cancel {id},
-activity {text}, notice {text}, turn_end {reason: done|interrupted|error,
-text, error?, cost?, local}, exit {code, error}.
+An ask: {kind: comment | reply, doc, id, line, quote, text,
+image?: {path, w, h, point?: {x, y}}}. doc is the file name, id the thread,
+line the passage's first line, quote the passage, text what the person wrote.
+
+Events are dicts with a "kind": ready {session, model, mode?}, mode {mode},
+turn_start {turn}, turn_end {turns: [turn ids], reason: done|interrupted|error,
+text, error?, cost?, local}, text {text}, tool {id, name, title,
+edit?: {path, pairs, whole}}, tool_done {id, ok, output},
+permission {id, tool, tool_id, title, input, always, preview?, questions?},
+permission_cancel {id}, activity {text}, notice {text}, exit {code, error}.
+
+A turn id names a message the driver sent. turn_start {turn: None} is a turn
+the agent began on its own; a turn_end whose turns name nothing of ours
+never touches the threads file. A preview is {kind: diff, path, pairs, whole}
+| {kind: command, text} | {kind: text, text}. A question is {question,
+header, multi, options: [{label, description}]}.
 """
 import argparse
 import base64
@@ -46,6 +65,7 @@ import sys
 import termios
 import time
 import tty
+import uuid
 
 sys.dont_write_bytecode = True   # never write into the installed mod's folder: that reloads it
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -60,7 +80,11 @@ You can talk to {name} directly too:
   ⏎            send             ctrl-j, alt-⏎, \\⏎   new line
   ↑ ↓          history          esc               interrupt the turn
   /tui, F2     {name}'s own screen for this conversation; exit it to come back
+  /mode [m]    show or set when {name} asks before acting ({modes})
   /help        this             /exit             stop (t in the document starts it again)
+
+When {name} asks for permission: ↑ ↓ and ⏎, or a number. tab moves between
+the request and your draft. Several requests wait in line.
 
 Other /commands go to {name}: /model, /compact, /cost, …"""
 
@@ -90,8 +114,13 @@ class Driver:
         os.makedirs(os.path.join(channel, "inbox"), exist_ok=True)
         self.screen = screen or Screen()
         self.editor = Editor(os.path.join(channel, "history"))
-        self.turn = None          # {comment, texts, tools, edits, started, activity}
-        self.perm = None          # the permission request waiting on the person
+        self.turn = None          # the turn running: {id, comment, texts, tools, edits, started, activity}
+        self.sent = {}            # turn id -> turn, for each message sent and not yet ended
+        self.perms = {}           # request id -> permission request waiting on the person, oldest first
+        self.perm_keys = False    # the keyboard answers the request, not the draft
+        self.perm_at = 0          # when the request now shown appeared: keys before GUARD are dropped
+        self.pick = 0             # the highlighted choice in it
+        self.mode = None          # the agent's permission mode
         self.queue = []           # what the person typed while a turn ran
         self.model = self.cost = self.error = None
         self.handing = False      # the agent's own TUI has the terminal
@@ -102,6 +131,13 @@ class Driver:
         self.ctrl_c = 0
         self.quit = False
         self.previewed = set()    # tool calls whose diff the permission prompt already showed
+        self.terminal = os.environ.get("HC_TERMINAL_ID")   # Herdr's id for this pane's terminal
+
+    GUARD = 0.4                   # seconds a new permission prompt ignores keys
+
+    def perm_focus(self):
+        """The request the pane's prompt shows: the oldest one waiting."""
+        return next(iter(self.perms.values()), None)
 
     # ------------------------------------------------------------ threads file
 
@@ -155,14 +191,29 @@ class Driver:
                 time.sleep(1.5)
 
     def recover(self):
-        """A comment left in flight by an earlier driver that died."""
+        """Comments left in flight by an earlier driver that died. The agent
+        may have finished some of them: ask it before calling them interrupted."""
         d = self.threads()
-        if d and any(c.get("status") == "sent" for c in d["comments"]):
-            def fix(d):
-                for c in d["comments"]:
-                    if c.get("status") == "sent":
-                        c["status"] = "interrupted"
-            self.change(fix)
+        left = [c for c in d["comments"] if c.get("status") == "sent"] if d else []
+        if not left:
+            return
+        recall = getattr(self.backend, "recall", None)
+        found = {c["id"]: recall(self.session, c.get("turn")) if recall and c.get("turn") else None for c in left}
+
+        def fix(d):
+            for c in d["comments"]:
+                if c.get("status") != "sent" or c["id"] not in found:
+                    continue
+                r = found[c["id"]]
+                if r and r.get("done"):
+                    c["thread"] = c.get("thread", []) + [self.said(r.get("text") or "(No answer.)")]
+                    c["status"] = "answered"
+                else:
+                    c["status"] = "interrupted"
+        self.change(fix)
+
+    def said(self, text, **more):
+        return dict({"who": "agent", "agent": self.backend.name, "text": text, "at": margin.now()}, **more)
 
     # ------------------------------------------------------------ agent
 
@@ -179,7 +230,7 @@ class Driver:
             self.backend.start(self.session)
         except OSError as e:
             self.failures = [now] * 3
-            prog = getattr(self.backend, "program", "it")
+            prog = getattr(self.backend, "program", None) or "it"
             self.error = (f"{self.backend.name} isn't installed here: no `{prog}` on PATH. Install it, then press ⏎ to try again."
                           if isinstance(e, FileNotFoundError) else f"{self.backend.name} can't start: {e.strerror or e}.")
             self.note(self.error, MINUS)
@@ -187,14 +238,24 @@ class Driver:
         self.started, self.error = now, None
         return True
 
-    def begin(self, text, cid=None, echo=None):
-        if not self.ensure() or not self.backend.send(text):
+    def new_turn(self, tid, cid=None):
+        return {"id": tid, "comment": cid, "texts": [], "tools": {}, "edits": [], "count": 0, "started": time.time(), "activity": None}
+
+    def begin(self, text=None, cid=None, echo=None, ask=None, tid=None):
+        """Sends one message as a new turn. A comment's turn id was already
+        written to its thread (pump), so a crash can still find its answer."""
+        tid = tid or str(uuid.uuid4())
+        msg = {"turn": tid, "ask": ask} if ask else {"turn": tid, "text": text}
+        if not self.ensure() or not self.backend.send(msg):
             why = self.error or f"{self.backend.name} isn't running."
             if cid:
-                self.comment(cid, lambda c: c.update(status="error", error=why))
+                self.comment(cid, lambda c: c.update(status="error", error=why) if c.get("turn") == tid else None)
             return False
-        self.turn = {"comment": cid, "texts": [], "tools": {}, "edits": [], "count": 0, "started": time.time(), "activity": None}
-        self.emit([""] + (echo or self.you(text)))
+        t = self.new_turn(tid, cid)
+        self.sent[tid] = t
+        if not self.turn:
+            self.turn = t
+        self.emit([""] + (echo or self.you(text or "")))
         return True
 
     def you(self, text):
@@ -203,23 +264,28 @@ class Driver:
 
     def pump(self):
         """Starts the next turn: what the person typed first, then the oldest queued comment."""
-        if self.turn or self.perm or self.handing:
+        if self.turn or self.sent or self.perms or self.handing:
             return
         if self.queue:
             self.begin(self.queue.pop(0))
             return
         d = self.threads()
-        nxt = next((c for c in d["comments"] if c.get("pending") and c.get("status") == "queued"), None) if d else None
+        nxt = next((c for c in d["comments"] if c.get("status") == "queued" and (c.get("ask") or c.get("pending"))), None) if d else None
         if not nxt or (self.error and len(self.failures) >= 3):
             return
-        msg = nxt["pending"]
+        ask = nxt.get("ask") or {"kind": "text", "text": nxt["pending"]}    # pending: an older mod's pre-worded text
+        tid = str(uuid.uuid4())
 
-        def sent(c):
-            if c.get("pending") == msg:
-                c.update(status="sent", asked=msg, sent=margin.now())
-                c.pop("pending", None)
-                c.pop("error", None)
-        self.comment(nxt["id"], sent)
+        def sent(d):
+            for c in d["comments"]:
+                if c.get("id") == nxt["id"] and c.get("status") == "queued" and (c.get("ask") or {"kind": "text", "text": c.get("pending")}) == ask:
+                    c.update(status="sent", asked=ask, turn=tid, sent=margin.now())
+                    for k in ("pending", "ask", "error"):
+                        c.pop(k, None)
+                    return True
+            return False
+        if self.change(sent) is not True:
+            return                # not marked as sent (changed, or unwritable): send nothing
         mine = [m for m in nxt.get("thread", []) if m.get("who") == "you"]
         w = self.screen.size()[0] - 4
         quote = " ".join(nxt.get("quote", "").split())
@@ -228,16 +294,28 @@ class Driver:
             quote = f"{img}, at {round(nxt['point']['x'] * 100)}% across, {round(nxt['point']['y'] * 100)}% down"
         head = f"{ACCENT}◆{RESET} {BOLD}Margin{RESET} {GREY}{nxt['id']} · {'reply' if len(mine) > 1 else 'comment'}{RESET}"
         quoted = [] if len(mine) > 1 else [f"  {GREY}▎ {ITALIC}{x}{RESET}" for x in wrap(quote if len(quote) < 160 else quote[:159] + "…", w)]
-        said = [f"  {x}" for line in (mine[-1]["text"] if mine else msg).split("\n") for x in wrap(line, w)]
-        self.begin(msg, nxt["id"], [head] + quoted + said)
+        said = [f"  {x}" for line in (mine[-1]["text"] if mine else ask.get("text", "")).split("\n") for x in wrap(line, w)]
+        if ask.get("kind") == "text":
+            self.begin(ask["text"], nxt["id"], [head] + quoted + said, tid=tid)
+        else:
+            self.begin(None, nxt["id"], [head] + quoted + said, ask=ask, tid=tid)
 
     def on(self, ev):
         k, t = ev["kind"], self.turn
         if k == "ready":
             self.model = ev.get("model") or self.model
+            self.mode = ev.get("mode") or self.mode
             if ev.get("session") and ev["session"] != self.session:
                 self.session = ev["session"]
                 self.change(lambda d: d.update(session=self.session))
+        elif k == "mode":
+            self.mode = ev.get("mode") or self.mode
+        elif k == "turn_start":
+            tid = ev.get("turn")
+            if tid in self.sent:
+                self.turn = self.sent[tid]
+            elif not self.turn:
+                self.turn = self.new_turn(None)     # the agent's own turn: pane only
         elif k == "text":
             if t:
                 t["texts"].append(ev["text"])
@@ -272,13 +350,16 @@ class Driver:
                 summary = (out[0][:w - 12] + (f" {GREY}(+{len(out) - 1} lines){RESET}" if len(out) > 1 else "")) if out[0] else "done"
                 self.emit([f"  {GREY}└  {summary}{RESET}"])
         elif k == "permission":
-            self.perm = dict(ev, chosen=[])
+            first = not self.perms
+            self.perms[ev["id"]] = dict(ev, chosen=[], picked=set())
             self.previewed.add(ev.get("tool_id"))
+            if first:
+                self.show_perm()
             self.emit(["", f"{WARN}◆{RESET} {self.backend.name} asks to use {BOLD}{ev['title']}{RESET}"] + self.perm_detail(ev))
         elif k == "permission_cancel":
-            if self.perm and self.perm["id"] == ev["id"]:
-                self.perm = None
-                self.note("The request was withdrawn.")
+            if self.perms.pop(ev["id"], None):
+                self.note("A request was withdrawn.")
+                self.show_perm()
         elif k == "activity":
             if t:
                 t["activity"] = ev["text"]
@@ -291,28 +372,41 @@ class Driver:
             if young or self.turn:
                 self.failures.append(time.time())
             why = ev.get("error") or f"{self.backend.name} stopped (exit code {ev['code']})."
-            self.perm = None
-            if self.turn:
-                self.finish({"kind": "turn_end", "reason": "error", "error": why, "text": ""})
+            self.perms.clear()
+            if self.turn or self.sent:
+                self.finish({"kind": "turn_end", "reason": "error", "error": why, "text": "", "turns": list(self.sent)})
             if young or ev["code"]:
                 self.error = why
                 self.note(why, MINUS)
 
     def perm_detail(self, ev):
         w = self.screen.size()[0] - 6
-        inp = ev.get("input") or {}
         if ev.get("questions"):
             return [f"  {q['question']}" for q in ev["questions"]]
-        if "old_string" in inp or "edits" in inp or "content" in inp:
-            pairs = [(m.get("old_string", ""), m.get("new_string", "")) for m in inp.get("edits") or [inp]] if "content" not in inp else [("", inp["content"])]
-            return [f"     {r}" for r in diff(pairs, w, limit=10, whole="content" in inp)]
-        if inp.get("command"):
-            return [f"     {GREY}{x}{RESET}" for x in wrap(inp["command"], w)][:8]
+        pv = ev.get("preview") or {}
+        if pv.get("kind") == "diff":
+            return [f"     {r}" for r in diff(pv["pairs"], w, limit=10, whole=pv.get("whole"))]
+        if pv.get("kind") in ("command", "text"):
+            return [f"     {GREY}{x}{RESET}" for x in wrap(pv["text"], w)][:8]
         return []
 
     def finish(self, ev):
-        t, self.turn = self.turn, None
-        self.perm = None
+        """A turn ended. It answers the comments whose turn ids it names; a
+        turn that names none of ours (the agent's own) answers nothing."""
+        turns = ev.get("turns")
+        if turns is None:         # a backend without turn ids: the oldest message sent
+            turns = list(self.sent)[:1]
+        ours = [self.sent.pop(x) for x in turns if x in self.sent]
+        t = ours[-1] if ours else self.turn
+        if ours and self.turn and self.turn["id"] is None:
+            # Our message joined the agent's own turn: what it said belongs to ours too.
+            for o in ours:
+                o["texts"] = self.turn["texts"] + o["texts"]
+                o["count"] += self.turn["count"]
+                o["edits"] = self.turn["edits"] + o["edits"]
+        self.turn = next(iter(self.sent.values()), None)
+        if not self.sent:
+            self.perms.clear()
         if ev.get("cost") is not None:
             self.cost = ev["cost"]
         if ev.get("local") and ev.get("text"):
@@ -325,23 +419,30 @@ class Driver:
         took = time.time() - t["started"] if t else 0
         if took > 60:
             self.emit([f"  {GREY}✻ {elapsed(took)}{RESET}"])
-        if t and t["comment"]:
-            text = ev.get("text") or (t["texts"][-1] if t["texts"] else "")
+        for o in ours:
+            if o["comment"]:
+                self.answer(o, ev)
+        self.status = None   # a finished turn always reports, even done after done
+        self.sync(done=ev["reason"] == "done")
 
-            def answer(c):
+    def answer(self, t, ev):
+        text = ev.get("text") or (t["texts"][-1] if t["texts"] else "")
+
+        def go(d):
+            for c in d["comments"]:
+                if c.get("id") != t["comment"] or c.get("turn") != t["id"]:
+                    continue      # a turn answers only the message it carried
                 if ev["reason"] == "done":
-                    c["thread"] = c.get("thread", []) + [dict({"who": "claude", "text": text or "(No answer.)", "at": margin.now()},
-                                                              **({"edits": t["count"]} if t["count"] else {}))]
+                    c["thread"] = c.get("thread", []) + [self.said(text or "(No answer.)", **({"edits": t["count"]} if t["count"] else {}))]
                     if t["edits"]:
                         c["follow"] = t["edits"]
-                    c["status"] = "answered"
-                else:
+                    if c.get("status") != "resolved":     # resolved while it worked: it stays resolved
+                        c["status"] = "answered"
+                elif c.get("status") != "resolved":
                     c["status"] = ev["reason"]          # interrupted or error: the mod offers Resend
                     if ev.get("error"):
                         c["error"] = ev["error"]
-            self.comment(t["comment"], answer)
-        self.status = None   # a finished turn always reports, even done after done
-        self.sync(done=ev["reason"] == "done")
+        self.change(go)
 
     # ------------------------------------------------------------ the person
 
@@ -355,10 +456,13 @@ class Driver:
         if cmd in ("/exit", "/quit"):
             self.quit = True
         elif cmd == "/help":
-            self.emit([""] + [f"{GREY}{l}{RESET}" for l in HELP.format(name=self.backend.name).split("\n")])
+            modes = ", ".join(getattr(self.backend, "modes", ())) or "none"
+            self.emit([""] + [f"{GREY}{l}{RESET}" for l in HELP.format(name=self.backend.name, modes=modes).split("\n")])
         elif cmd == "/tui":
             self.handoff()
-        elif self.turn or self.perm:
+        elif cmd == "/mode" or cmd.startswith("/mode "):
+            self.set_mode(cmd[5:].strip())
+        elif self.turn or self.sent or self.perms:
             self.queue.append(text)
             self.note(f"Queued; it goes to {self.backend.name} when this turn ends.")
         else:
@@ -368,8 +472,13 @@ class Driver:
                 self.editor.text, self.editor.pos = text, len(text)   # keep what they wrote
 
     def key(self, kind, k):
-        if self.perm:
-            return self.perm_key(kind, k)
+        if self.perms:
+            if k == "tab" and kind == "key":
+                self.perm_keys = not self.perm_keys
+                self.perm_at = time.time() if self.perm_keys else self.perm_at
+                return
+            if self.perm_keys:
+                return self.perm_key(kind, k)
         if kind == "text":
             self.editor.insert(k)
             return
@@ -405,34 +514,94 @@ class Driver:
             else:
                 self.submit(self.editor.take())
 
-    def perm_key(self, kind, k):
-        p = self.perm
-        k = k.lower() if kind == "text" else k
+    def show_perm(self):
+        """A new request is in front: it takes the keyboard only when the
+        draft is empty, and only after GUARD, so keys meant for the draft
+        never answer it."""
+        self.pick = 0
+        self.perm_at = time.time()
+        self.perm_keys = bool(self.perms) and not self.editor.text
+
+    def perm_choices(self, p):
+        """The choices the prompt offers, in order: (decision, label)."""
         if p.get("questions"):
-            q = p["questions"][len(p["chosen"])]
-            if k.isdigit() and 1 <= int(k) <= len(q["options"]):
-                p["chosen"].append(q["options"][int(k) - 1])
-                self.emit([f"  {GREY}└  {q['question']} {RESET}{p['chosen'][-1]}"])
-                if len(p["chosen"]) == len(p["questions"]):
-                    self.decide("allow", "pane", answers={x["question"]: a for x, a in zip(p["questions"], p["chosen"])})
-            elif k in ("escape", "n"):
-                self.decide("deny", "pane")
+            q = current_question(p)
+            return [("pick", o["label"]) for o in q["options"]] + ([("done", "Done")] if q.get("multi") else []) + [("deny", "Skip, and tell it no")]
+        return [("allow", "Yes")] + ([("always", "Yes, and don't ask again this session")] if p.get("always") else []) + [("deny", "No")]
+
+    def perm_key(self, kind, k):
+        """Answers need a deliberate key: ↑ ↓ then ⏎, or the choice's number.
+        Letters do nothing, and nothing counts in the first GUARD seconds."""
+        p = self.perm_focus()
+        if not p or time.time() - self.perm_at < self.GUARD:
             return
-        if k in ("y", "enter", "1"):
-            self.decide("allow", "pane")
-        elif k in ("a", "2") and p.get("always"):
-            self.decide("always", "pane")
-        elif k in ("n", "escape", "3", "ctrl-c"):
+        choices = self.perm_choices(p)
+        if kind == "key" and k in ("up", "ctrl-p"):
+            self.pick = (self.pick - 1) % len(choices)
+        elif kind == "key" and k in ("down", "ctrl-n"):
+            self.pick = (self.pick + 1) % len(choices)
+        elif kind == "key" and k == "enter":
+            self.choose(p, choices[self.pick])
+        elif kind == "text" and len(k) == 1 and k.isdigit() and 1 <= int(k) <= len(choices):
+            self.pick = int(k) - 1
+            self.choose(p, choices[self.pick])
+        elif kind == "key" and k == "escape":
             self.decide("deny", "pane")
 
-    def decide(self, decision, where, answers=None):
-        p, self.perm = self.perm, None
-        if answers:
-            p["answers"] = answers
-        self.backend.answer(p, decision)
+    def choose(self, p, choice):
+        decision, label = choice
+        if decision in ("allow", "always", "deny"):
+            return self.decide(decision, "pane")
+        q = current_question(p)
+        if decision == "pick" and q.get("multi"):
+            p["picked"] ^= {label}
+            return
+        p["chosen"].append(sorted(p["picked"]) if decision == "done" else label)
+        p["picked"] = set()
+        self.pick = 0
+        last = p["chosen"][-1]
+        self.emit([f"  {GREY}└  {q['question']} {RESET}{', '.join(last) if isinstance(last, list) else last}"])
+        if len(p["chosen"]) == len(p["questions"]):
+            self.decide("allow", "pane", answers={x["question"]: a for x, a in zip(p["questions"], p["chosen"])})
+
+    def decide(self, decision, where, answers=None, message=None, rid=None):
+        """Answers request RID (default: the one shown). A question is only
+        allowed with an answer to each of its questions."""
+        p = self.perms.get(rid) if rid else self.perm_focus()
+        if not p:
+            return False
+        if p.get("questions") and decision != "deny" and not (answers and all(q["question"] in answers for q in p["questions"])):
+            return False
+        shown = p is self.perm_focus()
+        del self.perms[p["id"]]
+        self.backend.answer(p, decision, message=message, answers=answers)
         said = {"allow": "Allowed", "always": "Allowed for the rest of this session", "deny": "Denied"}[decision]
-        self.emit([f"  {GREY}└  {said}{' from the margin' if where == 'margin' else ''}.{RESET}"])
+        if p.get("questions") and decision != "deny":
+            said = "Answered"
+        self.emit([f"  {GREY}└  {said}{' from the margin' if where == 'margin' else ''}: {p['title']}.{RESET}"])
+        if shown:
+            self.show_perm()
         self.sync()
+        return True
+
+    def set_mode(self, mode):
+        modes = getattr(self.backend, "modes", ())
+        if not hasattr(self.backend, "set_mode") or not modes:
+            self.note(f"{self.backend.name} has no permission modes.")
+        elif not mode:
+            self.note(f"Mode: {self.mode or 'default'}. Choose one with /mode <{' | '.join(modes)}>.")
+        elif mode not in modes:
+            self.note(f"No mode {mode!r}. Choose one of: {', '.join(modes)}.")
+        elif self.backend.set_mode(mode):
+            self.mode = mode
+            try:                  # the next start uses it too
+                with open(os.path.join(self.channel, "mode"), "w") as f:
+                    f.write(mode)
+            except OSError:
+                pass
+            self.note(f"Mode: {mode}.")
+        else:
+            self.note(f"Couldn't change the mode to {mode}.")
 
     def interrupt(self):
         if self.turn and self.backend.alive():
@@ -443,7 +612,7 @@ class Driver:
         """Gives the terminal to the agent's own TUI on the same conversation,
         and takes it back when that exits. The headless process stops first:
         two processes on one session silently lose turns."""
-        if self.turn or self.perm:
+        if self.turn or self.sent or self.perms:
             self.note("Wait for the turn to end (esc interrupts it), then try again.")
             return
         argv = self.backend.tui(self.session)
@@ -491,8 +660,8 @@ class Driver:
                 pass
             if not msg:
                 continue
-            if msg.get("type") == "permission" and self.perm and msg.get("id") == self.perm["id"]:
-                self.decide(msg.get("decision", "deny"), "margin")
+            if msg.get("type") == "permission" and msg.get("id") in self.perms:
+                self.decide(msg.get("decision", "deny"), "margin", answers=msg.get("answers"), message=msg.get("message"), rid=msg["id"])
             elif msg.get("type") == "interrupt":
                 self.interrupt()
             elif msg.get("type") == "tui":
@@ -503,14 +672,21 @@ class Driver:
                 self.submit(msg["text"])
 
     def state(self):
-        p = self.perm
-        st = "tui" if self.handing else "blocked" if p else "working" if self.turn else "down" if self.error and not self.backend.alive() else "ready"
-        child = getattr(getattr(self.backend, "proc", None), "pid", None)
-        return {"pid": os.getpid(), "child": child, "backend": self.backend.name, "app": self.backend.app, "session": self.session, "state": st,
-                "comment": self.turn and self.turn["comment"], "activity": self.turn and self.turn["activity"],
-                "since": self.turn and int(self.turn["started"] * 1000),
-                "permission": p and {"id": p["id"], "title": p["title"], "tool": p["tool"], "always": p.get("always", False),
-                                     "detail": perm_text(p), "question": bool(p.get("questions"))},
+        """state.json: what the mod shows. permissions lists every request
+        waiting, oldest first; permission is the first (older mods read it)."""
+        p = self.perm_focus()
+        busy = self.turn or self.sent
+        st = "tui" if self.handing else "blocked" if p else "working" if busy else "down" if self.error and not self.backend.alive() else "ready"
+        pid = getattr(self.backend, "pid", None)
+        child = pid() if callable(pid) else getattr(getattr(self.backend, "proc", None), "pid", None)
+        t = self.turn
+        perms = [{"id": x["id"], "title": x["title"], "tool": x["tool"], "always": x.get("always", False), "detail": perm_text(x),
+                  "preview": x.get("preview"), "question": bool(x.get("questions")), "questions": x.get("questions"),
+                  "comment": t and t["comment"]} for x in self.perms.values()]
+        return {"pid": os.getpid(), "child": child, "terminal": self.terminal, "backend": self.backend.name, "app": self.backend.app,
+                "session": self.session, "state": st, "turn": t and t["id"],
+                "comment": t and t["comment"], "activity": t and t["activity"], "since": t and int(t["started"] * 1000),
+                "permissions": perms, "permission": perms[0] if perms else None, "mode": self.mode,
                 "error": self.error, "model": self.model, "cost": self.cost, "queued": len(self.queue)}
 
     def sync(self, done=False):
@@ -519,8 +695,9 @@ class Driver:
         if not self.handing:
             want = (s["state"] if s["state"] in ("working", "blocked") else "done" if done else "idle")
             if want != self.status and not (want == "idle" and self.status == "done"):
-                msg = f"{self.backend.name} needs permission: {self.perm['title']}" if self.perm else None
-                self.screen.write(osc(want, self.backend.app, "question" if self.perm and self.perm.get("questions") else "permission" if self.perm else None, msg))
+                p = self.perm_focus()
+                msg = f"{self.backend.name} needs permission: {p['title']}" if p else None
+                self.screen.write(osc(want, self.backend.app, "question" if p and p.get("questions") else "permission" if p else None, msg))
                 self.status = want
         if s != self.written:
             self.written = s
@@ -543,7 +720,7 @@ class Driver:
     def area(self):
         cols = self.screen.size()[0]
         out = []
-        t, p = self.turn, self.perm
+        t, p = self.turn, self.perm_focus()
         if t and not p:
             spin = SPIN[int(time.time() * 8) % len(SPIN)]
             what = t["activity"] or ("Answering " + t["comment"] if t["comment"] else "Working")
@@ -553,15 +730,20 @@ class Driver:
             out.append(f"{GREY}  {len(self.queue)} message{'s' if len(self.queue) > 1 else ''} queued{RESET}")
         if p:
             out.append("")
+            more = f"   {GREY}(1 of {len(self.perms)}){RESET}" if len(self.perms) > 1 else ""
             if p.get("questions"):
-                q = p["questions"][len(p["chosen"])]
-                out.append(f"{WARN}?{RESET} {BOLD}{q['question']}{RESET}")
-                out.append("  " + "   ".join(f"{ACCENT}{i + 1}{RESET} {o}" for i, o in enumerate(q["options"])) + f"   {GREY}esc skip{RESET}")
+                q = current_question(p)
+                out.append(f"{WARN}?{RESET} {BOLD}{q['question']}{RESET}{more}")
             else:
-                out.append(f"{WARN}?{RESET} Allow {BOLD}{p['title']}{RESET}?")
-                out.append(f"  {ACCENT}y{RESET} yes   " + (f"{ACCENT}a{RESET} yes, and don't ask again this session   " if p.get("always") else "")
-                           + f"{ACCENT}n{RESET} no   {GREY}· or answer in the margin{RESET}")
-            return out, (len(out) - 1, cells(out[-1]))
+                out.append(f"{WARN}?{RESET} Allow {BOLD}{p['title']}{RESET}?{more}")
+            for i, (dec, label) in enumerate(self.perm_choices(p)):
+                mark = "✓ " if label in p.get("picked", ()) else ""
+                here = i == self.pick and self.perm_keys
+                out.append(f"  {ACCENT if here else GREY}{'›' if here else ' '} {i + 1}.{RESET} {BOLD if here else ''}{mark}{label}{RESET}")
+            if self.perm_keys:
+                out.append(f"  {GREY}↑ ↓ ⏎ or a number · esc no · tab back to your draft · or answer in the margin{RESET}")
+                return out, (len(out) - 1, cells(out[-1]))
+            out.append(f"  {WARN}tab{RESET} {GREY}to answer · your draft keeps the keyboard until then{RESET}")
         if self.handing:
             return out, (0, 0)
         out.append(f"{GREY}{'─' * (cols - 1)}{RESET}")
@@ -572,7 +754,8 @@ class Driver:
         if self.error and not self.backend.alive():
             left = f"{MINUS}{self.error}{RESET}"
         model = re.sub(r"-(\d+)-(\d+)$", r" \1.\2", (self.model or "").replace("claude-", ""))
-        right = " · ".join(x for x in [model, f"${self.cost:.2f}" if (self.cost or 0) >= 0.01 else ""] if x)
+        mode = self.mode if self.mode not in (None, "default", "manual") else ""
+        right = " · ".join(x for x in [mode, model, f"${self.cost:.2f}" if (self.cost or 0) >= 0.01 else ""] if x)
         gap = cols - 1 - cells(left) - cells(right)
         out.append(left + (" " * gap + f"{GREY}{right}{RESET}" if gap > 1 and right else ""))
         return out, (top + cur[0], 2 + cur[1])
@@ -613,6 +796,7 @@ class Driver:
         self.tty = raw_tty()
         self.screen.write("\x1b[?2004h")
         resumed = getattr(self.backend, "known", lambda s: False)(self.session)
+        self.mode = getattr(self.backend, "mode", None)
         self.banner(resumed)
         self.orphan()
         self.recover()
@@ -635,7 +819,7 @@ class Driver:
                 fds = self.backend.fds()
                 for f in fds:
                     sel.register(f, selectors.EVENT_READ, "agent")
-            busy = bool(self.turn and not self.perm)
+            busy = bool(self.turn and not self.perms)
             ready = sel.select(0.125 if busy else 0.4)
             for k, _ in ready:
                 if k.data == "in":
@@ -657,29 +841,47 @@ class Driver:
         self.shutdown()
 
     def shutdown(self):
-        self.backend.stop()
-        self.screen.write(osc("clear", self.backend.app))
-        self.turn = self.perm = None
+        """Stops cleanly, also when the pane was closed under us (SIGHUP):
+        no state.json and no agent status left behind, so the mod sees a
+        stopped terminal, not a crashed one. The terminal may be gone, so
+        every write to it may fail."""
         try:
-            os.unlink(os.path.join(self.channel, "state.json"))
-        except OSError:
-            pass
-        self.screen.draw([], (0, 0))
-        self.screen.write("\x1b[?2004l")
-        restore_tty(self.tty)
+            self.backend.stop()
+        finally:
+            self.turn = None
+            self.sent.clear()
+            self.perms.clear()
+            try:
+                os.unlink(os.path.join(self.channel, "state.json"))
+            except OSError:
+                pass
+            for out in (lambda: self.screen.write(osc("clear", self.backend.app)), lambda: self.screen.draw([], (0, 0)),
+                        lambda: self.screen.write("\x1b[?2004l"), lambda: restore_tty(getattr(self, "tty", None))):
+                try:
+                    out()
+                except (OSError, ValueError, termios.error):
+                    pass
+
+
+def current_question(p):
+    """The question of request P waiting on an answer (the last once all have one)."""
+    return p["questions"][min(len(p["chosen"]), len(p["questions"]) - 1)]
+
+
+class Stop(Exception):
+    """SIGTERM or SIGHUP: the pane closed or someone asked us to stop."""
 
 
 def perm_text(p):
-    inp = p.get("input") or {}
+    """A request's preview as plain text for the margin card."""
     if p.get("questions"):
-        return "\n".join(f"{q['question']} ({' / '.join(q['options'])})" for q in p["questions"])
-    if "old_string" in inp:
-        return f"- {inp['old_string']}\n+ {inp.get('new_string', '')}"[:600]
-    if "edits" in inp:
-        return "\n".join(f"- {m.get('old_string', '')}\n+ {m.get('new_string', '')}" for m in inp["edits"])[:600]
-    if "content" in inp:
-        return inp["content"][:600]
-    return str(inp.get("command") or inp.get("url") or inp.get("query") or "")[:600]
+        return "\n".join(f"{q['question']} ({' / '.join(o['label'] for o in q['options'])})" for q in p["questions"])
+    pv = p.get("preview") or {}
+    if pv.get("kind") == "diff":
+        if pv.get("whole"):
+            return "".join(n for _, n in pv["pairs"])[:600]
+        return "\n".join(f"- {o}\n+ {n}" for o, n in pv["pairs"])[:600]
+    return str(pv.get("text") or "")[:600]
 
 
 def raw_tty():
@@ -696,11 +898,19 @@ def restore_tty(old):
         termios.tcsetattr(0, termios.TCSADRAIN, old)
 
 
-def backend_for(name, cwd, prompt, allow, args):
+def backend_for(name, cwd, doc, script, mode, allow, args):
     if name == "claude":
         from backend_claude import Claude
-        return Claude(cwd, prompt, allow, args)
+        return Claude(cwd, doc=doc, script=script, mode=mode, allow=allow, args=args)
     sys.exit(f"margin: no backend {name!r}")
+
+
+def saved_mode(channel):
+    try:
+        with open(os.path.join(channel, "mode")) as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
 
 
 def main(argv):
@@ -708,31 +918,34 @@ def main(argv):
     ap.add_argument("doc")
     ap.add_argument("--channel", required=True)
     ap.add_argument("--session", required=True)
-    ap.add_argument("--prompt", default="")
+    ap.add_argument("--script", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "margin.py"))
+    ap.add_argument("--mode", default=None, help="the agent's permission mode; /mode in the pane overrides it")
     ap.add_argument("--allow", action="append", default=[])
     ap.add_argument("--backend", default="claude")
     ap.add_argument("args", nargs="*")
     a = ap.parse_args(argv)
     doc = os.path.abspath(a.doc)
-    d = Driver(doc, a.channel, a.session, backend_for(a.backend, os.path.dirname(doc), a.prompt, a.allow, a.args))
+    os.makedirs(a.channel, exist_ok=True)
+    mode = saved_mode(a.channel) or a.mode or os.environ.get("MARGIN_PERMISSION_MODE") or None
+    d = Driver(doc, a.channel, a.session, backend_for(a.backend, os.path.dirname(doc), doc, a.script, mode, a.allow, a.args))
 
     def bye(*_):
-        d.quit = True
-        d.backend.stop()
-        restore_tty(getattr(d, "tty", None))
-        sys.exit(0)
+        raise Stop()
     signal.signal(signal.SIGTERM, bye)
     signal.signal(signal.SIGHUP, bye)
     try:
         d.run()
+    except (Stop, KeyboardInterrupt):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        d.shutdown()
     except Exception:
         # Keep the pane open long enough to read what went wrong.
         import traceback
-        d.backend.stop()
-        restore_tty(getattr(d, "tty", None))
+        d.shutdown()
         sys.stdout.write("\r\n\x1b[0m")
         traceback.print_exc()
-        print(f"\nMargin's driver stopped. Press enter to close; t in the document starts it again.")
+        print("\nMargin's driver stopped. Press enter to close; t in the document starts it again.")
         try:
             input()
         except EOFError:

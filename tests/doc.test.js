@@ -1,7 +1,7 @@
 // Tests for the pure modules. Run with tests/run.sh (headless Chrome; any
 // ES module runtime works: they import nothing from Herdr).
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "../mods/margin-headless/doc.js";
-import { sidecarOf, parse, ask, channelOf } from "../mods/margin-headless/protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf } from "../mods/margin-headless/protocol.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -74,10 +74,14 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 }
 // messages
 {
-  eq("ask: text", ask({ doc: "d.md", id: "c1", line: 3, text: "why?", quote: "a\nb" }), '[margin d.md c1 · line 3] on "a b": why?');
-  eq("ask: reply", ask({ doc: "d.md", id: "c1", line: 3, text: "ok", reply: true }), "[margin d.md c1 · line 3] reply: ok");
-  eq("ask: image point", ask({ doc: "d.md", id: "c2", line: 5, text: "this?", image: { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } } }),
-    "[margin d.md c2 · line 5] on image /p.png (10×20) at 25% from the left, 50% from the top: this?");
+  eq("ask: comment as data", askOf({ doc: "d.md", id: "c1", line: 3, text: "why?", quote: "a\nb" }),
+    { kind: "comment", doc: "d.md", id: "c1", line: 3, text: "why?", quote: "a b" });
+  eq("ask: reply has no quote", askOf({ doc: "d.md", id: "c1", line: 3, text: "ok", reply: true, quote: "x" }),
+    { kind: "reply", doc: "d.md", id: "c1", line: 3, text: "ok" });
+  eq("ask: image point", askOf({ doc: "d.md", id: "c2", line: 5, text: "this?", quote: "![](p.png)", image: { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } } }).image,
+    { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } });
+  eq("author: agent by name, old claude, you", [authorOf({ who: "agent", agent: "Codex" }), authorOf({ who: "claude" }), authorOf({ who: "you" }), fromAgent(undefined)],
+    ["Codex", "Claude", "You", false]);
 }
 // the driver's channel
 {
