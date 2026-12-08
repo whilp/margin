@@ -1450,7 +1450,7 @@ export default class Margin extends View {
     const cw = (r, j) => (this.tw[key(r, j)] ?? plain(all[r][j].text).length * CHAR_W) + 2;
     const w = tbl.head.map((_, j) => Math.max(...all.map((_, r) => cw(r, j))) + 2 * CELL_PAD);
     const probe = v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).children(all.flatMap((row, r) => row.map((c, j) =>
-      h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1))
+      h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1).font_weight(600))
         .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
         .child(plain(c.text) || " "))));
     // With no card beside it, a table may run on across the gutter.
@@ -1465,7 +1465,7 @@ export default class Margin extends View {
         b.start + c.start, b.start + c.end, t, live, tinted);
       const left = j === 0 ? 0 : CELL_PAD;
       return div().flex_none().w(w[j]).pl(left).pr(CELL_PAD).py(r ? 5 : 4).whitespace_nowrap()
-        .when(r === 0, (el) => el.text_color(t.muted).text_size(TABLE_TEXT - 1))
+        .when(r === 0, (el) => el.text_color(t.muted).text_size(TABLE_TEXT - 1).font_weight(600))
         .child(div().w(w[j] - left - CELL_PAD).when(align[j] === "right", (el) => el.text_right()).when(align[j] === "center", (el) => el.text_center()).child(tv));
     };
     const part = (from, to) => {
