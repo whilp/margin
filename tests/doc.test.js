@@ -1,15 +1,7 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
-<<<<<<< HEAD
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows, readline } from "../mods/margin/doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
-||||||| parent of 58f3172 (A web address in your own message is a link: Markdown draws the message as typed (the rest escaped, line breaks kept))
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows, readline } from "../mods/margin/doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
-=======
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows, readline, linkedText } from "../mods/margin/doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
->>>>>>> 58f3172 (A web address in your own message is a link: Markdown draws the message as typed (the rest escaped, line breaks kept))
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -94,7 +86,6 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("draft send: the ask has it all", [d.comments[0].status, d.comments[0].ask.text, got.images.length], ["queued", "first, better\n\nand more", 1]);
   eq("draft edit: never once it is sent", [editDraft(d, id, 0, "late"), addToDraft(d, id, "late")], [false, false]);
 }
-<<<<<<< HEAD
 // drafts sent together share a batch: one turn for all; one alone has none
 {
   const d = { version: 1, comments: [] };
@@ -109,8 +100,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("batch: the last one in it stops the turn", setResolved(d, b, true), "T");
   d.comments[1].status = "interrupted";
   eq("batch: a resent comment goes on its own", [resend(d, b), "batch" in d.comments[1]], [true, false]);
-||||||| parent of 58f3172 (A web address in your own message is a link: Markdown draws the message as typed (the rest escaped, line breaks kept))
-=======
+}
 // your words with a web address: shown as typed, the address a link
 {
   eq("linked: no address stays plain", linkedText("just *words*"), null);
@@ -118,7 +108,6 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("linked: a ) the address opened stays", linkedText("(https://a.b/c_(d))."), "\\(<https://a.b/c_(d)>\\)\\.");
   eq("linked: lines break where you broke them; blank lines stay", linkedText("a\nhttps://x.y\n\nb"), "a\\\n<https://x.y>\n\nb");
   eq("linked: indentation is not a code block", linkedText("    https://x.y"), "\u00a0\u00a0\u00a0\u00a0<https://x.y>");
->>>>>>> 58f3172 (A web address in your own message is a link: Markdown draws the message as typed (the rest escaped, line breaks kept))
 }
 // tables
 {
