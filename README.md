@@ -232,7 +232,8 @@ prompt's extras, `app=claude-code`, where sessions live) is in
 `backend_claude.py`. `backend_codex.py` drives Codex's app-server
 (`backend: "codex"`): checked against codex-cli 0.174.0's schema, and
 `tests/test_codex_live.py` runs a real app-server against a scripted model
-(`tests/mock_responses.py`) when `codex` is installed. It reads the
+(`tests/mock_responses.py`) when `codex` is installed. It is a live test,
+so it runs only with `MARGIN_LIVE=1` or `tests/run.sh --live`. It reads the
 thread back with `thread/read` for the pane's history and for crash
 recovery. Codex questions have no multi-select.
 
@@ -292,4 +293,5 @@ in one file; `tests/test_remote.py` runs it against a fake agent.
 - `tests/run.sh`: python tests (the driver, both backends, the remote
   example, the screen,
   margin.py, the file contract) and the JS modules in Node (headless Chrome
-  without it). It fails when either side fails.
+  without it). It fails when either side fails. No test starts a real
+  agent by default; `--live` adds the live tests (`MARGIN_LIVE=1`).

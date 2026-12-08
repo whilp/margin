@@ -1,5 +1,6 @@
 """The Codex backend against a real `codex app-server` and a scripted model
-(tests/mock_responses.py). Skipped when codex isn't installed."""
+(tests/mock_responses.py). It starts a real agent, so it runs only when you ask:
+MARGIN_LIVE=1 (or tests/run.sh --live). It is skipped when codex isn't installed."""
 import os
 import shutil
 import socket
@@ -24,6 +25,7 @@ requires_openai_auth = false
 """
 
 
+@unittest.skipUnless(os.environ.get("MARGIN_LIVE") == "1", "a live test: set MARGIN_LIVE=1 or use run.sh --live")
 @unittest.skipUnless(shutil.which("codex"), "codex isn't installed")
 class CodexLive(unittest.TestCase):
     def setUp(self):

@@ -1,6 +1,8 @@
 #!/bin/sh
 # Runs the tests: margin.py and the driver with python3, the JS modules in Node (or headless Chrome).
+# --live also runs the live tests, which start real agents (codex). They do not run by default.
 set -eu
+if [ "${1:-}" = "--live" ]; then export MARGIN_LIVE=1; shift; fi
 here=$(cd "$(dirname "$0")/.." && pwd)
 log=$(mktemp)
 rc=0
