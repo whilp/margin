@@ -50,9 +50,10 @@ tucks it away; `t` shows it.
 | `/` text `⏎`, `n` `N` | find and select a passage, next, previous |
 | `c` or `⏎` | comment on the selection (or the block); `⏎` sends, `⇧⏎` newline |
 | `]` `[` | next, previous thread: opens it beside its passage |
-| `r` `x` `o` | reply, resolve, fold the thread here |
+| `r` `x` `o` | reply, resolve (stops Claude if it is answering it), fold the thread here |
 | `⇧r` | resend a message that was interrupted or failed |
-| `y` `a` `d` | allow, always allow (this session), deny the first thing Claude asks to do (a question needs a click on its answer) |
+| `y` `a` `d` | allow, always allow (this session), deny the first thing Claude asks to do |
+| `1`–`9` | answer Claude's question: an option, or Done on a multi-choice one |
 | `e` (ctrl-e) | edit the Markdown source; saves as you type; `esc` returns |
 | `t` (ctrl-`) | show or hide Claude's terminal |
 | `⇧t` (F2) | hand the conversation to Claude Code's own TUI in that terminal |
@@ -83,7 +84,8 @@ status line while it works (`esc` interrupts), and an input line:
   `/help`, `/exit`.
 - When Claude asks permission, the pane lists the choices and the margin
   shows a **Claude needs you** card for each request waiting (Allow /
-  Always / Deny, or the answers to a question). Whichever answers first
+  Always / Deny, or the answers to a question), inside the card of the
+  thread Claude is answering. Whichever answers first
   wins. Several requests can wait at once; the pane takes them oldest first.
 - Typing never answers a request by accident. The prompt takes the keyboard
   only when your draft is empty (otherwise `tab` moves to it and back), it

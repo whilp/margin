@@ -6,7 +6,7 @@ import { View, div, image } from "gpui-kit";
 import { randomUUID } from "crypto";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, InputState, Input, ScrollHandle } from "gpui-base";
 import {
-  props, panes, focused, run, exec, readTextFile, writeTextFile, watchFolder,
+  props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "./doc.js";
@@ -19,7 +19,30 @@ const GUTTER = 300;
 const MEASURE = 720;
 
 // Pierre dark, protanopia/deuteranopia: tints the theme has no names for.
-const TINT = { mark: "#19283c", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad" };
+const DARK = { mark: "#19283c", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad", text: "#d4d4d4",
+  syntax: { heading: "#fafafa", strong: "#fafafa", emphasis: "#d4d4d4", code: "#97c4ff", quote: "#737373",
+    list: "#69b1ff", link: "#68cdf2", keyword: "#b969f3", string: "#97c4ff", function: "#68cdf2" } };
+
+const rgb = (c) => { const m = /^#([0-9a-f]{6})/i.exec(c ?? ""); return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null; };
+const hex = (v) => "#" + v.map((x) => Math.round(x).toString(16).padStart(2, "0")).join("");
+const mix = (a, b, f) => hex(a.map((x, i) => x + (b[i] - x) * f));
+
+// The tints for theme T: Pierre's own on a dark background, else mixed
+// from the theme's accent into its background so dark text stays readable.
+let tintsFor = null, tints = DARK;
+function tintsOf(t) {
+  if (tintsFor === t.background + t.accent) return tints;
+  tintsFor = t.background + t.accent;
+  const bg = rgb(t.background), ac = rgb(t.accent);
+  const light = bg && bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114 > 140;
+  tints = !light || !ac ? DARK : {
+    mark: mix(bg, ac, 0.13), markHot: mix(bg, ac, 0.26), pending: hex(ac) + "55", changed: hex(ac) + "30", hint: mix(bg, ac, 0.4),
+    text: t.foreground,
+    syntax: { heading: t.foreground, strong: t.foreground, emphasis: t.foreground, code: t.ansi4, quote: t.muted,
+      list: t.accent, link: t.ansi6, keyword: t.ansi5, string: t.ansi4, function: t.ansi6 },
+  };
+  return tints;
+}
 
 // One key, one verb. Movement is j/k and the arrows; selection grows from a
 // sentence; c comments; / finds and selects; ] and [ walk the threads.
@@ -55,6 +78,7 @@ const KEYS = {
   "e": (v, cx) => v.edit(true, cx),
   "t": (v, cx) => v.toggleTerminal(cx),
   "shift-t": (v, cx) => v.handOff(cx), "f2": (v, cx) => v.handOff(cx),
+  ..."123456789".split("").reduce((o, n) => ({ ...o, [n]: (v) => v.answerKey(Number(n)) }), {}),
   "y": (v) => v.permitKey("allow"), "a": (v) => v.permitKey("always"), "d": (v) => v.permitKey("deny"),
   "shift-r": (v, cx) => { const c = v.current(); if (c) v.resend(c.id, cx); },
   "?": (v) => { v.help = !v.help; }, "shift-/": (v) => { v.help = !v.help; },
@@ -71,6 +95,7 @@ const HELP = [
   ["Discuss"],
   ["c ⏎", "comment on the selection"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
   ["⇧r", "resend an interrupted message"], ["y a d", "allow, always allow, deny the first request"],
+  ["1–9", "answer the first question"],
   ["Document"],
   ["e", "edit the Markdown"], ["t", "the agent's terminal"], ["⇧t", "the agent's own screen (its TUI)"], ["esc", "cancel, close"],
 ];
@@ -102,6 +127,7 @@ export default class Margin extends View {
     this.answered = new Set();     // permission requests answered here, until the driver drops them
     this.seenAt = {};              // request id -> when this view first showed it
     this.picks = {};               // question request id -> { question: label | [labels] }
+    this.multiDone = {};           // question request id -> multi-choice questions finished
     this.handle = cx.focus_handle();
     this.draft = TextareaState.new({ placeholder: "Comment…" });
     this.draft.set_auto_grow(1, 8);
@@ -203,7 +229,9 @@ export default class Margin extends View {
           try { this.drv = raw ? JSON.parse(raw) : null; this.drvRaw = raw; } catch { /* mid-write: the next change has it */ }
           const open = new Set(this.perms().map((p) => p.id));
           for (const id of [...this.answered]) if (!open.has(id)) this.answered.delete(id);
+          const fresh = this.perms().some((p) => !this.seenAt[p.id]);
           for (const p of this.perms()) this.seenAt[p.id] ??= Date.now();
+          if (fresh) this.showAsking();
           cx.notify();
         }
         let ok = true;
@@ -331,6 +359,7 @@ export default class Margin extends View {
 
   // A choice on a question card. Single-choice questions take one click;
   // the request goes once every question has an answer.
+  // A multi-choice question is answered once its Done is pressed.
   pickAnswer(p, q, label) {
     const got = this.picks[p.id] ??= {};
     if (q.multi) {
@@ -340,7 +369,34 @@ export default class Margin extends View {
       return;
     }
     got[q.question] = label;
-    if (p.questions.every((x) => !x.multi && got[x.question] !== undefined)) this.permit(p, "allow", got);
+    this.sendIfAnswered(p);
+  }
+
+  finishMulti(p, q) {
+    const got = this.picks[p.id] ??= {};
+    got[q.question] ??= [];
+    (this.multiDone[p.id] ??= new Set()).add(q.question);
+    this.sendIfAnswered(p);
+  }
+
+  // The question the number keys answer: the first one still open.
+  openQuestion(p) {
+    const got = this.picks[p.id] ?? {}, done = this.multiDone[p.id];
+    return (p.questions ?? []).find((q) => (q.multi ? !done?.has(q.question) : got[q.question] === undefined)) ?? null;
+  }
+
+  sendIfAnswered(p) { if (!this.openQuestion(p)) this.permit(p, "allow", this.picks[p.id] ?? {}); }
+
+  // 1–9 in the document, like the terminal: an option of the oldest
+  // request's open question; on a multi-choice one, the number after the
+  // last option is Done.
+  answerKey(n) {
+    const p = this.driver() && this.perms().find((x) => !this.answered.has(x.id));
+    if (!p?.questions?.length || Date.now() - (this.seenAt[p.id] ?? Date.now()) < 400) return;
+    const q = this.openQuestion(p);
+    if (!q) return;
+    if (n <= q.options.length) this.pickAnswer(p, q, q.options[n - 1].label);
+    else if (q.multi && n === q.options.length + 1) this.finishMulti(p, q);
   }
 
   toggleTerminal(cx) {
@@ -383,6 +439,7 @@ export default class Margin extends View {
     if (this.imagesChanged) { this.imagesChanged = false; cx.notify(); }
     const me = this.self();
     if (!me) return;
+    this.nameTab(me);
     if (this.before && !this.ownPane) {
       const fresh = panes().find((p) => p.tab === me.tab && p.terminal && !this.before.has(p.pane));
       if (fresh) { this.ownPane = fresh.pane; this.before = null; }
@@ -402,6 +459,16 @@ export default class Margin extends View {
     if (this.ownPane && !cl && !this.drv) this.ownPane = null;   // its pane closed before the driver said anything
     if (this.editing && this.dirty && !this.saving && !this.conflict && Date.now() - this.editedAt > 700) this.save(cx);
     if (this.persistAnchors) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}); cx.notify(); }); }
+  }
+
+  // The tab goes by the document's name, not the agent's (Herdr names an
+  // unnamed tab for the agent in it). A name someone gave it stays.
+  nameTab(me) {
+    if (this.tabNamed === me.tab) return;
+    const tab = spaces().flatMap((sp) => sp.tabs).find((x) => x.id === me.tab);
+    if (!tab) return;
+    this.tabNamed = me.tab;
+    if (!tab.named) run("tab.rename", { id: me.tab, name: this.name.replace(/\.(md|markdown)$/i, "") });
   }
 
   // A driver that is gone. If its pane went with it, the person closed
@@ -519,6 +586,9 @@ export default class Margin extends View {
   }
 
   resolve(id, resolved, cx) {
+    // Resolving the thread the agent is answering stops it too: its card is gone.
+    const c = this.data.comments.find((x) => x.id === id), d = this.driver();
+    if (resolved && c?.status === "sent" && d?.comment === id) this.tell({ type: "interrupt" });
     cx.spawn(async (cx) => {
       await this.mutate((d) => { const c = d.comments.find((x) => x.id === id); if (c) { c.status = resolved ? "resolved" : "answered"; delete c.ask; } });
       cx.notify();
@@ -540,8 +610,7 @@ export default class Margin extends View {
     if (on) {
       const t = theme();
       this.editor = EditorState.new({ language: "markdown", value: this.src, line_numbers: false, folding: false, soft_wrap: true,
-        syntax: { heading: "#fafafa", strong: "#fafafa", emphasis: "#d4d4d4", code: "#97c4ff", quote: "#737373",
-          list: "#69b1ff", link: "#68cdf2", keyword: "#b969f3", string: "#97c4ff", comment: t.dim, function: "#68cdf2" } });
+        syntax: { ...tintsOf(t).syntax, comment: t.dim } });
       this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.base; this.editedAt = Date.now(); cx.notify(); });
       this.base = this.src;   // what the editor started from: saves expect the file to still say this
       this.editing = true;
@@ -905,7 +974,7 @@ export default class Margin extends View {
       .when(this.finding, (el) => el.child(this.findBar(t)))
       .when(Boolean(this.hints), (el) => el.child(this.hintBar(t)))
       .when(this.help && !this.editing, (el) => el.child(this.helpCard(t)))
-      .when(this.driver() && this.perms().length > 0 && !this.editing, (el) => el.child(this.permCards(t)));
+      .when(Boolean(this.driver()) && this.perms().length > 0 && !this.editing && !this.askingThread(), (el) => el.child(this.permCards(t)));
   }
 
   findBar(t) {
@@ -946,7 +1015,7 @@ export default class Margin extends View {
   }
 
   bar(t) {
-    const cl = this.agentPane(), me = this.self(), d = this.driver();
+    const cl = this.agentPane(), me = this.self();
     const state = this.agentState(t);
     const open = this.data.comments.filter((c) => c.status !== "resolved").length;
     const btn = (id, label, on) => div().id(id).px(8).py(3).rounded(5).cursor_pointer().text_color(t.dim)
@@ -956,48 +1025,69 @@ export default class Margin extends View {
       .child(h_flex().id("agent-state").gap(7).items_center().px(8).py(3).rounded(5).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggleTerminal(cx))
         .child(div().size(7).rounded(4).bg(state.color).when(state.key === "working", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1100 })))
-        .child(div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text))
-        .when((d?.cost ?? 0) >= 0.01, (el) => el.child(div().text_color(t.dim).child(`$${(d.cost ?? 0).toFixed(2)}`))))
+        .child(div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text)))
       .when(open > 0, (el) => el.child(div().px(6).text_color(t.dim).child(`${open} open`)))
       .child(btn("edit", this.editing ? "Done" : "Edit", (cx) => this.edit(!this.editing, cx)))
       .child(btn("term", me?.zoomed === false && cl ? "Hide terminal" : "Terminal", (cx) => this.toggleTerminal(cx)))
       .child(btn("keys", "?", () => { this.help = !this.help; }));
   }
 
+  // The thread the agent asks about, when it is on screen: its requests
+  // are drawn in its card. Otherwise (a message typed in the terminal) they
+  // float at the top right.
+  askingThread() {
+    const cid = this.driver()?.comment;
+    if (!cid || !this.perms().length) return null;
+    const c = this.data.comments.find((x) => x.id === cid);
+    return c && (this.showResolved || c.status !== "resolved") ? c : null;
+  }
+
+  // A new request: bring its thread on screen, unless you're typing.
+  showAsking() {
+    const c = this.askingThread();
+    if (!c || this.editing || this.fieldOpen()) return;
+    this.open = c.id;
+    const i = this.blockAt(c.start);
+    this.go(i < 0 ? this.blocks.length - 1 : i);
+  }
+
   // "<agent> needs you": every request the driver waits on, oldest first,
   // answerable here or in the terminal; whichever answers first wins. Only
-  // the first card has the y a d keys.
-  permCards(t) {
+  // the first card has the keys.
+  permCards(t, inCard) {
     const ps = this.perms();
-    return v_flex().absolute().top(42).right(20).w(GUTTER + 40).gap(8)
-      .children(ps.slice(0, 3).map((p, i) => this.permCard(t, p, i)))
+    return v_flex().gap(8)
+      .when(!inCard, (el) => el.absolute().top(42).right(20).w(GUTTER + 40))
+      .children(ps.slice(0, 3).map((p, i) => this.permCard(t, p, i, inCard)))
       .when(ps.length > 3, (el) => el.child(div().px(12).text_size(11.5).text_color(t.dim).child(`${ps.length - 3} more waiting in the terminal`)));
   }
 
-  permCard(t, p, i) {
-    const d = this.driver(), n = this.agentName();
-    const cid = d?.comment;
-    const on = cid ? this.data.comments.find((c) => c.id === cid) : null;
+  permCard(t, p, i, inCard) {
+    const n = this.agentName();
     const sent = this.answered.has(p.id);
     const btn = (id, label, key, on, strong) => h_flex().id(id).gap(6).items_center().px(10).py(4).rounded(6).cursor_pointer()
       .bg(strong ? t.solid : t.raised).text_color(strong ? t.solid_foreground : t.foreground).hover((s) => s.opacity(0.85))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { on(); cx.notify(); })
       .child(div().child(label)).when(Boolean(key) && i === 0, (el) => el.child(div().text_size(10.5).opacity(0.6).font_family("JetBrains Mono").child(key)));
-    const got = this.picks[p.id] ?? {};
+    const got = this.picks[p.id] ?? {}, open = this.openQuestion(p);
     const question = (q, qi) => v_flex().gap(6)
       .child(div().text_size(12.5).text_color(t.foreground).whitespace_normal().child(q.question))
       .child(h_flex().flex_wrap().gap(6).text_size(12)
         .children(q.options.map((o, oi) => {
           const chosen = q.multi ? (got[q.question] ?? []).includes(o.label) : got[q.question] === o.label;
-          return btn(`perm-${p.id}-${qi}-${oi}`, (chosen && q.multi ? "✓ " : "") + o.label, null, () => this.pickAnswer(p, q, o.label), chosen);
-        })));
-    const multi = (p.questions ?? []).some((q) => q.multi), asking = Boolean(p.questions?.length), lines = asking ? [] : previewLines(p);
-    return v_flex().id(`perm-${p.id}`).p(12).gap(8).rounded(10).bg(t.popover).border_1().border_color(t.blocked)
+          return btn(`perm-${p.id}-${qi}-${oi}`, (chosen && q.multi ? "✓ " : "") + o.label, q === open && oi < 9 ? String(oi + 1) : null,
+            () => this.pickAnswer(p, q, o.label), chosen);
+        }))
+        .when(q.multi, (el) => el.child(btn(`perm-${p.id}-${qi}-done`, "Done", q === open && q.options.length < 9 ? String(q.options.length + 1) : null,
+          () => this.finishMulti(p, q), true))));
+    const asking = Boolean(p.questions?.length), lines = asking ? [] : previewLines(p);
+    return v_flex().id(`perm-${p.id}`).gap(8).rounded(8)
+      .when(!inCard, (el) => el.p(12).rounded(10).bg(t.popover).border_1().border_color(t.blocked))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(h_flex().gap(8).items_center()
         .child(div().size(7).rounded(4).bg(t.blocked))
-        .child(div().flex_1().text_size(12).text_color(t.blocked).child(`${n} needs you${on ? ` · ${on.id}` : ""}`)))
+        .child(div().flex_1().text_size(12).text_color(t.blocked).child(`${n} needs you`)))
       .when(!asking, (el) => el.child(div().text_size(13).text_color(t.foreground).child(`Allow ${p.title}?`)))
       .when(lines.length > 0, (el) => el.child(div().max_h(160).overflow_hidden().px(8).py(6).rounded(6).bg(t.background)
         .font_family("JetBrains Mono").text_size(11.5).text_color(t.muted).whitespace_normal()
@@ -1007,7 +1097,6 @@ export default class Margin extends View {
         : asking
         ? v_flex().gap(10).children((p.questions ?? []).map(question))
           .child(h_flex().gap(8).text_size(12)
-            .when(multi, (el) => el.child(btn(`perm-${p.id}-done`, "Send", null, () => this.permit(p, "allow", this.picks[p.id] ?? {}), true)))
             .child(btn(`perm-${p.id}-skip`, "Skip", "d", () => this.permit(p, "deny"))))
         : h_flex().gap(8).text_size(12)
           .child(btn(`perm-${p.id}-allow`, "Allow", "y", () => this.permit(p, "allow"), true))
@@ -1041,7 +1130,7 @@ export default class Margin extends View {
     const rows = this.blocks.map((b, i) => {
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
-      const hinted = this.hints?.phase === "label" && this.hintedBlock(b);
+      const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(5).line_height(1.65)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
       let text = TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
@@ -1049,19 +1138,19 @@ export default class Margin extends View {
       for (const c of this.hints ? [] : live) {
         if (c.detached) continue;
         const s = Math.max(c.start, b.start), e = Math.min(c.end, b.end);
-        if (e > s) text = text.highlight_range(s - b.start, e - b.start, c.id === this.hover || c.id === this.replyTo ? TINT.markHot : TINT.mark);
+        if (e > s) text = text.highlight_range(s - b.start, e - b.start, c.id === this.hover || c.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
       }
       for (const c of live) {
         if (c.id !== this.hover || !c.follow) continue;
         for (const f of c.follow) {
           const at = this.src.indexOf(f);
           const s = Math.max(at, b.start), e = Math.min(at + f.length, b.end);
-          if (at >= 0 && e > s) text = text.highlight_range(s - b.start, e - b.start, TINT.changed);
+          if (at >= 0 && e > s) text = text.highlight_range(s - b.start, e - b.start, tintsOf(t).changed);
         }
       }
       if (this.sel) {
         const s = Math.max(this.sel.start, b.start), e = Math.min(this.sel.end, b.end);
-        if (e > s) text = text.highlight_range(s - b.start, e - b.start, TINT.pending);
+        if (e > s) text = text.highlight_range(s - b.start, e - b.start, tintsOf(t).pending);
       }
       return div().id(`bw-${i}`).w_full().py(5).line_height(1.65)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(text);
@@ -1078,7 +1167,9 @@ export default class Margin extends View {
     const h = (it) => (this.ch[it.key] ?? 80) + 10;
     const pos = items.map((it) => tops[it.block] ?? 0);
     let focus = items.findIndex((it) => it.key === "composer");
-    if (focus < 0) focus = items.findIndex((it) => it.key === this.replyTo || it.key === this.open);
+    if (focus < 0 && this.replyTo) focus = items.findIndex((it) => it.key === this.replyTo);
+    if (focus < 0) focus = items.findIndex((it) => it.key === this.askingThread()?.id);
+    if (focus < 0) focus = items.findIndex((it) => it.key === this.open);
     if (focus < 0) focus = 0;
     for (let i = focus + 1; i < items.length; i++) pos[i] = Math.max(pos[i], pos[i - 1] + h(items[i - 1]));
     for (let i = focus - 1; i >= 0; i--) pos[i] = Math.min(pos[i], pos[i + 1] - h(items[i]));
@@ -1102,10 +1193,10 @@ export default class Margin extends View {
     const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(28)
       .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
     const docRows = rows.map((r, i) => row(`row-${i}`, div().flex_1().min_w(0).max_w(MEASURE).ml(-14).pl(12).border_l(2)
-      .border_color(this.kb && i === this.cursor && !this.editing ? TINT.markHot : "#00000000").child(r))
+      .border_color(this.kb && i === this.cursor && !this.editing ? tintsOf(t).markHot : "#00000000").child(r))
       .when(i === 0, (el) => el.pt(18)));
     return div().id("doc").relative().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
-      .text_size(15).text_color("#d4d4d4")
+      .text_size(15).text_color(tintsOf(t).text)
       .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.docW ?? 0) - w) > 0.5) { this.docW = w; cx.notify(); } })
       .children(docRows)
       .child(row("tail", div().flex_1().max_w(MEASURE).pb(160)
@@ -1117,7 +1208,7 @@ export default class Margin extends View {
 
   // A block with jump labels written over the first letters of its words,
   // like the label was painted on; any selection being extended stays lit.
-  hintedBlock(b) {
+  hintedBlock(b, t) {
     const h = this.hints, here = h.list.filter((w) => w.start >= b.start && w.end <= b.end && w.label.startsWith(h.typed));
     if (!here.length) return null;
     let out = "", last = b.start, shift = [];
@@ -1135,9 +1226,9 @@ export default class Margin extends View {
     let text = TextView.markdown(`hint-${b.start}`, out).raw_html(false);
     if (this.sel && h.mode === "extend") {
       const s = Math.max(this.sel.start, b.start), e = Math.min(this.sel.end, b.end);
-      if (e > s) text = text.highlight_range(at(s), at(e), TINT.pending);
+      if (e > s) text = text.highlight_range(at(s), at(e), tintsOf(t).pending);
     }
-    for (const [s, e] of marks) text = text.highlight_range(s, e, TINT.hint);
+    for (const [s, e] of marks) text = text.highlight_range(s, e, tintsOf(t).hint);
     return text;
   }
 
@@ -1214,7 +1305,8 @@ export default class Margin extends View {
     const replying = this.replyTo === c.id;
     const last = c.thread[c.thread.length - 1];
     const waiting = c.status === "queued" || c.status === "sent";
-    const footer = this.footer(c, t);
+    const asks = this.askingThread()?.id === c.id && !this.editing;
+    const footer = asks ? null : this.footer(c, t);
     // Earlier turns shrink to one line so the latest exchange is what you
     // read; click one to read it whole.
     const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(12)
@@ -1229,13 +1321,14 @@ export default class Margin extends View {
     const link = (id, label, on, color) => div().id(id).cursor_pointer().text_color(color ?? t.dim).hover((s) => s.text_color(t.foreground))
       .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
     return v_flex().id(`card-${c.id}`).p(10).rounded(8).bg(c.id === this.hover || replying ? t.raised : t.surface)
-      .border_l(2).border_color(waiting ? t.working : fromAgent(last) ? t.done : t.input)
+      .border_l(2).border_color(asks ? t.blocked : waiting ? t.working : fromAgent(last) ? t.done : t.input)
       .when(c.status === "resolved", (el) => el.opacity(0.6))
       .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().text_size(11).text_color(t.dim).child(badge).child("Point on the image")))
       .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(12).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
       .children(c.thread.map(msg))
+      .when(asks, (el) => el.child(div().pt(10).child(this.permCards(t, true))))
       .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().text_size(11.5).text_color(footer.color)
         .when(Boolean(footer.spin), (r) => r.child(div().flex_none().frames(["◐", "◓", "◑", "◒"], 160)))
         .child(div().flex_1().min_w(0).whitespace_normal().child(footer.text))
