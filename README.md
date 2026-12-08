@@ -149,7 +149,7 @@ session (for an edit, usually `acceptEdits`).
   after restarts.
 - **The channel**, `~/.config/herdr-app/data/margin/run/<doc>-<hash>/`:
   the driver writes `state.json` (what it's doing, its pane's terminal id,
-  every permission request waiting, mode, model, cost); the mod drops
+  every permission request waiting, any start error); the mod drops
   `inbox/*.json` there (permission answers with any question answers,
   interrupt, hand-off, retry). The mod watches both folders, so nothing
   polls fast.
