@@ -294,6 +294,12 @@ def diff_stat(pairs, whole=False):
 
 # ------------------------------------------------------------------ input
 
+def _unescape(line):
+    """A history line back to its text: \\n is a newline, \\\\ a backslash.
+    Any other backslash is kept (older files wrote them bare)."""
+    return re.sub(r"\\([n\\])", lambda m: "\n" if m.group(1) == "n" else "\\", line)
+
+
 class Editor:
     """A readline-style multi-line input: ⏎ sends; ctrl-j, alt-⏎, ⇧⏎ or a
     trailing backslash make a newline; ↑ ↓ move between lines and then
@@ -307,7 +313,7 @@ class Editor:
         if history_file:
             try:
                 with open(history_file, encoding="utf-8") as f:
-                    self.history = [l.rstrip("\n").replace("\\n", "\n") for l in f][-500:]
+                    self.history = [_unescape(l.rstrip("\n")) for l in f][-500:]
             except OSError:
                 pass
         self.hpos = len(self.history)
@@ -336,7 +342,7 @@ class Editor:
             if self.hfile:
                 try:
                     with open(self.hfile, "a", encoding="utf-8") as f:
-                        f.write(text.replace("\n", "\\n") + "\n")
+                        f.write(text.replace("\\", "\\\\").replace("\n", "\\n") + "\n")
                 except OSError:
                     pass
         self.hpos = len(self.history)
