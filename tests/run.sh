@@ -11,6 +11,10 @@ chrome=$(command -v google-chrome || command -v chromium || command -v chromium-
 if command -v node >/dev/null 2>&1; then
   # The JS modules are plain ES modules, so Node runs them; Chrome is the fallback.
   out=$(cd "$here" && node --input-type=module -e "await import('./tests/doc.test.js')")
+  # The view itself, with Herdr's modules stood in for (tests/stubs): Node only.
+  view=$(cd "$here" && node --import ./tests/stubs/register.mjs tests/main.test.js 2>&1) || true
+  echo "$view" | grep -v '^ok ' || true
+  echo "$view" | grep -q '^0 failed' || { echo "run.sh: the view tests failed" >&2; exit 1; }
 elif [ -z "$chrome" ]; then
   echo "run.sh: the JS tests need node or Chrome; found neither" >&2
   exit 1

@@ -1,0 +1,203 @@
+// Tests for the view itself (main.js and its parts), in Node: Herdr's
+// modules are stand-ins (tests/stubs, loaded by tests/run.sh through
+// register.mjs), files live in memory, and a frame is a tree of plain
+// objects. They drive the real class: load a document and its threads,
+// draw, press keys, act on threads, and look at what it drew and wrote.
+import { fs, state, sent } from "herdr";
+import { textOf, byId, walk } from "./stubs/el.js";
+import Margin from "../mods/margin/main.js";
+
+const results = [];
+const eq = (name, got, want) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  results.push(ok ? `ok   ${name}` : `FAIL ${name}\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`);
+};
+const throwsNot = (name, fn) => {
+  try { fn(); results.push(`ok   ${name}`); } catch (e) { results.push(`FAIL ${name}\n     threw ${e?.stack ?? e}`); }
+};
+const settle = () => new Promise((r) => setTimeout(r, 5));
+
+// A context: spawn runs at once, timers that wait run soon, the rest are kept.
+function makeCx() {
+  const cx = {
+    notified: 0, stopped: 0,
+    notify() { cx.notified++; },
+    stop_propagation() { cx.stopped++; },
+    focus_handle: () => ({ focus() {}, is_focused: () => false }),
+    bind_keys() {},
+    spawn: (fn) => fn(cx),
+    read_from_clipboard: () => null,
+    timer: { after: (ms, fn) => setTimeout(() => fn(cx), 0), every() {} },
+  };
+  return cx;
+}
+
+let n = 0;
+// The view on DOC (its text) with THREADS (the threads file's data, or null).
+async function mount(doc, threads = null) {
+  const file = `/w${++n}/doc.md`;
+  fs.clear();
+  fs.set(file, doc);
+  if (threads) fs.set(`/w${n}/.doc.md.comments.json`, JSON.stringify(threads, null, 2) + "\n");
+  state.props = { file };
+  state.checking = true;             // no watchers or ticks: the test drives it
+  const v = new Margin(), cx = makeCx();
+  v.init({}, cx);
+  await settle();
+  return { v, cx, file, side: `/w${n}/.doc.md.comments.json` };
+}
+const key = (v, cx, k) => v.key({ keystroke: k }, cx);
+// A frame laid out: every element that asks its size hears one (blocks 40
+// tall, the page 1200 wide, a table cell 60), then the frame is drawn again.
+function layout(v, cx) {
+  for (const x of walk(v.render(cx))) {
+    const id = String(x.idv ?? "");
+    x.on.on_size_change?.({ width: id.startsWith("tm-") ? 60 : 1200, height: 40 }, cx);
+  }
+  return v.render(cx);
+}
+const threadsIn = (side) => JSON.parse(fs.get(side));
+const comment = (id, src, quote, status, extra = {}) => {
+  const start = src.indexOf(quote);
+  return { id, quote, start, end: start + quote.length, status, created: 1, thread: [{ who: "you", text: `on ${quote}`, at: 1 }], ...extra };
+};
+
+const DOC = `# Title
+
+The cat sat on the mat. It was warm.
+
+## Numbers
+
+| Item | Cost |
+|------|-----:|
+| alpha | 1.5 |
+| beta | 10.0 |
+
+## Later
+
+A last line here.
+`;
+
+// drawing
+{
+  const threads = { version: 1, comments: [
+    comment("c1", DOC, "cat sat", "answered", { thread: [{ who: "you", text: "why?", at: 1 }, { who: "agent", agent: "Claude", text: "Reads well.", at: 2 }] }),
+    comment("c2", DOC, "warm", "queued", { ask: { kind: "comment", doc: "doc.md", id: "c2", line: 3, text: "hot?", quote: "warm" } }),
+    comment("c3", DOC, "beta", "interrupted", { changed: 1 }),
+    comment("c4", DOC, "last line", "draft"),
+    comment("c5", DOC, "mat", "resolved"),
+  ] };
+  const { v, cx } = await mount(DOC, threads);
+  let tree;
+  throwsNot("draws a document with a table and threads of every kind", () => { tree = v.render(cx); });
+  const text = textOf(tree);
+  eq("the blocks are drawn", ["# Title", "## Numbers", "A last line here."].every((s) => text.includes(s)), true);
+  eq("each open thread has its footer", ["Draft · not sent", "Interrupted before answering · changed 1 passage", "Waiting for"].map((s) => text.includes(s)), [true, true, true]);
+  eq("a resolved thread is left out", text.includes("on mat"), false);
+  eq("the table's cells are drawn as columns", ["alpha", "beta", "1.5", "10.0"].every((s) => text.includes(s)), true);
+  eq("cards are laid out in the gutter", [...walk(tree)].filter((x) => String(x.idv ?? "").startsWith("slot-")).length, 4);
+}
+
+// an empty document with threads, and a light theme
+{
+  const { v, cx } = await mount("", { version: 1, comments: [comment("c1", "x", "x", "queued")] });
+  throwsNot("an empty document with threads draws", () => v.render(cx));
+  throwsNot("c on an empty document does nothing", () => key(v, cx, "c"));
+  state.theme = { background: "#ffffff", foreground: "#111111", accent: "#0055ff", muted: "#666666", dim: "#888888", border: "#dddddd", surface: "#f4f4f4" };
+  const m = await mount(DOC);
+  let tree;
+  throwsNot("a light theme draws", () => { tree = m.v.render(m.cx); });
+  eq("a light theme draws on its own background", tree?.calls.find(([p]) => p === "bg")?.[1][0], "#ffffff");
+  state.theme = null;
+}
+
+// moving and folding
+{
+  const { v, cx } = await mount(DOC);
+  v.render(cx);
+  key(v, cx, "j"); key(v, cx, "j");
+  eq("j moves down a block", v.cursor, 2);
+  key(v, cx, "k");
+  eq("k moves up", v.cursor, 1);
+  key(v, cx, "shift-g");
+  eq("G goes to the end", v.cursor, v.blocks.length - 1);
+  key(v, cx, "g");
+  v.cursor = 2;                                   // ## Numbers
+  key(v, cx, "z"); key(v, cx, "a");
+  v.render(cx);
+  eq("za folds the section under the heading", v.foldInfo().by.slice(2, 5), [-1, 2, -1]);
+  key(v, cx, "j");
+  eq("j passes over a folded section", v.cursor, 4);
+  v.cursor = 2;
+  key(v, cx, "z"); key(v, cx, "escape"); key(v, cx, "j");
+  eq("z then esc cancels; the next key moves", v.cursor, 4);
+  v.cursor = 2; key(v, cx, "z"); key(v, cx, "o");
+  eq("zo opens it again", v.foldInfo().by.every((h) => h < 0), true);
+}
+
+// selecting and commenting
+{
+  const { v, cx, side } = await mount(DOC);
+  layout(v, cx);
+  v.cursor = 1;
+  key(v, cx, "v");
+  eq("v selects the block's first sentence", v.sel?.quote, "The cat sat on the mat.");
+  key(v, cx, "f");
+  key(v, cx, "w");
+  eq("f and a letter labels the words that start with it", v.hints?.phase === "label" && v.hints.list.map((w) => DOC.slice(w.start, w.end)), ["was", "warm"]);
+  const tree = v.render(cx);
+  eq("the labels are painted over the words", textOf(tree).includes("Fas") || textOf(tree).includes("F"), true);
+  key(v, cx, v.hints.list[1].label);
+  eq("typing a label selects its word", v.sel?.quote, "warm");
+  key(v, cx, "c");
+  v.draft.set_value("too hot?");
+  v.submitComment(cx);
+  await settle();
+  const d = threadsIn(side);
+  eq("a comment is kept as a draft on the selection", d.comments.map((c) => [c.quote, c.status, c.thread[0].text]), [["warm", "draft", "too hot?"]]);
+  v.sendDrafts(cx);
+  await settle();
+  const c = threadsIn(side).comments[0];
+  eq("send queues it with its ask", [c.status, c.ask?.quote, c.ask?.text], ["queued", "warm", "too hot?"]);
+}
+
+// resolving, reopening and the driver's inbox
+{
+  const threads = { version: 1, comments: [comment("c1", DOC, "cat sat", "sent", { turn: "T1", sent: 1 })] };
+  const { v, cx, side, file } = await mount(DOC, threads);
+  v.channel = "/chan";
+  v.resolve("c1", true, cx);
+  await settle();
+  const c = threadsIn(side).comments[0];
+  eq("resolving a thread being answered keeps was: sent", [c.status, c.was], ["resolved", "sent"]);
+  const inbox = [...fs.keys()].filter((k) => k.startsWith("/chan/inbox/")).map((k) => JSON.parse(fs.get(k)));
+  eq("and asks the driver to stop its turn", inbox, [{ type: "interrupt", turn: "T1" }]);
+  v.resolve("c1", false, cx);
+  await settle();
+  eq("reopening gives it back to the running turn", threadsIn(side).comments[0].status, "sent");
+  eq("the document is untouched", fs.get(file), DOC);
+}
+
+// a threads file written underneath: mutate reads again
+{
+  const { v, cx, side } = await mount(DOC, { version: 1, comments: [] });
+  const raw = fs.get(side);
+  let first = true;
+  const ok = await v.mutate((d) => {
+    if (first) { first = false; fs.set(side, raw.replace('"comments": []', '"comments": [], "sessions": {"x": "y"}')); }
+    d.comments.push({ id: "c1", quote: "cat", start: 6, end: 9, status: "draft", thread: [] });
+  }, cx);
+  const d = threadsIn(side);
+  eq("a write that lost a race is done again on the new file", [ok, d.sessions?.x, d.comments.length], [true, "y", 1]);
+}
+
+// a bad threads file is never overwritten
+{
+  const { v, cx, side } = await mount(DOC);
+  fs.set(side, "{ not json");
+  const ok = await v.mutate((d) => { d.comments.push({ id: "c9" }); }, cx);
+  eq("a threads file that isn't JSON is left alone and said so", [ok, fs.get(side), Boolean(v.banner?.includes("valid JSON"))], [false, "{ not json", true]);
+}
+
+const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
+console.log(out);
