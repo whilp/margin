@@ -379,7 +379,7 @@ class Driver(Pane):
                 ok, out = True, margin.command(self.doc, argv, self.backend.name)
             except margin.Usage:
                 ok, out = False, f"margin: {argv[0]} takes other arguments; see the tool's description"
-            except SystemExit as e:
+            except margin.MarginError as e:
                 ok, out = False, str(e.code)
             except OSError as e:
                 ok, out = False, f"margin: {e.strerror or e}"

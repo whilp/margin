@@ -34,6 +34,12 @@ import tempfile
 import time
 
 
+class MarginError(SystemExit):
+    """Why a margin command failed, in words. A SystemExit, so the CLI
+    prints it and exits 1; the driver, which calls command() in-process,
+    catches this and never a real exit."""
+
+
 def sidecar(doc):
     doc = os.path.abspath(doc)
     d, name = os.path.split(doc)
@@ -73,7 +79,7 @@ def load(doc):
     try:
         return raw, parse(raw)
     except ValueError:
-        sys.exit(f"margin: {sidecar(doc)} is not a valid threads file; fix or remove it first")
+        raise MarginError(f"margin: {sidecar(doc)} is not a valid threads file; fix or remove it first")
 
 
 @contextlib.contextmanager
@@ -117,9 +123,9 @@ def update(doc, change):
                 if write_if(path, raw, data):
                     return out
             except OSError as e:    # a read-only folder, a full disk: say so, never a traceback
-                sys.exit(f"margin: can't write {path}: {e.strerror or e}")
+                raise MarginError(f"margin: can't write {path}: {e.strerror or e}")
             time.sleep(0.05)
-    sys.exit("margin: the threads file keeps changing; try again")
+    raise MarginError("margin: the threads file keeps changing; try again")
 
 
 def write_if(path, raw, data):
@@ -164,7 +170,7 @@ def find(data, cid):
     for c in data["comments"]:
         if c.get("id") == cid and c.get("status") != "draft":
             return c
-    sys.exit(f"margin: no thread {cid}")
+    raise MarginError(f"margin: no thread {cid}")
 
 
 def fmt(c, full=False):
@@ -353,7 +359,7 @@ def next_id(data):
 def command(doc, argv, name=None):
     """One of the agent's commands (AGENT_VERBS, as the usage above says)
     on DOC's threads, written as agent NAME (default: the one running us).
-    Returns what it prints; SystemExit says why it failed, Usage when the
+    Returns what it prints; MarginError says why it failed, Usage when the
     arguments are wrong. The driver runs this for an agent that isn't
     local (backend.py's margin event); margin.py's command line runs it
     for one that is."""
@@ -392,12 +398,12 @@ def command(doc, argv, name=None):
         quote, text = rest
         src = read(doc)
         if src is None:
-            sys.exit(f"margin: no document at {doc}")
+            raise MarginError(f"margin: no document at {doc}")
         if isinstance(src, bytes):
-            sys.exit(f"margin: {doc} isn't UTF-8 text, so it can't hold threads")
+            raise MarginError(f"margin: {doc} isn't UTF-8 text, so it can't hold threads")
         at = anchor(src, quote)
         if not at:
-            sys.exit("margin: quote not found in the document; copy it exactly")
+            raise MarginError("margin: quote not found in the document; copy it exactly")
 
         def comment(data):
             cid = next_id(data)

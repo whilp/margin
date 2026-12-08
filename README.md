@@ -217,7 +217,7 @@ In short: `start`, `send` (a typed message, one comment, or a batch),
 `interrupt`, `answer`, `read` (neutral events), `alive` and `stop`, plus
 calls with safe defaults. A remote agent with no shell here gets the
 `margin` tool and sends thread-sync events (`examples/backend_http.py`).
-`Process` there is the base for
+`Process` in `backend.py` is the base for
 an agent run as a local child speaking JSON lines. `asks.py` words a
 comment as plain text and reads it back; any backend may use it.
 

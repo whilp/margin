@@ -40,7 +40,7 @@ class Threads:
         RETRY keeps FN for flush() to write later."""
         try:
             return margin.update(self.doc, fn)
-        except (SystemExit, OSError) as e:
+        except (margin.MarginError, OSError) as e:
             if warn:
                 self.warn(f"Couldn't update the threads file: {e}")
             if retry:
