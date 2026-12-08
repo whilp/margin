@@ -1327,7 +1327,10 @@ export default class Margin extends View {
       .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
     const docRows = rows.map((r, i) => row(`row-${i}`, div().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
       // The keyboard's block: a faint wash behind it, not a bar beside it.
-      .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface)).child(r))
+      .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface))
+      // A click puts the keyboard's block where you clicked, so ⌘V, a drop or e acts there.
+      .on_mouse_down("left", (_e, cx) => { if (this.cursor !== i || this.kb) { this.cursor = i; this.kb = false; cx.notify(); } })
+      .child(r))
       .when(i === 0, (el) => el.pt(18)));
     return div().id("doc").relative().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
       .text_size(17).text_color(tintsOf(t).text)
