@@ -38,6 +38,7 @@ class Claude(Process):
     modes = ("manual", "acceptEdits", "auto", "plan")   # the --permission-mode choices /mode offers
     quiet_modes = ("manual", "default")
     commands = "/model, /compact, /cost, /effort and the rest that work headlessly"
+    slash = ("clear", "compact", "context", "cost", "effort", "init", "model", "usage")   # until its init lists them all
 
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
         super().__init__(cwd, doc, script, mode, allow, args)
@@ -284,7 +285,8 @@ class Claude(Process):
                     return []
                 self.ready = now
                 self.mode = now[2] or self.mode    # the TUI and the next start keep the session's mode
-                return [{"kind": "ready", "session": now[0], "model": now[1], "mode": now[2]}]
+                cmds = [c for c in e.get("slash_commands") or [] if isinstance(c, str)]
+                return [{"kind": "ready", "session": now[0], "model": now[1], "mode": now[2], "commands": cmds}]
             if sub == "status":
                 if e.get("permissionMode"):          # "Always" may have changed it
                     self.mode = e["permissionMode"]

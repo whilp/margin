@@ -74,6 +74,8 @@ class Driver(Pane):
         self.pick = 0             # the highlighted choice in it
         self.mode = None          # the agent's permission mode
         self.queue = []           # what the person typed while a turn ran
+        self.commands = []        # the agent's /commands, for tab completion
+        self.comp = None          # tab completion in progress: {start, items, i, text}
         self.model = self.cost = self.error = None
         self.context = self.window = None   # tokens in the context window, and its size
         self.asks = {}            # request id -> resolve(said) for its place in the conversation
@@ -209,6 +211,7 @@ class Driver(Pane):
                 self.model = ev["model"]
                 self.window = self.windows().get(self.model) or self.window
             self.mode = ev.get("mode") or self.mode
+            self.commands = ev.get("commands") or self.commands
             if ev.get("session") and ev["session"] != self.session:
                 self.session = ev["session"]
                 self.record.keep_session(self.backend_key, self.session)

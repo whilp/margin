@@ -50,7 +50,9 @@ line the passage's first line, quote the passage, text what the person wrote.
 Text and quote are whole; shortening them is wording.
 
 Events are dicts with a "kind":
-  ready {session, model, mode?}       the conversation is up (session may be new)
+  ready {session, model, mode?, commands?}
+                                      the conversation is up (session may be new);
+                                      commands: its /commands, without the slash
   mode {mode}
   turn_start {turn}                   turn None: a turn the agent began on its own
   turn_end {turns: [turn ids], reason: done|interrupted|error, text, error?, cost?, local}
@@ -98,6 +100,7 @@ class Backend:
     modes = ()                 # permission modes /mode offers
     quiet_modes = ()           # modes the pane's footer doesn't mention
     commands = ""              # for /help: the agent's own /commands that work here
+    slash = ()                 # its /command names for tab completion, until ready lists them
     key = None                 # the name it was loaded by (backend_<key>.py); load() sets it
 
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):

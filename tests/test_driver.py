@@ -513,6 +513,33 @@ class Mapping(unittest.TestCase):
         self.d.key("key", "enter")             # queued again
         self.assertEqual(self.d.queue, ["second, edited"])
 
+    def test_tab_completes_commands_and_files(self):
+        self.d.on({"kind": "ready", "session": "s1", "model": "m", "commands": ["compact", "context", "model"]})
+        type_ = lambda t: [self.d.key("text", t)]
+        type_("/mo")
+        self.d.key("key", "tab")                  # mode, model, mouse: listed, the first filled in
+        self.assertEqual(self.d.editor.text, "/mode")
+        row = screen.ANSI.sub("", self.d.area()[0][-1])
+        self.assertEqual(row.split(), ["/mode", "/model", "/mouse"])
+        self.d.key("key", "tab")
+        self.assertEqual(self.d.editor.text, "/model")
+        self.d.key("text", " ")                   # any other key ends it; the footer is back
+        self.assertIn("/help", screen.ANSI.sub("", self.d.area()[0][-1]))
+        self.d.editor.set("")
+        type_("/hel")
+        self.d.key("key", "tab")
+        self.assertEqual(self.d.editor.text, "/help ")
+        os.makedirs(os.path.join(self.dir, "notes"))
+        open(os.path.join(self.dir, "notes", "plan.md"), "w").close()
+        self.d.editor.set("look at @no")
+        self.d.key("key", "tab")
+        self.assertEqual(self.d.editor.text, "look at @notes/")
+        self.d.key("key", "tab")
+        self.assertEqual(self.d.editor.text, "look at @notes/plan.md ")
+        self.d.editor.set("mid /mo")              # a slash mid-draft is not a command
+        self.d.key("key", "tab")
+        self.assertEqual(self.d.editor.text, "mid /mo")
+
     def test_a_paste_at_a_permission_prompt_goes_to_the_draft(self):
         self.d.pump()
         self.perm("p1")

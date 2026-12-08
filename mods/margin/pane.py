@@ -3,6 +3,8 @@ turn's status, the permission prompt, the draft, a footer) and what each key
 does. A mixin over the Driver's state; the conversation itself is drawn by
 screen.Chat. Nothing here knows the agent's wire format.
 """
+import os
+import re
 import time
 
 from screen import ACCENT, BOLD, DIM, GREY, MINUS, RESET, SPIN, WARN, Banner, cells, clip, diff, wrap
@@ -16,6 +18,8 @@ You can talk to {name} directly too.
   pgup pgdn     scroll back          ctrl-home ctrl-end  top, end
   ctrl-o        unfold every tool call (or click one)
   ctrl-y ctrl-_ paste what you cut, undo
+  tab           complete a /command, or a file after @
+  ↑ (empty)     while a turn runs: edit or drop the last queued message
   F2, /tui      {name}'s own screen for this conversation; exit it to come back
   /mode [m]     show or set when {name} asks before acting ({modes})
   /mouse        mouse on or off (off: select text without ⇧)
@@ -30,6 +34,9 @@ Other /commands go to {name}{commands}."""
 def elapsed(s):
     s = int(s)
     return f"{s}s" if s < 60 else f"{s // 60}m {s % 60:02d}s"
+
+
+OWN_COMMANDS = ("exit", "help", "mode", "mouse", "tui")
 
 
 def current_question(p):
@@ -118,6 +125,9 @@ class Pane:
                 self.perm_keys = False          # a paste is meant for the draft: it takes the keyboard back
             if self.perm_keys:
                 return self.perm_key(kind, k)
+        if kind == "key" and k == "tab" and not self.perms:
+            return self.complete()
+        self.comp = None
         if kind in ("text", "paste"):
             self.editor.insert(k)
             return
@@ -154,6 +164,82 @@ class Pane:
             else:
                 self.chat.scroll = 0
                 self.submit(self.editor.take())
+
+    def completions(self, word, first):
+        """What WORD (the text before the caret, back to a space) can become:
+        a /command when it starts the draft, a file after @."""
+        if first and word.startswith("/"):
+            names = sorted(set(OWN_COMMANDS) | set(self.commands or self.backend.slash))
+            return ["/" + n for n in names if n.startswith(word[1:])]
+        if word.startswith("@"):
+            base = os.path.dirname(self.doc)
+            sub, _, part = word[1:].rpartition("/")
+            folder = os.path.join(base, os.path.expanduser(sub)) if sub else base
+            try:
+                names = sorted(os.listdir(folder))
+            except OSError:
+                return []
+            out = []
+            for n in names:
+                if n.startswith(part) and (part.startswith(".") or not n.startswith(".")) and n != "__pycache__":
+                    slash = "/" if os.path.isdir(os.path.join(folder, n)) else ""
+                    out.append("@" + (sub + "/" if sub else "") + n + slash)
+            return out[:200]
+        return []
+
+    def complete(self):
+        """tab: completes the word before the caret. One match is filled in;
+        several fill what they share and are listed below the draft, and
+        the next tabs step through them."""
+        ed = self.editor
+        c = self.comp
+        if c and ed.text == c["text"] and ed.pos == c["end"]:
+            c["i"] = (c["i"] + 1) % len(c["items"])
+            item = c["items"][c["i"]]
+        else:
+            before = ed.text[:ed.pos]
+            m = re.search(r"\S*$", before)
+            start, word = m.start(), m.group(0)
+            items = self.completions(word, before[:start].strip() == "")
+            if not items:
+                self.comp = None
+                return
+            if len(items) == 1:
+                item = items[0] + ("" if items[0].endswith("/") else " ")
+                c = None
+            else:
+                item = os.path.commonprefix(items)
+                if len(item) <= len(word):
+                    item = items[0]
+                    c = {"start": start, "items": items, "i": 0}
+                else:
+                    c = {"start": start, "items": items, "i": -1}
+            if c is None:
+                ed.snapshot("complete")
+                ed.set(ed.text[:start] + item + ed.text[ed.pos:], start + len(item))
+                self.comp = None
+                return
+            self.comp = c
+        ed.snapshot("complete")
+        end = c["end"] if c.get("end") is not None else ed.pos
+        ed.set(ed.text[:c["start"]] + item + ed.text[end:], c["start"] + len(item))
+        c["end"], c["text"] = ed.pos, ed.text
+
+    def completion_row(self, w):
+        """The matches listed under the draft, the chosen one highlighted."""
+        c = self.comp
+        if not c:
+            return None
+        parts, used = [], 2
+        for i, item in enumerate(c["items"]):
+            label = item.rstrip("/").rsplit("/", 1)[-1] + ("/" if item.endswith("/") else "") if item.startswith("@") and "/" in item.rstrip("/") else item
+            cell = f"{ACCENT}{BOLD}{label}{RESET}" if i == c["i"] else f"{GREY}{label}{RESET}"
+            if used + cells(label) + 2 > w - 8:
+                parts.append(f"{GREY}+{len(c['items']) - i} more{RESET}")
+                break
+            parts.append(cell)
+            used += cells(label) + 2
+        return "  " + "  ".join(parts)
 
     def view_key(self, k):
         """Keys for the view itself: scrolling, folding, redrawing."""
@@ -298,7 +384,8 @@ class Pane:
             out[-1] += f"{GREY} ↓{below}{RESET}"
         if not (p and self.perm_keys and not self.why):
             caret = (top + cur[0], 2 + cur[1])
-        out.append(self.footer(w))
+        row = self.completion_row(w)
+        out.append(row if row else self.footer(w))
         return out, caret
 
     def prompt_rows(self, p, w):
