@@ -892,7 +892,8 @@ class Mapping(unittest.TestCase):
 
     def test_recover_asks_the_agent_first(self):
         self.write({"version": 1, "comments": [self.comment("c1", "sent", asked={}, turn="T1"), self.comment("c2", "sent", asked={}, turn="T2"),
-                                               self.comment("c3", "sent", asked="old")]})
+                                               self.comment("c3", "sent", asked="old"),
+                                               self.comment("c4", "sent", asked={}, turn="T1", backend="codex")]})
         self.be.recalled = {"T1": {"done": True, "text": "Finished before the crash.",
                                    "edits": [{"path": self.doc, "pairs": [("teh mat", "the mat")], "whole": False}]}, "T2": {"done": False}}
         self.d.recover()
@@ -900,6 +901,7 @@ class Mapping(unittest.TestCase):
         self.assertEqual((th["c1"]["status"], th["c1"]["thread"][-1]["text"]), ("answered", "Finished before the crash."))
         self.assertEqual((th["c1"]["follow"], th["c1"]["thread"][-1]["edits"]), (["the mat"], 1))
         self.assertEqual((th["c2"]["status"], th["c3"]["status"]), ("interrupted", "interrupted"))
+        self.assertEqual(th["c4"]["status"], "interrupted")          # another backend's turn: not ours to ask about
 
     def test_new_session_id_is_kept(self):
         self.d.on({"kind": "ready", "session": "s2", "model": "m"})

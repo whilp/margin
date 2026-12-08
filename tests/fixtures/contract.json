@@ -35,7 +35,7 @@
     ]
   },
   "state": {
-    "pid": 4242, "child": 4243, "terminal": "t_1", "backend": "Claude",
+    "pid": 4242, "child": 4243, "saved": {"child": 4243}, "terminal": "t_1", "backend": "Claude",
     "state": "blocked", "comment": "c2", "activity": null,
     "permissions": [
       {"id": "p1", "title": "Edit(doc.md)", "tool": "Edit", "always": true, "preview": {"kind": "diff", "path": "/w/doc.md", "pairs": [["teh", "the"]], "whole": false}, "questions": null},

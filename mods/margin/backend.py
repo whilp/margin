@@ -43,8 +43,11 @@ Calls the driver makes:
   recall(session, turn) -> {done, text?, edits} | None
                                 after a crash: did TURN finish, its last words,
                                 and its edits that succeeded (as tool's edit)
-  cleanup(previous, session)    after a crash: end what the dead driver left
-                                running; PREVIOUS is its last state.json
+  saved() -> dict               what a later driver needs to end this agent if
+                                this driver is killed (a local child's pid, a
+                                remote run's id); kept in state.json, opaque
+  cleanup(saved, session)       after a crash: end what the dead driver left
+                                running; SAVED is what its saved() returned
   label(model) -> str           a model id as people read it
   mode_label(mode) -> str       a permission mode as the footer names it
   start_error(e) -> str         why start() failed, in words
@@ -219,7 +222,10 @@ class Backend:
     def recall(self, session, turn):
         return None
 
-    def cleanup(self, previous, session):
+    def saved(self):
+        return {}
+
+    def cleanup(self, saved, session):
         pass
 
     def label(self, model):
@@ -352,7 +358,10 @@ class Process(Backend):
             if f:
                 f.close()
 
-    def cleanup(self, previous, session):
+    def saved(self):
+        return {"child": self.pid()}
+
+    def cleanup(self, saved, session):
         """A child a killed driver left running (its own process group
         outlives the driver). If it is still ours, it goes before ours
         starts: two agents on one session lose turns. Ours: its command
@@ -360,7 +369,7 @@ class Process(Backend):
         leader (as spawn makes it), working in our folder (where the
         system says: Linux's /proc)."""
         try:
-            pid = int((previous or {}).get("child") or 0)
+            pid = int((saved or {}).get("child") or 0)
             cmd = proc_info(pid, "command") if pid > 1 else ""
             if not cmd:
                 return

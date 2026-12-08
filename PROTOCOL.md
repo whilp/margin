@@ -47,7 +47,8 @@ A comment:
     the mod queues it when they send it, or removes it when they discard it.
   - `queued`: waiting for the driver. Has `ask`.
   - `sent`: the driver gave it to the agent. Has `asked` (the ask), `turn`
-    (the turn id) and `sent` (ms).
+    (the turn id), `sent` (ms) and `backend` (the key of the backend it
+    went to: after a crash only that one is asked how the turn ended).
   - `answered`: the turn ended well. The answer is the last message.
   - `interrupted`, `error`: the turn ended early. `error` says why;
     `changed` counts edits that landed first. The mod offers Resend,
@@ -93,8 +94,9 @@ and all; only the backend's wording shortens anything.
 removed when the driver stops cleanly:
 
 - `pid`, `child`: the driver's process and the agent's local process (or
-  null). The next driver reads `child` too, to end an agent a killed driver
-  left running. `terminal`: Herdr's id for the pane's terminal, so the mod finds
+  null). `saved`: the backend's own note (opaque to the mod, such as
+  `{child}` or a remote run's id); the next driver hands it back to the
+  backend, to end an agent a killed driver left running. `terminal`: Herdr's id for the pane's terminal, so the mod finds
   its own pane.
 - `backend`: the agent's name.
 - `state`: `ready`, `working`, `blocked` (a permission waits), `down` (the

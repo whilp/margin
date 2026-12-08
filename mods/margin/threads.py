@@ -67,13 +67,14 @@ class Threads:
         d = self.read()
         return [c for c in d["comments"] if c.get("status") == "sent"] if d else []
 
-    def take(self, c, turn):
-        """Marks queued comment C sent as TURN, if it is unchanged. Only
-        then may its ask go out: a crash can find the answer by the id."""
+    def take(self, c, turn, backend=None):
+        """Marks queued comment C sent as TURN to BACKEND (its key), if it
+        is unchanged. Only then may its ask go out: a crash can find the
+        answer by the id, from the backend that has it."""
         def go(d):
             for x in d["comments"]:
                 if x.get("id") == c["id"] and x.get("status") == "queued" and x.get("ask") == c["ask"]:
-                    x.update(status="sent", asked=c["ask"], turn=turn, sent=margin.now())
+                    x.update(status="sent", asked=c["ask"], turn=turn, sent=margin.now(), backend=backend)
                     x.pop("ask", None)
                     x.pop("error", None)
                     return True

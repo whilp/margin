@@ -97,7 +97,10 @@ class Driver(Pane):
                 previous = json.load(f)
         except (OSError, ValueError):
             return
-        self.backend.cleanup(previous, self.session)
+        if not isinstance(previous, dict):
+            return
+        saved = previous.get("saved")      # older drivers kept only child
+        self.backend.cleanup(saved if isinstance(saved, dict) else {"child": previous.get("child")}, self.session)
 
     def recover(self):
         """Comments left in flight by an earlier driver that died. The agent
@@ -105,7 +108,9 @@ class Driver(Pane):
         interrupted. What it finds (its words, its edits) is answered the
         way a live turn is."""
         for c in self.record.in_flight():
-            r = self.backend.recall(self.session, c["turn"]) if c.get("turn") else None
+            # Only the backend it went to knows the turn (the tab may have switched agents since).
+            ours = c.get("backend") in (None, self.backend_key)
+            r = self.backend.recall(self.session, c["turn"]) if c.get("turn") and ours else None
             t = self.new_turn(c.get("turn"), c["id"])
             for edit in (r or {}).get("edits", []):
                 self.landed(t, edit)
@@ -193,7 +198,7 @@ class Driver(Pane):
         if not nxt or (self.error and self.failing()):
             return
         tid = str(uuid.uuid4())
-        if self.record.take(nxt, tid):    # not marked as sent (changed, or unwritable): send nothing
+        if self.record.take(nxt, tid, self.backend_key):    # not marked as sent (changed, or unwritable): send nothing
             self.begin(cid=nxt["id"], ask=nxt["ask"], tid=tid)
 
     def on(self, ev):
@@ -448,7 +453,7 @@ class Driver(Pane):
         st = "tui" if self.handing else "blocked" if p else "working" if self.turn else "down" if self.error and not self.backend.alive() else "ready"
         t = self.turn
         perms = [{k: x.get(k) for k in ("id", "title", "tool", "always", "preview", "questions")} for x in self.perms.values()]
-        return {"pid": os.getpid(), "child": self.backend.pid(), "terminal": self.terminal, "backend": self.backend.name,
+        return {"pid": os.getpid(), "child": self.backend.pid(), "saved": self.call(self.backend.saved) or {}, "terminal": self.terminal, "backend": self.backend.name,
                 "state": st, "comment": t and t["comment"], "activity": t and t["activity"],
                 "permissions": perms, "error": self.error}
 
