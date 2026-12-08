@@ -320,6 +320,16 @@ class Loading(unittest.TestCase):
 
 
 
+    def test_paths_with_spaces_stay_whole(self):
+        from asks import render, unrender, system_prompt
+        a = {"doc": "My Notes.md", "id": "c3", "line": 2, "text": "why: x", "quote": 'a "q"'}
+        self.assertEqual(unrender(render(a))["quote"], 'a "q"')
+        img = dict(a, quote=None, image={"path": "/a b/c.png", "w": 1, "h": 2, "point": {"x": 0.5, "y": 0.5}})
+        self.assertEqual((unrender(render(img))["quote"], unrender(render(img))["text"]), ("/a b/c.png", "why: x"))
+        self.assertIn("python3 '/s p/margin.py' list '/d/My Notes.md'", system_prompt("/d/My Notes.md", "/s p/margin.py"))
+        c = Claude("/d", "/d/My Notes.md", "/s p/margin.py")
+        self.assertTrue(backend.allowed("python3 '/s p/margin.py' list '/d/My Notes.md'", c.allow))
+
     def test_only_plain_margin_commands_are_trusted(self):
         rules = ["python3 /m/margin.py"]
         self.assertTrue(backend.allowed("python3 /m/margin.py list doc.md", rules))

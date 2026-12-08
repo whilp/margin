@@ -20,15 +20,14 @@ You can talk to {name} directly too.
   ctrl-y ctrl-_ paste what you cut, undo
   tab           complete a /command, or a file after @
   ↑ (empty)     while a turn runs: edit or drop the last queued message
-  F2, /tui      {name}'s own screen for this conversation; exit it to come back
-  /mode [m]     show or set when {name} asks before acting ({modes})
+{tui}  /mode [m]     show or set when {name} asks before acting ({modes})
   /mouse        mouse on or off (off: select text without ⇧)
   /help         this                 /exit             stop (t in the document starts it again)
 
 When {name} asks for permission: ↑ ↓ and ⏎, or a number. tab moves between
 the request and your draft. Several requests wait in line.
 
-Other /commands go to {name}{commands}."""
+{commands}"""
 
 
 OWN_COMMANDS = ("exit", "help", "mode", "mouse", "tui")
@@ -62,6 +61,10 @@ class Pane:
     def note(self, text, style=GREY):
         self.chat.note(text, style)
 
+    def has_tui(self):
+        """The agent has a screen of its own to hand the pane to (F2)."""
+        return bool(self.backend.tui(self.session))
+
     def submit(self, text):
         cmd = text.strip()
         if not cmd:
@@ -69,9 +72,12 @@ class Pane:
         if cmd in ("/exit", "/quit"):
             self.quit = True
         elif cmd == "/help":
+            name = self.backend.name
             modes = ", ".join(self.backend.modes) or "none"
-            cmds = f": {self.backend.commands}" if self.backend.commands else ""
-            self.chat.note(HELP.format(name=self.backend.name, modes=modes, commands=cmds))
+            tui = f"  F2, /tui      {name}'s own screen for this conversation; exit it to come back\n" if self.has_tui() else ""
+            cmds = (f"Other /commands go to {name}: {self.backend.commands}." if self.backend.commands else
+                    f"{name} has no /commands of its own here: anything else you type goes to it as a message.")
+            self.chat.note(HELP.format(name=name, modes=modes, tui=tui, commands=cmds))
         elif cmd == "/mouse":
             self.chat.set_mouse(not self.chat.mouse)
             self.note("Mouse on: the wheel scrolls, a click folds a tool call; hold ⇧ to select text." if self.chat.mouse
@@ -174,8 +180,8 @@ class Pane:
             return ["/" + n for n in names if n.startswith(word[1:])]
         if word.startswith("@"):
             base = os.path.dirname(self.doc)
-            sub, _, part = word[1:].rpartition("/")
-            folder = os.path.join(base, os.path.expanduser(sub)) if sub else base
+            sub, sep, part = word[1:].rpartition("/")
+            folder = os.path.join(base, os.path.expanduser(sub or sep))      # sep alone: @/ is the root
             try:
                 names = sorted(os.listdir(folder))
             except OSError:
@@ -184,7 +190,7 @@ class Pane:
             for n in names:
                 if n.startswith(part) and (part.startswith(".") or not n.startswith(".")) and n != "__pycache__":
                     slash = "/" if os.path.isdir(os.path.join(folder, n)) else ""
-                    out.append("@" + (sub + "/" if sub else "") + n + slash)
+                    out.append("@" + sub + sep + n + slash)
             return out[:200]
         return []
 
@@ -418,7 +424,8 @@ class Pane:
         return rows
 
     def footer(self, w):
-        left = f"{GREY}⏎ send · ctrl-j newline · pgup scroll · F2 {self.backend.name}'s screen · /help{RESET}"
+        f2 = f" · F2 {self.backend.name}'s screen" if self.has_tui() else ""
+        left = f"{GREY}⏎ send · ctrl-j newline · pgup scroll{f2} · /help{RESET}"
         if self.error and not self.backend.alive():
             left = f"{MINUS}{self.error}{RESET}"
         elif self.chat.scroll:

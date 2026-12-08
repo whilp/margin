@@ -143,7 +143,7 @@ class Backend:
         self.mode = mode if mode and (not self.modes or mode in self.modes) else None
         self.allow, self.args = list(allow), list(args)
         if script:                # the agent runs margin.py to start and answer threads: never ask
-            self.allow.append(f"python3 {script}")
+            self.allow.append(f"python3 {shlex.quote(script)}")    # as the system prompt writes it
 
     # Every backend has these.
     def start(self, session):

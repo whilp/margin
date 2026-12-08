@@ -3,9 +3,10 @@
 The driver hands a backend each comment as data (an ask, see backend.py).
 These functions turn it into plain text any chat agent understands, and
 turn that text back into a comment for the pane's history. A backend may
-word asks its own way; Claude and the Codex sketch both use these.
+word asks its own way; Claude and Codex both use these.
 """
 import re
+import shlex
 
 
 def short(s, n=90):
@@ -25,6 +26,7 @@ def question_title(questions):
 
 def system_prompt(doc, script):
     """What the agent is told about the document and its margin."""
+    run, d = f"python3 {shlex.quote(script)}", shlex.quote(doc)     # paths with spaces stay one argument
     return "\n".join([
         f"You are paired with a Markdown document the person has open in Herdr's margin view: {doc}",
         "They read it rendered and comment on passages they select. A comment reaches you as:",
@@ -37,8 +39,8 @@ def system_prompt(doc, script):
         "Your final message in the turn is shown to them in the margin next to the passage, so end with a short answer addressed to them: "
         "one to three sentences on what you changed or what you think. Light Markdown is fine. "
         "They read the document rendered, so name passages by their words, not by line numbers or thread ids.",
-        f'To start a thread of your own on a passage: python3 {script} comment {doc} "exact passage" "your note".',
-        f"python3 {script} list {doc} shows the open threads; reply {doc} <id> \"text\" and resolve {doc} <id> [\"last word\"] answer or close one. "
+        f'To start a thread of your own on a passage: {run} comment {d} "exact passage" "your note".',
+        f"{run} list {d} shows the open threads; reply {d} <id> \"text\" and resolve {d} <id> [\"last word\"] answer or close one. "
         "Leave the thread you are answering open: your final message answers it and the person resolves it.",
     ])
 
@@ -62,7 +64,9 @@ def render(ask):
     return f'{at} on "{quote}": {text}'
 
 
-HEADER = re.compile(r'\[margin \S+ (\S+) · line \d+\] (?:on "((?:[^"\\]|\\.)*)"|(reply)|on image (\S+)[^:\n]*): (.*)$', re.S)
+# The document's name and an image's path may hold spaces.
+HEADER = re.compile(r'\[margin .+? (\S+) · line \d+\] (?:on "((?:[^"\\]|\\.)*)"|(reply)|on image (.+?)'
+                    r'(?: \(\d+×\d+\))?(?: at \d+% from the left, \d+% from the top)?): (.*)$', re.S)
 
 
 def unrender(text):
