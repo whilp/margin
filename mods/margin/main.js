@@ -44,7 +44,7 @@ const KEYS = {
   "shift-l": (v) => v.grow(1), "shift-right": (v) => v.grow(1),
   "shift-h": (v) => v.grow(-1), "shift-left": (v) => v.grow(-1),
   "alt-shift-left": (v) => v.growStart(-1), "alt-shift-right": (v) => v.growStart(1),
-  "shift-v": (v) => { const b = v.blocks[v.cursor]; const s = sentences(b); v.setSel(s[0]?.start ?? b.start, s.at(-1)?.end ?? b.end); },
+  "shift-v": (v) => v.selectBlock(),
   "c": (v) => v.compose(), "enter": (v) => v.compose(),
   "/": (v) => v.startFind(), "ctrl-f": (v) => v.startFind(),
   "n": (v) => v.findFrom((v.sel?.start ?? 0) + 1, 1), "shift-n": (v) => v.findFrom((v.sel?.start ?? 1) - 1, -1),
@@ -642,9 +642,15 @@ export default class Margin extends View {
     if (!keepStack) this.grown = [];
     this.sel = { start, end, quote: this.src.slice(start, end) };
     this.composing = false;
-    const i = this.blocks.findIndex((b) => start < b.end + 1);
+    const i = this.blockAt(start);
     if (i >= 0 && i !== this.cursor) this.go(i);
   }
+
+  // The block holding source offset POS (the blank line after a block counts as it), or -1.
+  blockAt(pos) { return this.blocks.findIndex((b) => pos < b.end + 1); }
+
+  // The cursor's whole block, from its first sentence to its last.
+  selectBlock() { const b = this.blocks[this.cursor], s = sentences(b); this.setSel(s[0]?.start ?? b.start, s.at(-1)?.end ?? b.end); }
 
   // ------------------------------------------------------------ jumps
 
@@ -707,7 +713,7 @@ export default class Margin extends View {
   expand() {
     const b = this.blocks[this.cursor];
     if (!this.sel) { const s = sentences(b)[0]; if (s) this.setSel(s.start, s.end); return; }
-    const { start, end } = this.sel, i = this.blocks.findIndex((x) => start < x.end + 1);
+    const { start, end } = this.sel, i = this.blockAt(start);
     const blk = this.blocks[i < 0 ? this.cursor : i], ss = sentences(blk);
     const bigger = (u) => u.start <= start && u.end >= end && u.end - u.start > end - start;
     const unit = words(blk).find(bigger) ?? ss.find(bigger) ?? [{ start: ss[0]?.start ?? blk.start, end: ss.at(-1)?.end ?? blk.end }].find(bigger);
@@ -819,7 +825,7 @@ export default class Margin extends View {
 
   compose() {
     if (!this.sel && imageOf(this.blocks[this.cursor].text)) { this.pointAt(this.cursor, 0.5, 0.5); this.sel.point = null; }
-    if (!this.sel) { const b = this.blocks[this.cursor]; const s = sentences(b); this.setSel(s[0]?.start ?? b.start, s.at(-1)?.end ?? b.end); }
+    if (!this.sel) this.selectBlock();
     this.composing = true; this.replyTo = null;
     this.draft.focus();
   }
@@ -837,7 +843,7 @@ export default class Margin extends View {
     if (cur >= 0) next = live[(cur + dir + live.length) % live.length];
     else next = dir > 0 ? (live.find((c) => c.start >= here) ?? live[0]) : ([...live].reverse().find((c) => c.start < here) ?? live.at(-1));
     this.open = next.id; this.hover = next.id;
-    const i = this.blocks.findIndex((b) => next.start < b.end + 1);
+    const i = this.blockAt(next.start);
     this.go(i < 0 ? this.blocks.length - 1 : i);
   }
 
@@ -1026,7 +1032,7 @@ export default class Margin extends View {
     const zoom = Number(settings()?.zoom ?? 1) || 1;
     const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
     const resolved = this.data.comments.filter((c) => c.status === "resolved").length;
-    const blockAt = (pos) => { const i = this.blocks.findIndex((b) => pos < b.end + 1); return i < 0 ? this.blocks.length - 1 : i; };
+    const blockAt = (pos) => { const i = this.blockAt(pos); return i < 0 ? this.blocks.length - 1 : i; };
     const rows = this.blocks.map((b, i) => {
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
