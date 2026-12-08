@@ -91,6 +91,7 @@ const KEYS = {
   "x": (v, cx) => { const c = v.current(); if (c) v.resolve(c.id, c.status !== "resolved", cx); },
   "e": (v, cx) => v.edit(true, cx),
   "t": (v, cx) => v.toggleTerminal(cx),
+  "shift-o": (v, cx) => v.reopen(cx),
   "shift-t": (v, cx) => v.handOff(cx), "f2": (v, cx) => v.handOff(cx),
   ..."123456789".split("").reduce((o, n) => ({ ...o, [n]: (v) => v.answerKey(Number(n)) }), {}),
   "y": (v) => v.permitKey("allow"), "a": (v) => v.permitKey("always"), "d": (v) => v.permitKey("deny"),
@@ -123,7 +124,8 @@ const HELP = [
   ["za", "fold, unfold this section"], ["zc zo", "fold, unfold it"], ["zM zR", "fold, unfold everything"],
   ["zm zr", "show a heading level less, more"], ["z1–6", "show headings down to that level"],
   ["Document"],
-  ["e", "edit the Markdown"], ["t", "the agent’s terminal"], ["⇧t", "the agent’s own screen (its TUI)"], ["esc", "cancel, close"],
+  ["e", "edit the Markdown"], ["t", "the agent’s terminal"], ["⇧t", "the agent’s own screen (its TUI)"],
+  ["⇧o", "reopen: as if you closed the tab and opened it again"], ["esc", "cancel, close"],
 ];
 
 // ---------------------------------------------------------------- view
@@ -517,6 +519,7 @@ export default class Margin extends View {
   // Runs every 600 ms: pairs the pane and keeps the terminal tucked away at
   // first. Sending is the driver's job: it reads the queue from the threads file.
   tick(cx) {
+    if (this.reopening) return;
     if (this.imagesChanged) { this.imagesChanged = false; cx.notify(); }
     const me = this.self();
     if (!me) return;
@@ -546,6 +549,38 @@ export default class Margin extends View {
       cx.spawn(async (cx) => { await this.mutate((d) => markSeen(d, seen.id), cx); this.marking = false; cx.notify(); });
     }
     if (this.persistAnchors) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}, cx); cx.notify(); }); }
+  }
+
+  // Reopen: the same as closing this tab and opening the document again. A
+  // fresh view reads the file and threads again, starts a new driver (which
+  // resumes the conversation) and lays out as a new tab does. Edits are
+  // saved first. The old driver is stopped and waited for before the swap,
+  // so the new one can take the document's lock.
+  reopen(cx) {
+    const me = this.file && this.self();
+    if (!me || this.reopening) return;
+    if (this.editing && this.dirty) {
+      if (this.conflict) { this.banner = "Keep or discard your edits, then reopen."; return; }
+      this.save(cx, () => { if (!this.dirty) this.reopen(cx); });
+      return;
+    }
+    this.reopening = true;
+    const sp = spaces().find((x) => x.tabs.some((tb) => tb.id === me.tab));
+    const tab = sp?.tabs.find((tb) => tb.id === me.tab);
+    const pid = this.drv?.pid;
+    cx.spawn(async (cx) => {
+      if (pid) {
+        await exec("kill", [String(pid)]).catch(() => null);
+        for (let i = 0; i < 40; i++) {
+          const r = await exec("kill", ["-0", String(pid)]).catch(() => null);
+          if (!r || r.code !== 0) break;
+          await new Promise((ok) => cx.timer.after(150, ok));
+        }
+      }
+      run("tab.new", { ...(sp ? { space: sp.id } : {}), ...(tab?.named ? { name: tab.name } : {}), mod: MOD, props: { ...(props() ?? {}), file: this.file } });
+      if (tab) run("tab.move", { index: tab.index });
+      run("tab.close", { id: me.tab, confirmed: true });
+    });
   }
 
   // The tab goes by the document's name, not the agent's (Herdr names an
@@ -761,6 +796,7 @@ export default class Margin extends View {
     if (c === "edit") this.edit(!this.editing, cx);
     else if (c === "save") this.save(cx);
     else if (c === "terminal") this.toggleTerminal(cx);
+    else if (c === "reopen") this.reopen(cx);
   }
 
   // A field (comment, reply, find) has the keys. Its focus event can come a
@@ -1458,6 +1494,7 @@ export default class Margin extends View {
       .when(this.editing && Boolean(this.conflict), (el) => el
         .child(div().id("discard").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.discardEdits(cx)).child("Take theirs"))
         .child(div().id("keep").cursor_pointer().text_color(t.accent).on_click((_e, cx) => { this.base = this.src; this.conflict = false; this.banner = null; this.editor?.focus(); this.save(cx); }).child("Keep mine")))
+      .when(!this.editing, (el) => el.child(div().id("reopen").cursor_pointer().text_color(t.foreground).on_click((_e, cx) => this.reopen(cx)).child("Reopen")))
       .child(div().id("dismiss").cursor_pointer().text_color(t.dim).on_click((_e, cx) => { this.banner = null; cx.notify(); }).child("×"));
   }
 
