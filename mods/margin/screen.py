@@ -78,7 +78,7 @@ def split_cells(s, n):
     return s, ""
 
 
-TOK = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[ \t]+|[^ \t\x1b]+|\x1b")
+TOK = re.compile(ANSI.pattern + r"|[ \t]+|[^ \t\x1b]+|\x1b")     # an escape, a run of spaces, a word
 
 
 def _style(style, esc):
@@ -133,6 +133,8 @@ def clip(s, width, more="…"):
     """S cut to WIDTH cells, escapes kept, with MORE at the end when cut."""
     if cells(s) <= width:
         return s
+    if width <= cells(more):
+        return " " * max(0, width)
     room, out, w = width - cells(more), "", 0
     for tok in TOK.findall(s):
         if tok.startswith(ESC):
@@ -168,10 +170,6 @@ def plain(s):
     no escapes or control characters, tabs as spaces, \r\n as \n."""
     s = str(s).replace("\r\n", "\n").replace("\r", "\n")
     return CONTROL.sub("", s).expandtabs(4)
-
-
-def pad(s, width):
-    return s + " " * max(0, width - cells(s))
 
 
 # ------------------------------------------------------------------ markdown

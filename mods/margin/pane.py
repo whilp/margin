@@ -364,8 +364,6 @@ class Pane:
             out += [clip(f"{GREY}  ◦ {DIM}{' '.join(q.split())}{RESET}", w) for q in shown]
             n = len(self.queue)
             out.append(clip(f"{GREY}  {'Queued' if n == 1 else f'{n} queued'} for after this turn · ↑ to edit or drop the last{RESET}", w))
-        if self.handing:
-            return out, None
         if p:
             out += [""] + self.prompt_rows(p, w)
         out.append(f"{GREY}{'─' * w}{RESET}")
