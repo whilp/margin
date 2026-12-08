@@ -1,33 +1,69 @@
-"""A sketch of OpenAI Codex as a Margin backend, through `codex app-server`.
+"""OpenAI Codex as a Margin backend, through `codex app-server`.
 
-NOT RUN against Codex: the tab's `backend: "codex"` prop loads it, but
-nobody has tried it on a real Codex yet. It is here to show that the
-backend interface (backend.py) holds a second agent with no change to the
-driver or the mod. Method and
-field names follow the Codex app-server protocol as documented in
-openai/codex (codex-rs/app-server/README.md); check them against the Codex
-version you run before wiring this in.
+Checked against codex-cli 0.174.0: its generated JSON schema
+(`codex app-server generate-json-schema`) and a live app-server running
+against a scripted model (tests/test_codex_live.py, run by hand). The
+app-server protocol is marked experimental: check it again when Codex
+changes.
 
 The app-server speaks JSON-RPC 2.0, one message per line, over stdio:
 
-  client -> server  initialize, thread/start | thread/resume, turn/start,
-                    turn/interrupt
+  client -> server  initialize, then the initialized notification;
+                    thread/start | thread/resume, turn/start, turn/interrupt
   server -> client  notifications: turn/started, turn/completed,
-                    item/started, item/completed, item/agentMessage/delta
+                    item/started, item/completed, item/agentMessage/delta,
+                    thread/tokenUsage/updated, error
                     requests: item/commandExecution/requestApproval,
-                    item/fileChange/requestApproval
-                    (answered with {decision: accept | acceptForSession |
-                    decline | cancel})
+                    item/fileChange/requestApproval (answered with
+                    {decision: accept | acceptForSession | decline}),
+                    item/tool/requestUserInput (questions)
 
-Turn binding is simpler than Claude's: turn/start answers with the turn's
-id, so this backend maps Margin's turn id to Codex's and names it on
-turn_end. A turn Codex starts itself has no Margin id.
+Turn binding: turn/start answers with Codex's turn id, and this backend maps
+Margin's turn id to it. turn/started can arrive before that answer, so a
+started turn with no known id belongs to the oldest turn/start still
+unanswered. A turn Codex starts itself has no Margin id.
+
+Margin's session is "codex:<thread id>" once Codex has made a thread; the
+first start makes one, later starts resume it.
 """
 import json
 import os
+import re
 
 from asks import render, short, system_prompt
 from backend import Process
+
+
+def edits(changes):
+    """A fileChange item's changes as Margin edits: {path, pairs, whole}.
+    Codex reports unified diffs; each hunk becomes an (old, new) pair."""
+    out = []
+    for ch in changes or []:
+        kind = (ch.get("kind") or {}).get("type")
+        lines = (ch.get("diff") or "").split("\n")
+        if kind == "add":
+            body = [x[1:] if x.startswith("+") else x for x in lines if not x.startswith(("+++", "---", "@@"))]
+            out.append({"path": ch.get("path", ""), "pairs": [("", "\n".join(body).rstrip("\n"))], "whole": True})
+            continue
+        pairs, old, new = [], [], []
+        for x in lines:
+            if x.startswith(("+++", "---")):
+                continue
+            if x.startswith("@@"):
+                if old or new:
+                    pairs.append(("\n".join(old), "\n".join(new)))
+                old, new = [], []
+            elif x.startswith("-"):
+                old.append(x[1:])
+            elif x.startswith("+"):
+                new.append(x[1:])
+            elif x.startswith(" "):
+                old.append(x[1:])
+                new.append(x[1:])
+        if old or new:
+            pairs.append(("\n".join(old), "\n".join(new)))
+        out.append({"path": ch.get("path", ""), "pairs": pairs, "whole": False})
+    return out
 
 
 class Codex(Process):
@@ -35,30 +71,47 @@ class Codex(Process):
     name = "Codex"
     program = "codex"
     modes = ("untrusted", "on-request", "never")   # Codex approval policies
+    quiet_modes = ("on-request",)
 
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
         super().__init__(cwd, doc, script, mode, allow, args)
         self.prompt = system_prompt(doc, script) if doc else ""
-        self.buf, self.next_id = b"", 1
-        self.thread = None         # Codex thread id: Margin's session
+        self.reset()
+
+    def reset(self):
+        self.buf = {"out": b"", "err": b""}
+        self.stderr = []
+        self.next_id = 1
+        self.thread = None         # Codex thread id: Margin's session, without "codex:"
         self.calls = {}            # JSON-RPC id -> (method, Margin turn id)
         self.turns = {}            # Codex turn id -> Margin turn id
-        self.queued = []           # messages sent before the thread was ready
-        self.requests = {}         # permission request id -> JSON-RPC id to answer
+        self.pending = []          # Margin turn ids whose turn/start has no turn id yet
+        self.queued = []           # (text, turn) sent before the thread was ready
+        self.requests = {}         # permission request id -> (JSON-RPC id, questions?)
         self.current = None        # Codex turn id running
+        self.tools = {}            # item id -> [tool ids] for a fileChange split per file
 
     # ---------------------------------------------------------- process
 
     def start(self, session):
-        self.spawn([self.program, "app-server", *self.args], stderr=False)
+        self.reset()
+        self.spawn([self.program, "app-server", *self.args])
         self.call("initialize", {"clientInfo": {"name": "margin", "version": "1"}})
-        # Margin's session id names a Codex thread once Codex has made one.
-        params = {"cwd": self.cwd, "baseInstructions": self.prompt, **({"approvalPolicy": self.mode} if self.mode else {})}
-        self.call("thread/resume" if session and session.startswith("codex:") else "thread/start",
-                  dict(params, threadId=session[6:]) if session and session.startswith("codex:") else params)
+        self.write({"jsonrpc": "2.0", "method": "initialized"})
+        params = {"cwd": self.cwd, "developerInstructions": self.prompt, **({"approvalPolicy": self.mode} if self.mode else {})}
+        if self.known(session):
+            self.call("thread/resume", dict(params, threadId=session[6:]))
+        else:
+            self.call("thread/start", params)
+
+    def known(self, session):
+        return bool(session and session.startswith("codex:"))
 
     def tui(self, session):
-        return [self.program, "resume", session[6:]] if session and session.startswith("codex:") else [self.program]
+        return [self.program, "resume", session[6:]] if self.known(session) else [self.program]
+
+    def label(self, model):
+        return model or ""
 
     # ---------------------------------------------------------- talking
 
@@ -72,7 +125,12 @@ class Codex(Process):
         if not self.thread:
             self.queued.append((text, msg["turn"]))
             return self.alive()
-        return self.call("turn/start", {"threadId": self.thread, "input": [{"type": "text", "text": text}]}, turn=msg["turn"])
+        return self.start_turn(text, msg["turn"])
+
+    def start_turn(self, text, turn):
+        self.pending.append(turn)
+        params = {"threadId": self.thread, "input": [{"type": "text", "text": text}], **({"approvalPolicy": self.mode} if self.mode else {})}
+        return self.call("turn/start", params, turn=turn)
 
     def interrupt(self):
         return bool(self.current) and self.call("turn/interrupt", {"threadId": self.thread, "turnId": self.current})
@@ -84,64 +142,62 @@ class Codex(Process):
         return True
 
     def answer(self, req, decision, message=None, answers=None):
-        rid = self.requests.pop(req["id"], None)
+        rid, questions = self.requests.pop(req["id"], (None, None))
+        if rid is None:
+            return False
+        if questions is not None:
+            got = {} if decision == "deny" else {
+                q["id"]: {"answers": a if isinstance(a, list) else [a]}
+                for q in questions for k, a in (answers or {}).items() if k == q["question"]}
+            return self.write({"jsonrpc": "2.0", "id": rid, "result": {"answers": got}})
         verdict = {"allow": "accept", "always": "acceptForSession", "deny": "decline"}[decision]
-        return rid is not None and self.write({"jsonrpc": "2.0", "id": rid, "result": {"decision": verdict}})
+        return self.write({"jsonrpc": "2.0", "id": rid, "result": {"decision": verdict}})
 
     # ---------------------------------------------------------- app-server -> neutral events
 
     def read(self):
         out = []
-        while self.proc:
-            try:
-                chunk = os.read(self.proc.stdout.fileno(), 65536)
-            except BlockingIOError:
-                break
-            if not chunk:
-                break
-            self.buf += chunk
-        *lines, self.buf = self.buf.split(b"\n")
-        for line in lines:
-            try:
-                out += self.parse(json.loads(line))
-            except ValueError:
+        for key, f in (("out", self.proc and self.proc.stdout), ("err", self.proc and self.proc.stderr)):
+            if not f:
                 continue
+            while True:
+                try:
+                    chunk = os.read(f.fileno(), 65536)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    break
+                self.buf[key] += chunk
+            *lines, self.buf[key] = self.buf[key].split(b"\n")
+            for line in lines:
+                text = line.decode("utf-8", "replace").strip()
+                if not text:
+                    continue
+                if key == "err":
+                    self.stderr = (self.stderr + [re.sub(r"\x1b\[[0-9;]*m", "", text)])[-20:]
+                    continue
+                try:
+                    out += self.parse(json.loads(text))
+                except ValueError:
+                    continue
         if self.proc and self.proc.poll() is not None:
-            out.append({"kind": "exit", "code": self.proc.returncode, "error": ""})
+            code = self.proc.returncode
             self.proc = None
+            out.append({"kind": "exit", "code": code, "error": short("\n".join(self.stderr[-4:]), 400)})
         return out
 
     def parse(self, m):
         method, params = m.get("method"), m.get("params") or {}
-        if "id" in m and method is None:                     # a reply to one of our calls
-            what, turn = self.calls.pop(m["id"], (None, None))
-            res = m.get("result") or {}
-            if what in ("thread/start", "thread/resume") and res.get("thread"):
-                self.thread = res["thread"]["id"]
-                ready = [{"kind": "ready", "session": "codex:" + self.thread, "model": res.get("model"), "mode": self.mode}]
-                for text, t in self.queued:
-                    self.call("turn/start", {"threadId": self.thread, "input": [{"type": "text", "text": text}]}, turn=t)
-                self.queued = []
-                return ready
-            if what == "turn/start" and res.get("turn"):
-                self.turns[res["turn"]["id"]] = turn
-            if m.get("error"):
-                return [{"kind": "notice", "text": short(m["error"].get("message", "error"), 300)}]
-            return []
-        if "id" in m:                                        # a request: approvals
-            item = params.get("itemId") or str(m["id"])
-            self.requests[item] = m["id"]
-            if method == "item/commandExecution/requestApproval":
-                cmd = params.get("command") or ""
-                return [{"kind": "permission", "id": item, "tool": "command", "tool_id": item, "title": f"run {short(cmd, 60)}",
-                         "input": params, "always": True, "preview": {"kind": "command", "text": cmd}}]
-            if method == "item/fileChange/requestApproval":
-                return [{"kind": "permission", "id": item, "tool": "edit", "tool_id": item, "title": "edit files",
-                         "input": params, "always": True, "preview": {"kind": "text", "text": params.get("reason") or ""}}]
-            self.write({"jsonrpc": "2.0", "id": m["id"], "error": {"code": -32601, "message": "not supported by Margin"}})
-            return []
+        if "id" in m and method is None:
+            return self.reply(m)
+        if "id" in m:
+            return self.request(m["id"], method, params)
         if method == "turn/started":
             self.current = (params.get("turn") or {}).get("id")
+            if self.current not in self.turns and self.pending:
+                self.turns[self.current] = self.pending.pop(0)
             return [{"kind": "turn_start", "turn": self.turns.get(self.current)}]
         if method == "turn/completed":
             turn = params.get("turn") or {}
@@ -149,20 +205,95 @@ class Codex(Process):
             self.current = None
             status = turn.get("status")
             reason = "done" if status == "completed" else "interrupted" if status == "interrupted" else "error"
-            return [{"kind": "turn_end", "turns": [mine] if mine else [], "reason": reason, "text": "",
-                     "error": short(str((turn.get("error") or {}).get("message", "")), 300), "local": False}]
+            end = {"kind": "turn_end", "turns": [mine] if mine else [], "reason": reason, "text": "", "local": False}
+            if reason == "error":
+                end["error"] = short(str((turn.get("error") or {}).get("message") or "Codex couldn't finish."), 300)
+            return [end]
+        if method == "item/agentMessage/delta":
+            return [{"kind": "text_delta", "text": params.get("delta", "")}]
+        if method == "thread/tokenUsage/updated":
+            u = params.get("tokenUsage") or {}
+            last = u.get("last") or {}
+            return [{"kind": "usage", "context": last.get("inputTokens") or last.get("totalTokens"), "window": u.get("modelContextWindow")}]
+        if method == "error":
+            err = short((params.get("error") or {}).get("message", "error"), 200)
+            return [{"kind": "activity", "text": f"Can't reach the model ({err}), retrying"}] if params.get("willRetry") else [{"kind": "notice", "text": err}]
         if method in ("item/started", "item/completed"):
-            item = params.get("item") or {}
-            kind = item.get("type")
-            if kind == "agentMessage" and method == "item/completed":
-                return [{"kind": "text", "text": item.get("text", "")}]
-            if kind == "commandExecution":
-                if method == "item/started":
-                    return [{"kind": "tool", "id": item.get("id"), "name": "command", "title": f"run {short(item.get('command', ''), 60)}"}]
-                return [{"kind": "tool_done", "id": item.get("id"), "ok": item.get("exitCode") == 0, "output": item.get("aggregatedOutput") or ""}]
-            if kind == "fileChange":
-                if method == "item/started":
-                    # Codex reports unified diffs; Margin's edit pairs would come from parsing them.
-                    return [{"kind": "tool", "id": item.get("id"), "name": "edit", "title": "edit files"}]
-                return [{"kind": "tool_done", "id": item.get("id"), "ok": item.get("status") == "completed", "output": ""}]
+            return self.item(method == "item/started", params.get("item") or {})
+        return []
+
+    def reply(self, m):
+        """The answer to one of our calls."""
+        what, turn = self.calls.pop(m["id"], (None, None))
+        res, err = m.get("result") or {}, m.get("error")
+        if what in ("thread/start", "thread/resume"):
+            if err or not res.get("thread"):
+                if what == "thread/resume":       # gone (another CODEX_HOME?): start a new one
+                    self.call("thread/start", {"cwd": self.cwd, "developerInstructions": self.prompt})
+                    return [{"kind": "notice", "text": "Codex couldn't resume the earlier conversation; starting a new one."}]
+                return [{"kind": "notice", "text": short((err or {}).get("message", "Codex couldn't start a thread."), 300)}]
+            self.thread = res["thread"]["id"]
+            out = [{"kind": "ready", "session": "codex:" + self.thread, "model": res.get("model"), "mode": res.get("approvalPolicy") or self.mode}]
+            for text, t in self.queued:
+                self.start_turn(text, t)
+            self.queued = []
+            return out
+        if what == "turn/start":
+            if err:                                # it never started: end it, or the driver waits forever
+                if turn in self.pending:
+                    self.pending.remove(turn)
+                return [{"kind": "turn_end", "turns": [turn], "reason": "error", "text": "", "local": False,
+                         "error": short(err.get("message", "Codex refused the message."), 300)}]
+            tid = (res.get("turn") or {}).get("id")
+            if turn in self.pending:
+                self.pending.remove(turn)
+                if tid and tid not in self.turns:
+                    self.turns[tid] = turn
+            return []
+        if err:
+            return [{"kind": "notice", "text": short(err.get("message", "error"), 300)}]
+        return []
+
+    def request(self, rid, method, params):
+        """A request from Codex: an approval or a question."""
+        item = params.get("itemId") or str(rid)
+        if method == "item/commandExecution/requestApproval":
+            cmd = params.get("command") or params.get("reason") or "a command"
+            self.requests[item] = (rid, None)
+            return [{"kind": "permission", "id": item, "tool": "command", "tool_id": item, "title": f"Shell({short(cmd, 60)})",
+                     "input": params, "always": True, "preview": {"kind": "command", "text": cmd}}]
+        if method == "item/fileChange/requestApproval":
+            self.requests[item] = (rid, None)
+            ed = (self.tools.get(item) or {}).get("edits") or []
+            preview = dict(ed[0], kind="diff") if ed else {"kind": "text", "text": params.get("reason") or "Change files"}
+            return [{"kind": "permission", "id": item, "tool": "edit", "tool_id": f"{item}:0" if ed else item,
+                     "title": f"Edit({short(ed[0]['path'], 60)})" if ed else "edit files", "input": params, "always": True, "preview": preview}]
+        if method == "item/tool/requestUserInput":
+            qs = params.get("questions") or []
+            self.requests[item] = (rid, qs)
+            return [{"kind": "permission", "id": item, "tool": "question", "tool_id": None, "title": "a question", "input": params,
+                     "always": False, "questions": [{"question": q.get("question", ""), "header": q.get("header", ""), "multi": False,
+                                                     "options": [{"label": o.get("label", ""), "description": o.get("description", "")}
+                                                                 for o in q.get("options") or []]} for q in qs]}]
+        self.write({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "not supported by Margin"}})
+        return []
+
+    def item(self, started, item):
+        kind, iid = item.get("type"), item.get("id")
+        if kind == "agentMessage":
+            return [] if started else [{"kind": "text", "text": item.get("text", "")}]
+        if kind == "commandExecution":
+            if started:
+                return [{"kind": "tool", "id": iid, "name": "command", "title": f"Shell({short(item.get('command', ''), 60)})"}]
+            ok = item.get("status") == "completed" and item.get("exitCode") in (0, None)
+            return [{"kind": "tool_done", "id": iid, "ok": ok, "output": item.get("aggregatedOutput") or ""}]
+        if kind == "fileChange":
+            eds = [dict(e, path=os.path.abspath(os.path.join(self.cwd, e["path"]))) for e in edits(item.get("changes"))]
+            if started:
+                self.tools[iid] = {"edits": eds}
+                return [{"kind": "tool", "id": f"{iid}:{i}", "name": "edit", "title": f"Edit({short(os.path.relpath(e['path'], self.cwd), 60)})",
+                         "edit": e} for i, e in enumerate(eds)]
+            n = len((self.tools.pop(iid, None) or {}).get("edits") or eds)    # the ids item/started gave
+            ok = item.get("status") == "completed"
+            return [{"kind": "tool_done", "id": f"{iid}:{i}", "ok": ok, "output": ""} for i in range(n)]
         return []

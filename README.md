@@ -184,8 +184,11 @@ A backend is one file, `backend_<name>.py`, holding a `Backend` subclass;
 the tab's `backend` prop (`--backend <name>`) loads it by name. Everything
 Claude-specific (flags, stream-json, the control protocol, the system
 prompt's extras, `app=claude-code`, where sessions live) is in
-`backend_claude.py`. `backend_codex.py` drives Codex's app-server on the
-same interface; nobody has run it against a real Codex yet. A remote agent
+`backend_claude.py`. `backend_codex.py` drives Codex's app-server
+(`backend: "codex"`): checked against codex-cli 0.174.0's schema, and
+`tests/test_codex_live.py` runs a real app-server against a scripted model
+(`tests/mock_responses.py`) when `codex` is installed. It has no transcript
+reader yet, so after a crash its in-flight comments read Interrupted. A remote agent
 (a web or gRPC service) is one more file: its `fds()` is its socket and
 its `pid()` is `None`.
 
@@ -207,7 +210,7 @@ its `pid()` is `None`.
   backend by name.
 - `mods/margin/asks.py`: a comment worded for an agent, and read back.
 - `mods/margin/backend_claude.py`: Claude Code over stream-json.
-- `mods/margin/backend_codex.py`: Codex's app-server (untested on Codex).
+- `mods/margin/backend_codex.py`: Codex over its app-server (JSON-RPC).
 - `mods/margin/screen.py`: terminal drawing, Markdown and diffs,
   the input line.
 - `mods/margin/margin.py`: image copies, and the commands the agent

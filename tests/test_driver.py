@@ -198,26 +198,48 @@ class ClaudeTurns(unittest.TestCase):
                 os.environ["CLAUDE_CONFIG_DIR"] = old
 
 
-class CodexSketch(unittest.TestCase):
-    """The unwired Codex sketch speaks the same neutral events."""
+class CodexUnit(unittest.TestCase):
+    """The Codex backend on recorded shapes (test_codex_live.py runs a real one)."""
 
-    def test_turns_and_approvals(self):
+    def setUp(self):
         from backend_codex import Codex
-        c, out = Codex("/w", "/w/doc.md", "/m/margin.py"), []
-        c.write = lambda obj: out.append(obj) or True
-        c.proc = type("P", (), {"poll": lambda self: None})()
-        c.calls[1] = ("thread/start", None)
-        self.assertEqual(c.parse({"id": 1, "result": {"thread": {"id": "th"}}})[0]["session"], "codex:th")
-        c.send({"turn": "T1", "ask": {"kind": "reply", "doc": "d.md", "id": "c1", "line": 1, "text": "ok"}})
-        call = out[-1]
+        self.c, self.out = Codex("/w", "/w/doc.md", "/m/margin.py"), []
+        self.c.write = lambda obj: self.out.append(obj) or True
+        self.c.proc = type("P", (), {"poll": lambda self: None})()
+        self.c.calls[1] = ("thread/start", None)
+        self.assertEqual(self.c.parse({"id": 1, "result": {"thread": {"id": "th"}, "model": "m"}})[0]["session"], "codex:th")
+
+    def test_turns_bind_even_when_started_comes_first(self):
+        self.c.send({"turn": "T1", "ask": {"kind": "reply", "doc": "d.md", "id": "c1", "line": 1, "text": "ok"}})
+        call = self.out[-1]
         self.assertEqual((call["method"], call["params"]["input"][0]["text"]), ("turn/start", "[margin d.md c1 · line 1] reply: ok"))
-        c.parse({"id": call["id"], "result": {"turn": {"id": "x1"}}})
-        self.assertEqual(c.parse({"method": "turn/started", "params": {"turn": {"id": "x1"}}}), [{"kind": "turn_start", "turn": "T1"}])
-        perm = c.parse({"id": 9, "method": "item/commandExecution/requestApproval", "params": {"itemId": "i1", "command": "ls"}})[0]
-        c.answer(perm, "always")
-        self.assertEqual(out[-1], {"jsonrpc": "2.0", "id": 9, "result": {"decision": "acceptForSession"}})
-        end = c.parse({"method": "turn/completed", "params": {"turn": {"id": "x1", "status": "completed"}}})[0]
-        self.assertEqual((end["turns"], end["reason"]), (["T1"], "done"))
+        self.assertEqual(self.c.parse({"method": "turn/started", "params": {"turn": {"id": "x1"}}}), [{"kind": "turn_start", "turn": "T1"}])
+        self.c.parse({"id": call["id"], "result": {"turn": {"id": "x1"}}})
+        end = self.c.parse({"method": "turn/completed", "params": {"turn": {"id": "x1", "status": "failed", "error": {"message": "boom"}}}})[0]
+        self.assertEqual((end["turns"], end["reason"], end["error"]), (["T1"], "error", "boom"))
+
+    def test_a_refused_turn_ends(self):
+        self.c.send({"turn": "T1", "text": "hi"})
+        end = self.c.parse({"id": self.out[-1]["id"], "error": {"code": -32600, "message": "no"}})[0]
+        self.assertEqual((end["kind"], end["turns"], end["reason"]), ("turn_end", ["T1"], "error"))
+
+    def test_approvals_and_questions(self):
+        perm = self.c.parse({"id": 9, "method": "item/commandExecution/requestApproval", "params": {"itemId": "i1", "command": "ls"}})[0]
+        self.c.answer(perm, "always")
+        self.assertEqual(self.out[-1], {"jsonrpc": "2.0", "id": 9, "result": {"decision": "acceptForSession"}})
+        q = self.c.parse({"id": 10, "method": "item/tool/requestUserInput", "params": {"itemId": "i2", "questions": [
+            {"id": "pick", "header": "Pick", "question": "Which?", "options": [{"label": "A", "description": ""}]}]}})[0]
+        self.assertEqual(q["questions"][0]["options"][0]["label"], "A")
+        self.c.answer(q, "allow", answers={"Which?": "A"})
+        self.assertEqual(self.out[-1]["result"], {"answers": {"pick": {"answers": ["A"]}}})
+
+    def test_file_changes_become_edits(self):
+        diff = "--- a/doc.md\n+++ b/doc.md\n@@ -1 +1 @@\n The cat\n-sat on teh mat.\n+sat on the mat.\n"
+        tools = self.c.parse({"method": "item/started", "params": {"item": {"type": "fileChange", "id": "f1", "status": "inProgress",
+                                                                            "changes": [{"path": "doc.md", "kind": {"type": "update"}, "diff": diff}]}}})
+        self.assertEqual(tools[0]["edit"], {"path": "/w/doc.md", "pairs": [("The cat\nsat on teh mat.", "The cat\nsat on the mat.")], "whole": False})
+        done = self.c.parse({"method": "item/completed", "params": {"item": {"type": "fileChange", "id": "f1", "status": "completed", "changes": []}}})
+        self.assertEqual(done, [{"kind": "tool_done", "id": "f1:0", "ok": True, "output": ""}])
 
 
 class Loading(unittest.TestCase):
