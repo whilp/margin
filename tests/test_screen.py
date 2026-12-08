@@ -197,6 +197,15 @@ class EditorKeys(unittest.TestCase):
         e.insert("日本語")
         self.assertEqual(e.layout(20, 3)[1], (0, 6))
 
+    def test_layout_wraps_at_words(self):
+        e = Editor()
+        e.set("hello world foo bar", 12)
+        self.assertEqual(e.layout(10, 5)[:2], (["hello ", "world foo ", "bar"], (1, 6)))
+        e.set("abcdefghijklmnop", 16)                  # one long word still breaks
+        self.assertEqual(e.layout(10, 5)[:2], (["abcdefghij", "klmnop"], (1, 6)))
+        e.set("abcdefghij", 10)                        # the caret past a full row
+        self.assertEqual(e.layout(10, 5)[:2], (["abcdefghij", ""], (1, 0)))
+
 
 class Frames(unittest.TestCase):
     def chat(self, cols=60, rows=12):

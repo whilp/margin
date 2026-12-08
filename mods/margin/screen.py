@@ -472,18 +472,31 @@ class Editor:
         the caret; returns (rows, (row, col) of the caret, hidden above, hidden below)."""
         rows, cur, pos = [], (0, 0), 0
         for line in self.text.split("\n"):
-            chunk, w = "", 0
-            for i, ch in enumerate(line + " "):
+            starts, w = [0], 0
+            for i, ch in enumerate(line):
                 cw = chw(ch, line[i - 1] if i else "")
-                if w + cw > width:
-                    rows.append(chunk)
-                    chunk, w = "", 0
-                if pos + i == self.pos:
-                    cur = (len(rows), w)
-                if i < len(line):
-                    chunk += ch
-                    w += cw
-            rows.append(chunk)
+                if w + cw > width and i > starts[-1]:
+                    if ch == " ":              # a space that overflows ends its row unseen
+                        starts.append(i + 1)
+                        w = 0
+                        continue
+                    # Break after the row's last space, so words stay whole.
+                    cut = line.rfind(" ", starts[-1], i) + 1
+                    cut = cut if cut > starts[-1] else i
+                    starts.append(cut)
+                    w = cells(line[cut:i])
+                w += cw
+            k = self.pos - pos
+            if 0 <= k <= len(line):
+                r = max(j for j, s0 in enumerate(starts) if s0 <= k)
+                col = cells(line[starts[r]:k])
+                if k == len(line) and col >= width:
+                    starts.append(k)           # the caret past a full row opens the next
+                    r, col = r + 1, 0
+                cur = (len(rows) + r, col)
+            for s0, s1 in zip(starts, starts[1:] + [len(line)]):
+                row = line[s0:s1]
+                rows.append(row[:-1] if row.endswith(" ") and cells(row) > width else row)
             pos += len(line) + 1
         top = 0
         if len(rows) > max_rows:
