@@ -74,8 +74,8 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 }
 // messages
 {
-  eq("ask: comment as data", askOf({ doc: "d.md", id: "c1", line: 3, text: "why?", quote: "a\nb" }),
-    { kind: "comment", doc: "d.md", id: "c1", line: 3, text: "why?", quote: "a b" });
+  eq("ask: comment as data", askOf({ doc: "d.md", id: "c1", line: 3, text: "why?\n- this\n- that", quote: "a\nb" }),
+    { kind: "comment", doc: "d.md", id: "c1", line: 3, text: "why?\n- this\n- that", quote: "a\nb" });
   eq("ask: reply has no quote", askOf({ doc: "d.md", id: "c1", line: 3, text: "ok", reply: true, quote: "x" }),
     { kind: "reply", doc: "d.md", id: "c1", line: 3, text: "ok" });
   eq("ask: image point", askOf({ doc: "d.md", id: "c2", line: 5, text: "this?", quote: "![](p.png)", image: { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } } }).image,

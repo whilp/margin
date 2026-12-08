@@ -120,6 +120,13 @@ class ClaudeTurns(unittest.TestCase):
                                  "image": {"path": "/p.png", "w": 10, "h": 20, "point": {"x": 0.25, "y": 0.5}}}),
                          "[margin d.md c2 · line 5] on image /p.png (10×20) at 25% from the left, 50% from the top: this?")
 
+    def test_wording_round_trips_quotes_and_lines(self):
+        from backend_claude import render, said
+        ask = {"kind": "comment", "doc": "d.md", "id": "c3", "line": 2, "quote": 'He said "no": done \\ ok', "text": "why?\n- this\n- that"}
+        msg = render(ask)
+        self.assertTrue(msg.endswith(": why?\n- this\n- that"))
+        self.assertEqual(said(msg), {"kind": "user", "text": "why?\n- this\n- that", "head": "c3 · comment", "quote": 'He said "no": done \\ ok'})
+
     def test_result_names_the_echoed_turn(self):
         self.c.send({"turn": "T1", "text": "hi"})
         self.assertEqual(self.echo("T1"), [{"kind": "turn_start", "turn": "T1"}])

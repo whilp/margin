@@ -1,7 +1,6 @@
 // What Margin and its driver agree on: the threads file beside the
 // document, where the driver keeps its state, and the shape of a comment
 // handed to the agent. margin.py and driver.py follow the same rules.
-import { oneLine } from "./doc.js";
 
 // The threads live beside the document in .<name>.comments.json.
 export const sidecarOf = (file) => file.replace(/([^/]+)$/, ".$1.comments.json");
@@ -25,9 +24,10 @@ export function channelOf(root, file) {
 // A comment as the driver hands it to the agent: data, never worded for one
 // agent. The backend (backend_claude.py for Claude) words it. The driver
 // maps the answer by turn id, not by text.
+// Text and quote stay whole: cutting or reflowing them is wording.
 export function askOf({ doc, id, line, text, reply, quote, image }) {
-  const a = { kind: reply ? "reply" : "comment", doc, id, line, text: oneLine(text, 2000) };
-  if (!reply) a.quote = oneLine(quote ?? "", 400);
+  const a = { kind: reply ? "reply" : "comment", doc, id, line, text };
+  if (!reply) a.quote = quote ?? "";
   if (!reply && image) {
     a.image = { path: image.path };
     if (image.w) { a.image.w = image.w; a.image.h = image.h; }

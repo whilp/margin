@@ -31,10 +31,6 @@ def short(s, n=90):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
-def one_line(s, n):
-    return short(s, n)
-
-
 def system_prompt(doc, script):
     return "\n".join([
         f"You are paired with a Markdown document the person has open in Herdr's margin view: {doc}",
@@ -42,6 +38,7 @@ def system_prompt(doc, script):
         '[margin <doc> <id> · line <n>] on "<selected passage>": <their comment>',
         "or, for a comment on an image or a point in it: [margin <doc> <id> · line <n>] on image <path> (<w>×<h>) at <x>% from the left, "
         "<y>% from the top: <their comment>. Look at the image with your Read tool.",
+        "A reply in a thread reaches you as: [margin <doc> <id> · line <n>] reply: <their reply>. A comment may run over several lines.",
         "Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document with your edit tools.",
         "Messages without that header come from the person typing to you directly.",
         "Your final message in the turn is shown to them in the margin next to the passage, so end with a short answer addressed to them: "
@@ -52,18 +49,35 @@ def system_prompt(doc, script):
 
 def render(ask):
     """A margin ask (driver.py documents its fields) as the message Claude
-    reads. The bracketed header tells Claude which document and thread."""
+    reads. The bracketed header line tells Claude which document and
+    thread; the person's text follows whole, newlines and all. Quotes in
+    the passage are escaped, so said() reads it back exactly."""
     at = f"[margin {ask.get('doc', '')} {ask.get('id', '')} · line {ask.get('line', 1)}]"
-    said = one_line(ask.get("text", ""), 2000)
+    text = str(ask.get("text", "")).strip()
     if ask.get("kind") == "reply":
-        return f"{at} reply: {said}"
+        return f"{at} reply: {text}"
     img = ask.get("image")
     if img:
         size = f" ({img['w']}×{img['h']})" if img.get("w") else ""
         pt = img.get("point")
         where = f" at {round(pt['x'] * 100)}% from the left, {round(pt['y'] * 100)}% from the top" if pt else ""
-        return f"{at} on image {img.get('path', '')}{size}{where}: {said}"
-    return f'{at} on "{one_line(ask.get("quote", ""), 400)}": {said}'
+        return f"{at} on image {img.get('path', '')}{size}{where}: {text}"
+    quote = short(ask.get("quote", ""), 400).replace("\\", "\\\\").replace('"', '\\"')
+    return f'{at} on "{quote}": {text}'
+
+
+HEADER = re.compile(r'\[margin \S+ (\S+) · line \d+\] (?:on "((?:[^"\\]|\\.)*)"|(reply)|on image (\S+)[^:\n]*): (.*)$', re.S)
+
+
+def said(text):
+    """A message the person sent, read back from the record; a margin
+    comment (render's wording) is shown as one."""
+    m = HEADER.match(text)
+    if m:
+        cid, quote, reply, img, body = m.groups()
+        quote = quote and re.sub(r"\\(.)", r"\1", quote)
+        return {"kind": "user", "text": body, "head": f"{cid} · {'reply' if reply else 'comment'}", "quote": quote or img}
+    return {"kind": "user", "text": text}
 
 
 def config_dir():
@@ -321,7 +335,7 @@ class Claude:
                             b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
                         words = words.strip()
                         if words and not words.startswith("<"):
-                            out.append(self.said(words))
+                            out.append(said(words))
                         if isinstance(content, str):
                             continue
                     e = {k: v for k, v in e.items() if k not in ("parent_tool_use_id", "isReplay")}
@@ -331,15 +345,6 @@ class Claude:
         finally:
             self.tools, self.busy, self.out = keep
         return out[-limit:]
-
-    @staticmethod
-    def said(text):
-        """A message the person sent; a margin comment is shown as one."""
-        m = re.match(r'\[margin \S+ (\S+) · line \d+\] (?:on "(.*?)"|(reply)|on image (\S+)[^:]*): (.*)$', text, re.S)
-        if m:
-            cid, quote, reply, img, body = m.groups()
-            return {"kind": "user", "text": body, "head": f"{cid} · {'reply' if reply else 'comment'}", "quote": quote or img}
-        return {"kind": "user", "text": text}
 
     def parse(self, e):
         t, sub = e.get("type"), e.get("subtype")
