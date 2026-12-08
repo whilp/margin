@@ -318,6 +318,86 @@ def gtk_clipboard_png():
         return None
 
 
+AGENT_VERBS = ("comment", "list", "show", "reply", "resolve")
+
+
+class Usage(Exception):
+    """A command with the wrong arguments."""
+
+
+def anchor(src, quote):
+    """Where QUOTE first appears in SRC (the document's text), as the
+    mod's offsets: (start, end) in UTF-16 code units. None when it
+    doesn't."""
+    at = src.find(quote) if quote else -1
+    if at < 0:
+        return None
+    u16 = lambda s: len(s.encode("utf-16-le")) // 2
+    return u16(src[:at]), u16(src[:at]) + u16(quote)
+
+
+def next_id(data):
+    return "c" + str(1 + max([int(c["id"][1:]) for c in data["comments"] if c["id"][1:].isdigit()] or [0]))
+
+
+def command(doc, argv, name=None):
+    """One of the agent's commands (AGENT_VERBS, as the usage above says)
+    on DOC's threads, written as agent NAME (default: the one running us).
+    Returns what it prints; SystemExit says why it failed, Usage when the
+    arguments are wrong. The driver runs this for an agent that isn't
+    local (backend.py's margin event); margin.py's command line runs it
+    for one that is."""
+    cmd, rest = (argv[0] if argv else ""), list(argv[1:])
+    if not all(isinstance(a, str) for a in rest):
+        raise Usage(cmd)
+    if cmd == "list" and not rest:
+        _, data = load(doc)
+        open_ = [c for c in data["comments"] if c.get("status") not in ("resolved", "draft")]
+        return "\n".join(fmt(c) for c in open_) if open_ else "no open threads"
+    if cmd == "show" and len(rest) == 1:
+        return fmt(find(load(doc)[1], rest[0]), full=True)
+    if cmd == "reply" and len(rest) == 2:
+        def reply(data):
+            c = find(data, rest[0])
+            c.setdefault("thread", []).append(said(rest[1], name))
+            if c.get("status") in ("interrupted", "error"):
+                c["status"] = "answered"      # queued and sent belong to the driver; resolved stays
+            return c["id"]
+        return f"replied to {update(doc, reply)}"
+    if cmd == "resolve" and len(rest) in (1, 2):
+        def resolve(data):
+            c = find(data, rest[0])
+            if c.get("status") in ("queued", "sent"):
+                # The thread being answered stays open, so the person sees
+                # the answer; they resolve it themselves.
+                return False
+            if len(rest) == 2:
+                c.setdefault("thread", []).append(said(rest[1], name))
+            c["status"] = "resolved"
+            return c["id"]
+        done = update(doc, resolve)
+        return (f"resolved {done}" if done else f"{rest[0]} stays open: your final message answers it and the person "
+                "resolves it. Nothing to tell them about this.")
+    if cmd == "comment" and len(rest) == 2:
+        quote, text = rest
+        src = read(doc)
+        if src is None:
+            sys.exit(f"margin: no document at {doc}")
+        if isinstance(src, bytes):
+            sys.exit(f"margin: {doc} isn't UTF-8 text, so it can't hold threads")
+        at = anchor(src, quote)
+        if not at:
+            sys.exit("margin: quote not found in the document; copy it exactly")
+
+        def comment(data):
+            cid = next_id(data)
+            data["comments"].append({"id": cid, "quote": quote, "start": at[0], "end": at[1], "status": "answered",
+                                     "created": now(), "thread": [said(text, name)]})
+            return cid
+        return f"commented {update(doc, comment)}"
+    raise Usage(cmd)
+
+
 def main(argv):
     if len(argv) < 2 or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -339,54 +419,12 @@ def main(argv):
             return 1
         with open(doc, "rb") as f:
             keep(f.read(), ".jpg" if ext == ".jpeg" else ext, rest[0], rest[1])
-    elif cmd == "list":
-        _, data = load(doc)
-        open_ = [c for c in data["comments"] if c.get("status") not in ("resolved", "draft")]
-        print("\n".join(fmt(c) for c in open_) if open_ else "no open threads")
-    elif cmd == "show" and len(rest) == 1:
-        print(fmt(find(load(doc)[1], rest[0]), full=True))
-    elif cmd == "reply" and len(rest) == 2:
-        def reply(data):
-            c = find(data, rest[0])
-            c.setdefault("thread", []).append(said(rest[1]))
-            if c.get("status") in ("interrupted", "error"):
-                c["status"] = "answered"      # queued and sent belong to the driver; resolved stays
-            return c["id"]
-        print(f"replied to {update(doc, reply)}")
-    elif cmd == "resolve" and len(rest) in (1, 2):
-        def resolve(data):
-            c = find(data, rest[0])
-            if c.get("status") in ("queued", "sent"):
-                # The thread being answered stays open, so the person sees
-                # the answer; they resolve it themselves.
-                return False
-            if len(rest) == 2:
-                c.setdefault("thread", []).append(said(rest[1]))
-            c["status"] = "resolved"
-            return c["id"]
-        done = update(doc, resolve)
-        print(f"resolved {done}" if done else f"{rest[0]} stays open: your final message answers it and the person "
-              "resolves it. Nothing to tell them about this.")
-    elif cmd == "comment" and len(rest) == 2:
-        quote, text = rest
-        src = read(doc)
-        if src is None:
-            sys.exit(f"margin: no document at {doc}")
-        if isinstance(src, bytes):
-            sys.exit(f"margin: {doc} isn't UTF-8 text, so it can't hold threads")
-        start = src.find(quote) if quote else -1
-        if start < 0:
-            sys.exit("margin: quote not found in the document; copy it exactly")
-        # JS offsets count UTF-16 code units.
-        u16 = lambda s: len(s.encode("utf-16-le")) // 2
-
-        def comment(data):
-            n = 1 + max([int(c["id"][1:]) for c in data["comments"] if c["id"][1:].isdigit()] or [0])
-            data["comments"].append({"id": f"c{n}", "quote": quote, "start": u16(src[:start]),
-                                     "end": u16(src[:start]) + u16(quote), "status": "answered", "created": now(),
-                                     "thread": [said(text)]})
-            return f"c{n}"
-        print(f"commented {update(doc, comment)}")
+    elif cmd in AGENT_VERBS:
+        try:
+            print(command(doc, [cmd] + rest))
+        except Usage:
+            print(__doc__.strip(), file=sys.stderr)
+            return 2
     else:
         print(__doc__.strip(), file=sys.stderr)
         return 2
