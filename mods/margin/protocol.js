@@ -114,6 +114,13 @@ export function unread(c) {
   return Boolean(c) && fromAgent(c.thread?.[0]) && !c.seen && c.status !== "resolved";
 }
 
+// A thread that waits for an answer no one will send by itself: its
+// status is answered, but a person wrote the last message there. A backend
+// brings these in from elsewhere, such as a remote agent's own app.
+export function unanswered(c) {
+  return Boolean(c) && c.status === "answered" && Boolean(c.thread?.length) && !fromAgent(c.thread.at(-1));
+}
+
 // The person opened it: it is read from now on. False when nothing changes.
 export function markSeen(data, id) {
   const c = data.comments.find((x) => x.id === id);

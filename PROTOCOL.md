@@ -70,6 +70,8 @@ Who writes what:
 - A backend whose agent lives elsewhere may bring in what people and the
   agent wrote there: new threads (`answered` or `resolved`), messages in
   threads (in time order), and resolves and reopens.
+  An `answered` thread whose last message a person wrote is waiting for
+  an answer: the mod shows "Not answered yet" with a Reply, and keeps it open.
 
 ## The ask
 

@@ -9,7 +9,7 @@ import {
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans } from "./doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, dropDraft, queueReply, resend, setResolved, unread, markSeen } from "./protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, dropDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
@@ -1318,7 +1318,10 @@ export default class Margin extends View {
   // shows) and what the driver says it is doing.
   agentState(t) {
     const cl = this.agentPane(), d = this.driver(), n = this.agentName(), st = cl?.status ?? null;
-    if (!cl) return { text: `${n} isn’t running`, color: t.dim, key: "off" };
+    // Just started: the driver hasn't said which pane is its own yet.
+    if (!cl) return this.startedAt && Date.now() - this.startedAt < 20000
+      ? { text: `Starting ${n}…`, color: t.dim, key: "starting" }
+      : { text: `${n} isn’t running`, color: t.dim, key: "off" };
     if (d?.state === "tui") return { text: `${n}'s own screen is open`, color: t.accent, key: "tui" };
     if (d?.state === "down") return { text: `${n} can’t start`, color: t.blocked, key: "down" };
     if (this.perms().length || st === "blocked") return { text: `${n} needs you`, color: t.blocked, key: "blocked" };
@@ -1738,6 +1741,8 @@ export default class Margin extends View {
     if (c.status === "interrupted") return { text: `Interrupted before answering${changed}`, color: t.dim, action: resend };
     if (c.status === "error") return { text: (c.error || `${n} couldn’t answer`) + changed, color: t.blocked, action: resend };
     if (c.detached) return { text: "The passage was rewritten", color: t.dim };
+    // A thread someone started elsewhere (a remote agent's own app) that no agent has answered.
+    if (unanswered(c)) return { text: "Not answered yet", color: t.dim, action: ["Reply", () => this.startReply(c.id)] };
     return null;
   }
 
@@ -1745,7 +1750,7 @@ export default class Margin extends View {
   // the newest answer and anything waiting stay open.
   folded(c) {
     if (this.open === c.id || this.replyTo === c.id) return false;
-    if (["draft", "queued", "sent", "interrupted", "error"].includes(c.status)) return false;
+    if (["draft", "queued", "sent", "interrupted", "error"].includes(c.status) || unanswered(c)) return false;
     if ((this.sel && this.composing) || this.replyTo || this.open) return true;
     const newest = this.data.comments.filter((x) => x.status === "answered").sort((p, q) => (q.thread.at(-1)?.at ?? 0) - (p.thread.at(-1)?.at ?? 0))[0];
     return newest?.id !== c.id || c.status === "resolved";

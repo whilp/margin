@@ -1,7 +1,7 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows } from "../mods/margin/doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, dropDraft, queueReply, resend, setResolved, unread, markSeen } from "../mods/margin/protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, dropDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -195,6 +195,12 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   const own = { id: "c9", status: "answered", thread: [{ who: "agent", agent: "Claude", text: "Still true?" }] };
   const e = { comments: [own, { id: "c8", status: "answered", thread: [{ who: "you", text: "hi" }] }] };
   eq("unread: only threads the agent started, until opened", [unread(own), unread(e.comments[1]), markSeen(e, "c9"), unread(own), markSeen(e, "c9")], [true, false, true, false, false]);
+  {
+    const you = { who: "you", text: "Why?", at: 1 }, agent = { who: "agent", agent: "Remote", text: "Because.", at: 2 };
+    const t = (status, ...thread) => ({ id: "c1", status, thread });
+    eq("unanswered: answered, but a person wrote last", [t("answered", you), t("answered", you, agent), t("answered", you, agent, you), t("answered", agent), t("resolved", you), t("queued", you), t("answered")].map(unanswered),
+      [true, false, true, false, false, false, false]);
+  }
   eq("parse: unreadable shapes are null, like margin.py", ["[]", '{"comments": 3}', '{"comments": [1]}', "{}"].map((r) => parse(r)?.comments ?? null), [null, null, null, []]);
 }
 // following a rewrite
