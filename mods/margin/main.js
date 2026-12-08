@@ -1485,11 +1485,9 @@ export default class Margin extends View {
     for (let i = 0; i < this.blocks.length; i++) { tops.push(y + 18); y += this.bh[i] ?? 0; }
     y += 18;
     const items = shown.map((c) => ({ key: c.id, at: c.start, block: this.blockAt(c.start), el: () => this.card(c, t) }));
-    // Threads inside a folded section stay in the gutter beside its heading.
-    const look = this.foldLook();
+    // A folded section's threads: a grey count in the gutter beside its heading.
     const inFolds = live.filter((c) => by[this.blockAt(c.start)] >= 0);
-    if (look === "gutter") for (const c of inFolds) items.push({ key: c.id, at: c.start, block: by[this.blockAt(c.start)], dy: by[this.blockAt(c.start)] ? 18 : 0, el: () => this.card(c, t, true) });
-    if (look === "count") for (const h of new Set(inFolds.map((c) => by[this.blockAt(c.start)]))) {
+    for (const h of new Set(inFolds.map((c) => by[this.blockAt(c.start)]))) {
       const n = inFolds.filter((c) => by[this.blockAt(c.start)] === h).length;
       items.push({ key: `fold-${h}`, at: this.blocks[h].start, block: h, dy: h ? 18 : 0, el: () => div().id(`foldn-${h}`).py(3).text_size(14).text_color(t.muted).cursor_pointer()
         .hover((s) => s.text_color(t.foreground)).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.fold(h, "open"); cx.notify(); }).child(String(n)) });
@@ -1548,18 +1546,11 @@ export default class Margin extends View {
   // In the left margin of heading I, its own # marks (## for level 2),
   // ending just before the text: grey when folded, and while open only
   // under the mouse or the keyboard. Clicking them folds or opens.
-  // How a folded section shows the threads inside it (being chosen):
-  // gutter: their one-line notes beside the heading; count: a grey number
-  // there; quiet: nothing but the heading's # marks, at body colour.
-  foldLook() { return props()?.foldLook ?? "count"; }
-
   foldMark(i, t) {
     const shut = this.folds.has(this.foldInfo().keys[i]);
-    const { by } = this.foldInfo();
-    const holds = shut && this.foldLook() === "quiet" && this.data.comments.some((c) => (this.showResolved || c.status !== "resolved") && by[this.blockAt(c.start)] === i);
     const seen = shut || this.hoverHead === i || (this.kb && this.cursor === i);
     return h_flex().id(`fold-${i}`).absolute().left(12 - 10 - 64).top(i ? 18 : 5).w(64).h(Math.max(20, (this.bh[i] ?? 40) - (i ? 23 : 10)))
-      .items_center().justify_end().cursor_pointer().font_family(mono()).text_size(14).text_color(holds ? tintsOf(t).text : shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
+      .items_center().justify_end().cursor_pointer().font_family(mono()).text_size(14).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
       .when(!seen, (el) => el.opacity(0))
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cursor = i; this.fold(i, "toggle"); cx.notify(); })
       .child("#".repeat(headingLevel(this.blocks[i].text)));
@@ -1671,16 +1662,16 @@ export default class Margin extends View {
       .bg(fromAgent(c.thread.at(-1)) ? t.done : t.accent).child(String(same.indexOf(c) + 1));
   }
 
-  card(c, t, inFold) {
+  card(c, t) {
     const badge = this.pinBadge(c, t);
-    if (inFold || this.folded(c)) {
+    if (this.folded(c)) {
       const last = c.thread[c.thread.length - 1];
       const hot = c.id === this.hover;
       return h_flex().id(`card-${c.id}`).py(3).gap(8).items_center().cursor_pointer()
         .when(c.status === "resolved", (el) => el.opacity(0.6))
         .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { if (inFold) { this.reveal(this.blockAt(c.start)); this.go(this.blockAt(c.start)); } this.open = c.id; cx.notify(); })
+        .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
         .when(Boolean(badge), (el) => el.child(badge))
         .when(unread(c), (el) => el.child(div().flex_none().size(6).rounded(3).bg(t.accent)))
         .child(div().flex_none().text_size(12).text_color(t.dim).child(authorOf(last)))
