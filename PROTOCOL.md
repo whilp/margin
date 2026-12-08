@@ -103,7 +103,7 @@ order:
 - `{type: "retry"}`: forget start failures and try the agent again.
 - `{type: "tui"}`: hand the pane to the agent's own screen.
 
-Other files there: `lock` (one driver per document), `mode` (the mode set
-with `/mode`), `history` (the pane's input history), `windows.json`
+Other files there: `lock` (one driver per document), `mode.<backend>` (the
+mode set with `/mode`; a mode the backend doesn't have is ignored), `history` (the pane's input history), `windows.json`
 (context window sizes by model, so a resumed conversation shows how full it
 is at once).

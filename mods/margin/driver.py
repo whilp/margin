@@ -389,7 +389,7 @@ class Driver(Pane):
         elif self.backend.set_mode(mode):
             self.mode = mode
             try:                  # the next start uses it too
-                with open(os.path.join(self.channel, "mode"), "w") as f:
+                with open(mode_file(self.channel, self.backend_key), "w") as f:
                     f.write(mode)
             except OSError:
                 pass
@@ -654,12 +654,19 @@ def restore_tty(old):
             pass          # the terminal is gone (the pane closed)
 
 
-def saved_mode(channel):
-    try:
-        with open(os.path.join(channel, "mode")) as f:
-            return f.read().strip() or None
-    except OSError:
-        return None
+def mode_file(channel, key):
+    """Where /mode is kept: one file per backend, since modes differ."""
+    return os.path.join(channel, f"mode.{key}")
+
+
+def saved_mode(channel, key):
+    for path in (mode_file(channel, key), os.path.join(channel, "mode")):   # mode: before modes were per backend
+        try:
+            with open(path) as f:
+                return f.read().strip() or None
+        except OSError:
+            pass
+    return None
 
 
 def main(argv):
@@ -675,7 +682,7 @@ def main(argv):
     a = ap.parse_args(argv)
     doc = os.path.abspath(a.doc)
     os.makedirs(a.channel, exist_ok=True)
-    mode = saved_mode(a.channel) or a.mode or os.environ.get("MARGIN_PERMISSION_MODE") or None
+    mode = saved_mode(a.channel, a.backend) or a.mode or os.environ.get("MARGIN_PERMISSION_MODE") or None
     try:
         agent = backend.load(a.backend, cwd=os.path.dirname(doc), doc=doc, script=a.script, mode=mode, allow=a.allow, args=a.args)
     except LookupError as e:

@@ -302,6 +302,10 @@ class Loading(unittest.TestCase):
             with self.assertRaises(LookupError):
                 backend.load(bad, cwd="/w")
 
+
+    def test_a_mode_the_backend_lacks_is_dropped(self):
+        self.assertEqual(Claude("/w", mode="untrusted").mode, None)     # a Codex mode
+        self.assertEqual(Claude("/w", mode="acceptEdits").mode, "acceptEdits")
     def test_a_new_driver_makes_or_finds_its_backends_session(self):
         d = tempfile.mkdtemp()
         doc = os.path.join(d, "doc.md")
@@ -693,7 +697,7 @@ class Mapping(unittest.TestCase):
     def test_mode(self):
         self.d.submit("/mode auto")
         self.assertEqual((self.be.mode, self.d.mode), ("auto", "auto"))
-        self.assertEqual(open(os.path.join(self.dir, "chan", "mode")).read(), "auto")
+        self.assertEqual(open(os.path.join(self.dir, "chan", "mode.fake")).read(), "auto")
         self.d.submit("/mode nope")
         self.assertEqual(self.be.mode, "auto")
 

@@ -115,7 +115,7 @@ for edits and commands), `acceptEdits` (edits without asking), `auto`
 (Claude's classifier decides), `plan`. Margin picks it in this order:
 
 1. `/mode <mode>` typed in the pane: changes the running session at once and
-   is kept for this document (`mode` in its channel folder).
+   is kept for this document (`mode.<backend>` in its channel folder).
 2. The tab's `permission_mode` prop
    (`{"mod":"margin","props":{"file":…,"permission_mode":"auto"}}`),
    or `MARGIN_PERMISSION_MODE` in the driver's environment.
