@@ -87,15 +87,18 @@ def update(doc, change):
             if out is False:
                 return out
             fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".margin-")
-            with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-                f.write("\n")
-            # Only the mod can still write between this compare and the
-            # replace: a window of microseconds, not the whole change.
-            if read(path) == raw:
-                os.replace(tmp, path)
-                return out
-            os.unlink(tmp)
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+                    json.dump(data, f, ensure_ascii=False, indent=2)
+                    f.write("\n")
+                # Only the mod can still write between this compare and the
+                # replace: a window of microseconds, not the whole change.
+                if read(path) == raw:
+                    os.replace(tmp, path)
+                    return out
+            finally:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
             time.sleep(0.05)
     sys.exit("margin: the threads file keeps changing; try again")
 
@@ -160,8 +163,9 @@ def image_size(path):
                 return w, h
             i += 2 + length
     text = head.decode("utf-8", "ignore")
-    if "<svg" in text:
-        tag = re.search(r"<svg\b[^>]*>", text, re.S).group(0)
+    found = re.search(r"<svg\b[^>]*>", text, re.S)
+    if found:
+        tag = found.group(0)
         num = lambda k: re.search(k + r'\s*=\s*["\']([\d.]+)(px)?["\']', tag)
         w, h = num("width"), num("height")
         if w and h:
