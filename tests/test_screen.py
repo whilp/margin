@@ -194,6 +194,18 @@ class Frames(unittest.TestCase):
         self.assertIn("● Hello there.", self.frame(c) + [bare(l) for l in c.blocks[-1].lines(59, c)])
         self.assertEqual(sum(isinstance(b, screen.Agent) for b in c.blocks), 1)
 
+    def test_one_row_change_is_written_with_the_cursor_hidden(self):
+        c = self.chat()
+        c.draw(["a", "b"], None)
+        c.out.truncate(0); c.out.seek(0)
+        c.draw(["a", "c"], None)
+        self.assertIn("c", bare(c.out.getvalue()))
+
+    def test_caret_stays_on_the_draft_when_the_live_area_is_cut(self):
+        c = self.chat(40, 6)
+        c.draw([str(i) for i in range(8)], (7, 3))
+        self.assertEqual(re.findall(r"\x1b\[(\d+);(\d+)H\x1b\[\?25h", c.out.getvalue()), [("5", "4")])      # no conversation yet: the live area starts at the top
+
     def test_resize_redraws_whole_and_rewraps(self):
         c = self.chat(60, 12)
         c.agent("word " * 30)

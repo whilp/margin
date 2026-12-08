@@ -826,7 +826,8 @@ class Chat:
         self.verbose = False
         self.scroll = 0                  # lines scrolled back from the end
         self.total = 0
-        self.prev, self.prev_size = None, None
+        self.prev, self.prev_size, self.prev_cursor = None, None, None
+        self.total_width = None
         self.rowmap = []
         self.mouse = True
         self.active = False
@@ -993,10 +994,13 @@ class Chat:
             self.prev, self.prev_size = None, (cols, rows)
             return
         width = cols - 1
-        live = [clip(l, width) for l in live][-(rows - 1):]
+        cut = max(0, len(live) - (rows - 1))         # too tall: keep the bottom (the draft)
+        live = [clip(l, width) for l in live[cut:]]
+        if cursor is not None:
+            cursor = (cursor[0] - cut, cursor[1]) if cursor[0] >= cut else None
         room = rows - len(live)
         total = self.count(width)
-        if self.scroll and self.total and width == getattr(self, "total_width", width):
+        if self.scroll and self.total and width == self.total_width:
             self.scroll += max(0, total - self.total)      # reading back: new lines don't move the view
         self.total, self.total_width = total, width
         self.scroll = max(0, min(self.scroll, total - room))
@@ -1014,15 +1018,10 @@ class Chat:
 
     def paint(self, frame, cursor, size):
         full = self.prev is None or self.prev_size != size
-        out = ["\x1b[?2026h\x1b[?25l"]
-        if full:
-            out.append("\x1b[H\x1b[2J")
-        for i, row in enumerate(frame):
-            if full or i >= len(self.prev) or self.prev[i] != row:
-                out.append(f"\x1b[{i + 1};1H\x1b[0m{row}\x1b[0m\x1b[K")
-        if cursor is not None:
-            out.append(f"\x1b[{cursor[0] + 1};{cursor[1] + 1}H\x1b[?25h")
-        out.append("\x1b[?2026l")
-        if full or len(out) > 3 or cursor != getattr(self, "prev_cursor", None):
-            self.write("".join(out))
+        rows = [f"\x1b[{i + 1};1H\x1b[0m{row}\x1b[0m\x1b[K" for i, row in enumerate(frame)
+                if full or i >= len(self.prev) or self.prev[i] != row]
+        if rows or cursor != self.prev_cursor:
+            self.write("\x1b[?2026h\x1b[?25l" + ("\x1b[H\x1b[2J" if full else "") + "".join(rows)
+                       + (f"\x1b[{cursor[0] + 1};{cursor[1] + 1}H\x1b[?25h" if cursor is not None else "")
+                       + "\x1b[?2026l")
         self.prev, self.prev_size, self.prev_cursor = frame, size, cursor
