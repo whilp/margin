@@ -1244,8 +1244,9 @@ export default class Margin extends View {
     const gutterX = (W - contentW) / 2 + contentW - GUTTER;
     const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(28)
       .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
-    const docRows = rows.map((r, i) => row(`row-${i}`, div().flex_1().min_w(0).max_w(MEASURE).ml(-14).pl(12).border_l(2)
-      .border_color(this.kb && i === this.cursor && !this.editing ? tintsOf(t).markHot : "#00000000").child(r))
+    const docRows = rows.map((r, i) => row(`row-${i}`, div().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
+      // The keyboard's block: a faint wash behind it, not a bar beside it.
+      .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface)).child(r))
       .when(i === 0, (el) => el.pt(18)));
     return div().id("doc").relative().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
       .text_size(17).text_color(tintsOf(t).text)
