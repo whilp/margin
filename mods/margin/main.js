@@ -14,7 +14,7 @@ const GUTTER = 300;
 const MEASURE = 720;
 
 // Pierre dark, protanopia/deuteranopia: tints the theme has no names for.
-const TINT = { mark: "#19283c", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26" };
+const TINT = { mark: "#19283c", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad", hintDone: "#0b5cad66" };
 
 // ---------------------------------------------------------------- markdown
 
@@ -71,6 +71,24 @@ function words(b) {
   const out = [];
   for (const m of b.text.matchAll(/[\p{L}\p{N}][^\s]*/gu)) out.push({ start: b.start + m.index, end: b.start + m.index + m[0].replace(/[*_`]+$/, "").length });
   return out;
+}
+
+// Words a jump can land on: what the reader sees, not link targets.
+function visibleWords(b) {
+  const hidden = [...b.text.matchAll(/\]\([^)]*\)|<[a-z]+:[^>]*>|^\s*```.*$|^\s*\d+[.)](?=\s)|\[[ xX]\]/gimu)].map((m) => [b.start + m.index, b.start + m.index + m[0].length]);
+  return words(b).filter((w) => !hidden.some(([s, e]) => w.start < e && w.end > s));
+}
+
+// Jump labels, easiest keys first; the nearest words get one key, the rest
+// two, and no label is the start of another.
+const HINT_KEYS = "fjdkslaghrueiwoqptyvbcnxmz";
+function hintLabels(n) {
+  const A = HINT_KEYS.length;
+  if (n <= A) return [...HINT_KEYS.slice(0, n)];
+  const k = Math.max(0, Math.floor((A * A - n) / (A - 1)));
+  const out = [...HINT_KEYS.slice(0, k)];
+  for (const p of HINT_KEYS.slice(k)) for (const q of HINT_KEYS) out.push(p + q);
+  return out.slice(0, n);
 }
 
 const lineOf = (src, at) => src.slice(0, at).split("\n").length;
@@ -140,12 +158,20 @@ function turnAnswer(entries, asked, file) {
 // One key, one verb. Movement is j/k and the arrows; selection grows from a
 // sentence; c comments; / finds and selects; ] and [ walk the threads.
 const KEYS = {
-  "j": (v) => v.go(v.cursor + 1), "down": (v) => v.go(v.cursor + 1),
-  "k": (v) => v.go(v.cursor - 1), "up": (v) => v.go(v.cursor - 1),
-  "space": (v) => v.page(1), "pagedown": (v) => v.page(1), "ctrl-d": (v) => v.page(1),
-  "shift-space": (v) => v.page(-1), "pageup": (v) => v.page(-1), "ctrl-u": (v) => v.page(-1),
-  "g": (v) => v.go(0, "top"), "home": (v) => v.go(0, "top"),
+  "j": (v) => v.go(v.cursor + 1), "down": (v) => v.go(v.cursor + 1), "ctrl-n": (v) => v.go(v.cursor + 1),
+  "k": (v) => v.go(v.cursor - 1), "up": (v) => v.go(v.cursor - 1), "ctrl-p": (v) => v.go(v.cursor - 1),
+  "space": (v) => v.page(1), "pagedown": (v) => v.page(1), "ctrl-d": (v) => v.page(1), "ctrl-v": (v) => v.page(1),
+  "shift-space": (v) => v.page(-1), "pageup": (v) => v.page(-1), "ctrl-u": (v) => v.page(-1), "alt-v": (v) => v.page(-1),
+  "g": (v) => v.go(0, "top"), "home": (v) => v.go(0, "top"), "alt-<": (v) => v.go(0, "top"), "alt-shift-<": (v) => v.go(0, "top"), "alt-shift-,": (v) => v.go(0, "top"),
   "shift-g": (v) => v.go(v.blocks.length - 1), "end": (v) => v.go(v.blocks.length - 1),
+  "alt->": (v) => v.go(v.blocks.length - 1), "alt-shift->": (v) => v.go(v.blocks.length - 1), "alt-shift-.": (v) => v.go(v.blocks.length - 1),
+  "f": (v) => v.startHints("select"), "s": (v) => v.startHints("select"),
+  "shift-f": (v) => v.startHints("extend"), "shift-s": (v) => v.startHints("extend"),
+  "w": (v) => v.word(1), "alt-f": (v) => v.word(1),
+  "b": (v) => v.word(-1), "alt-b": (v) => v.word(-1),
+  "shift-w": (v) => v.grow(1), "shift-b": (v) => v.growStart(-1),
+  "+": (v) => v.expand(), "shift-=": (v) => v.expand(), "shift-+": (v) => v.expand(), "=": (v) => v.expand(), "ctrl-=": (v) => v.expand(),
+  "-": (v) => v.shrink(), "ctrl--": (v) => v.shrink(),
   "v": (v) => v.sentence(0),
   "l": (v) => v.sentence(1), "right": (v) => v.sentence(1),
   "h": (v) => v.sentence(-1), "left": (v) => v.sentence(-1),
@@ -167,7 +193,9 @@ const KEYS = {
 
 const HELP = [
   ["j k  ↑ ↓", "move"], ["space  ⇧space", "page"], ["g  G", "top, end"],
-  ["v  h l  ← →", "select a sentence"], ["⇧← ⇧→", "shrink, grow by word"], ["⇧v", "select the block"],
+  ["f  a  label", "jump to a word starting with a"], ["⇧f  a  label", "extend the selection to it"],
+  ["w  b", "next, previous word"], ["v  h l  ← →", "select a sentence"],
+  ["+  −", "expand: word, sentence, block"], ["⇧← ⇧→", "shrink, grow by word"], ["⇧v", "select the block"],
   ["/  n  N", "find, next, previous"], ["c  ⏎", "comment"], ["]  [", "next, previous thread"],
   ["r  x  o", "reply, resolve, fold"], ["e", "edit source"], ["t  ctrl-`", "terminal"], ["esc", "cancel"],
 ];
@@ -515,6 +543,7 @@ export default class Margin extends View {
   }
 
   cancel(cx) {
+    if (this.hints) { this.hints = null; cx.notify(); return true; }
     if (this.finding) { this.endFind(false, cx); return true; }
     if (this.help) { this.help = false; cx.notify(); return true; }
     if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.draft.set_value(""); this.reply.set_value(""); this.handle.focus(); cx.notify(); return true; }
@@ -579,6 +608,7 @@ export default class Margin extends View {
 
   key(e, cx) {
     const k = e.keystroke;
+    if (this.hints) { this.hintKey(k, cx); return cx.stop_propagation(); }
     if (k === "escape") { if (this.cancel(cx)) return cx.stop_propagation(); if (this.editing) { this.edit(false, cx); cx.stop_propagation(); } return; }
     if (k === "ctrl-e" || k === "cmd-e") { this.edit(!this.editing, cx); return cx.stop_propagation(); }
     if (k === "ctrl-s" || k === "cmd-s") { this.save(cx); return cx.stop_propagation(); }
@@ -617,11 +647,91 @@ export default class Margin extends View {
     this.go(i, "top");
   }
 
-  setSel(start, end) {
+  setSel(start, end, keepStack) {
+    if (!keepStack) this.grown = [];
     this.sel = { start, end, quote: this.src.slice(start, end) };
     this.composing = false;
     const i = this.blocks.findIndex((b) => start < b.end + 1);
     if (i >= 0 && i !== this.cursor) this.go(i);
+  }
+
+  // ------------------------------------------------------------ jumps
+
+  // Jump like avy or leap: type the first letter of a word you can see,
+  // and each word on screen starting with it gets a one-key label (the
+  // letter you typed is the only thing it covers). Typing the label selects
+  // that word, or with extend stretches the selection to it.
+  startHints(mode) { this.hints = { mode, phase: "char", typed: "", list: [] }; }
+
+  hintsFor(mode, ch) {
+    const vh = this.scroll.viewport_size().height, y = Math.abs(this.scroll.offset().y), tops = this.tops();
+    const seen = [];
+    this.blocks.forEach((b, i) => { const top = tops[i], bot = top + (this.bh[i] ?? 0); if (bot > y && top < y + vh) seen.push(...visibleWords(b)); });
+    const hits = seen.filter((w) => this.src[w.start].toLowerCase() === ch);
+    if (!hits.length) return null;
+    const from = this.sel ? (mode === "extend" ? this.sel.end : this.sel.start) : this.blocks[this.cursor].start;
+    const order = [...hits].sort((p, q) => Math.abs(p.start - from) - Math.abs(q.start - from));
+    const labels = hintLabels(order.length);
+    return { mode, phase: "label", ch, typed: "", list: order.map((w, i) => ({ ...w, label: labels[i] })).sort((p, q) => p.start - q.start) };
+  }
+
+  pickWord(mode, w) {
+    this.hints = null;
+    if (mode === "extend" && this.sel) this.setSel(Math.min(this.sel.start, w.start), Math.max(this.sel.end, w.end));
+    else this.setSel(w.start, w.end);
+  }
+
+  hintKey(k, cx) {
+    const h = this.hints;
+    const ch = /^(shift-)?([a-z0-9])$/.exec(k);
+    if (h.phase === "char") {
+      if (!ch) this.hints = null;
+      else {
+        const next = this.hintsFor(h.mode, ch[2]);
+        if (!next) this.hints = null;
+        else if (next.list.length === 1) this.pickWord(h.mode, next.list[0]);
+        else this.hints = next;
+      }
+    } else if (k === "backspace") { if (h.typed) h.typed = h.typed.slice(0, -1); else this.hints = { ...h, phase: "char", list: [] }; }
+    else if (/^[a-z]$/.test(k)) {
+      const typed = h.typed + k, hit = h.list.find((w) => w.label === typed);
+      if (hit) this.pickWord(h.mode, hit);
+      else if (h.list.some((w) => w.label.startsWith(typed))) h.typed = typed;
+      else this.hints = null;
+    } else this.hints = null;
+    this.kb = true;
+    cx.notify();
+  }
+
+  word(dir) {
+    const all = this.blocks.flatMap(words);
+    if (!all.length) return;
+    let w;
+    if (!this.sel) { const b = this.blocks[this.cursor]; w = all.find((x) => x.start >= b.start) ?? all.at(-1); }
+    else w = dir > 0 ? all.find((x) => x.start >= this.sel.end) : [...all].reverse().find((x) => x.end <= this.sel.start);
+    if (w) this.setSel(w.start, w.end);
+  }
+
+  // Expand-region: word, sentence, block; minus walks back.
+  expand() {
+    const b = this.blocks[this.cursor];
+    if (!this.sel) { const s = sentences(b)[0]; if (s) this.setSel(s.start, s.end); return; }
+    const { start, end } = this.sel, i = this.blocks.findIndex((x) => start < x.end + 1);
+    const blk = this.blocks[i < 0 ? this.cursor : i], ss = sentences(blk);
+    const bigger = (u) => u.start <= start && u.end >= end && u.end - u.start > end - start;
+    const unit = words(blk).find(bigger) ?? ss.find(bigger) ?? [{ start: ss[0]?.start ?? blk.start, end: ss.at(-1)?.end ?? blk.end }].find(bigger);
+    if (!unit) return;
+    const stack = [...(this.grown ?? []), { start, end }];
+    this.setSel(unit.start, unit.end, true);
+    this.grown = stack;
+  }
+
+  shrink() {
+    const prev = this.grown?.pop();
+    if (prev) return this.setSel(prev.start, prev.end, true);
+    if (!this.sel) return;
+    const w = this.blocks.flatMap(words).find((x) => x.start >= this.sel.start && x.end <= this.sel.end);
+    if (w && (w.start !== this.sel.start || w.end !== this.sel.end)) this.setSel(w.start, w.end);
   }
 
   allSentences() { return this.blocks.flatMap(sentences); }
@@ -721,6 +831,7 @@ export default class Margin extends View {
     return root.relative().child(this.bar(t)).when(Boolean(this.banner), (el) => el.child(this.bannerRow(t)))
       .child(this.editing ? this.editorView(t) : this.docView(t))
       .when(this.finding, (el) => el.child(this.findBar(t)))
+      .when(Boolean(this.hints), (el) => el.child(this.hintBar(t)))
       .when(this.help && !this.editing, (el) => el.child(this.helpCard(t)));
   }
 
@@ -730,6 +841,15 @@ export default class Margin extends View {
         .child(div().text_size(12).text_color(t.dim).child("/"))
         .child(Input.new(this.find).flex_1().text_size(13).text_color(t.foreground))
         .child(div().text_size(11).text_color(t.dim).child(this.findMiss && this.findQ ? "no match" : "⏎ select · esc")));
+  }
+
+  hintBar(t) {
+    const h = this.hints;
+    return h_flex().absolute().bottom(18).left(0).right(0).justify_center()
+      .child(h_flex().px(12).py(6).gap(10).items_center().rounded(8).bg(t.popover).border_1().border_color(t.input).text_size(12)
+        .child(div().text_color(t.foreground).child(h.mode === "extend" ? "Extend to" : "Jump to"))
+        .child(div().font_family("JetBrains Mono").text_color(t.accent).child((h.ch ?? "") + h.typed))
+        .child(div().text_color(t.dim).child(h.phase === "char" ? "type a word's first letter · esc" : "type its label · esc")));
   }
 
   helpCard(t) {
@@ -782,9 +902,12 @@ export default class Margin extends View {
     const resolved = this.data.comments.filter((c) => c.status === "resolved").length;
     const blockAt = (pos) => { const i = this.blocks.findIndex((b) => pos < b.end + 1); return i < 0 ? this.blocks.length - 1 : i; };
     const rows = this.blocks.map((b, i) => {
+      const hinted = this.hints?.phase === "label" && this.hintedBlock(b);
+      if (hinted) return div().id(`bw-${i}`).w_full().py(5).line_height(1.65)
+        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
       let text = TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
         .on_selection_change((s, cx) => this.select(b, s, cx));
-      for (const c of live) {
+      for (const c of this.hints ? [] : live) {
         if (c.detached) continue;
         const s = Math.max(c.start, b.start), e = Math.min(c.end, b.end);
         if (e > s) text = text.highlight_range(s - b.start, e - b.start, c.id === this.hover || c.id === this.replyTo ? TINT.markHot : TINT.mark);
@@ -844,6 +967,32 @@ export default class Margin extends View {
           .hover((s) => s.text_color(t.muted)).on_click((_e, cx) => { this.showResolved = !this.showResolved; cx.notify(); })
           .child(this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`)))))
       .child(div().absolute().top(0).left(gutterX).w(GUTTER).h(Math.max(y, bottom)).children(cards));
+  }
+
+  // A block with jump labels written over the first letters of its words,
+  // like the label was painted on; any selection being extended stays lit.
+  hintedBlock(b) {
+    const h = this.hints, here = h.list.filter((w) => w.start >= b.start && w.end <= b.end && w.label.startsWith(h.typed));
+    if (!here.length) return null;
+    let out = "", last = b.start, shift = [];
+    const marks = [];
+    for (const w of here) {
+      out += this.src.slice(last, w.start);
+      const tag = w.label.slice(h.typed.length).toUpperCase(), word = this.src.slice(w.start, w.end);
+      marks.push([out.length, out.length + tag.length]);
+      out += tag + word.slice(tag.length);
+      shift.push([w.end, out.length - (w.end - b.start)]);
+      last = w.end;
+    }
+    out += this.src.slice(last, b.end);
+    const at = (pos) => { let d = 0; for (const [p, x] of shift) if (pos >= p) d = x; return pos - b.start + d; };
+    let text = TextView.markdown(`hint-${b.start}`, out).raw_html(false);
+    if (this.sel && h.mode === "extend") {
+      const s = Math.max(this.sel.start, b.start), e = Math.min(this.sel.end, b.end);
+      if (e > s) text = text.highlight_range(at(s), at(e), TINT.pending);
+    }
+    for (const [s, e] of marks) text = text.highlight_range(s, e, TINT.hint);
+    return text;
   }
 
   measure(map, key, h, cx) {
