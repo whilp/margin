@@ -684,6 +684,10 @@ class Driver:
         if self.turn or self.sent or self.perms:
             self.note("Wait for the turn to end (esc interrupts it), then try again.")
             return
+        # The TUI keeps the mode the session has now ("Always" may have changed it),
+        # not the one Margin started with: otherwise Claude's screen opens in another mode.
+        if self.mode and self.mode in getattr(self.backend, "modes", ()) and hasattr(self.backend, "set_mode"):
+            self.backend.mode = self.mode
         argv = self.backend.tui(self.session)
         if not argv:
             self.note(f"{self.backend.name} has no screen of its own.")
