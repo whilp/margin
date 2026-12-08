@@ -60,5 +60,5 @@ def said(text):
     if m:
         cid, quote, reply, img, body = m.groups()
         quote = quote and re.sub(r"\\(.)", r"\1", quote)
-        return {"kind": "user", "text": body, "head": f"{cid} · {'reply' if reply else 'comment'}", "quote": quote or img}
+        return {"kind": "user", "text": body, "head": "reply" if reply else "comment", "comment": cid, "quote": quote or img}
     return {"kind": "user", "text": text}

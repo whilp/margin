@@ -263,7 +263,7 @@ class ClaudePartial(unittest.TestCase):
     def test_history_from_session_record(self):
         ev = Claude("/work", "p").replay(os.path.join(HERE, "fixtures", "claude-session.jsonl"))
         kinds = [e["kind"] for e in ev]
-        self.assertEqual(ev[0], {"kind": "user", "text": "fix this typo", "head": "c1 · comment", "quote": "teh mat"})
+        self.assertEqual(ev[0], {"kind": "user", "text": "fix this typo", "head": "comment", "comment": "c1", "quote": "teh mat"})
         self.assertNotIn("subagent noise", [e.get("text") for e in ev])
         self.assertIn("tool_done", kinds)
         self.assertEqual(next(e for e in ev if e["kind"] == "tool" and e["name"] == "Edit")["edit"]["pairs"], [("teh", "the")])

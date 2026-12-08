@@ -34,6 +34,11 @@ class Threads:
     def said(self, text, **more):
         return dict({"who": "agent", "agent": self.agent, "text": text, "at": margin.now()}, **more)
 
+    def quote(self, cid):
+        """Comment CID's passage, or None."""
+        d = self.read() if cid else None
+        return next((c.get("quote") for c in d["comments"] if c.get("id") == cid), None) if d else None
+
     def next_queued(self):
         d = self.read()
         return next((c for c in d["comments"] if c.get("status") == "queued" and c.get("ask")), None) if d else None

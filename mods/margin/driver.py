@@ -152,7 +152,7 @@ class Driver(Pane):
         return True
 
     def new_turn(self, tid, cid=None):
-        return {"id": tid, "comment": cid, "texts": [], "tools": {}, "edits": [], "count": 0, "started": time.time(), "activity": None, "out": 0}
+        return {"id": tid, "comment": cid, "about": cid and short(self.record.quote(cid)), "texts": [], "tools": {}, "edits": [], "count": 0, "started": time.time(), "activity": None, "out": 0}
 
     def begin(self, text=None, cid=None, ask=None, tid=None):
         """Sends one message as a new turn: TEXT typed by the person, or
@@ -170,7 +170,7 @@ class Driver(Pane):
         if not self.turn:
             self.turn = t
         if ask:
-            self.chat.you(*echo(ask))
+            self.chat.you(*echo(ask, self.record.quote(cid)))
         else:
             self.chat.you(text)
         return True
@@ -214,7 +214,8 @@ class Driver(Pane):
                 t["texts"].append(ev["text"])
             self.chat.agent(ev["text"])
         elif k == "user":                    # history: something the person said earlier
-            self.chat.you(ev["text"], ev.get("head"), ev.get("quote"))
+            quote = ev.get("quote") or (ev.get("comment") and self.record.quote(ev["comment"]))
+            self.chat.you(ev["text"], ev.get("head"), quote)
         elif k == "tool":
             edit = ev.get("edit")
             if t and edit:
@@ -473,7 +474,7 @@ class Driver(Pane):
         if not events:
             return
         for ev in events:
-            if ev["kind"] in ("user", "text", "tool", "tool_done"):
+            if ev["kind"] in ("user", "text", "tool", "tool_done", "notice"):
                 self.on(ev)
         self.chat.end_stream()
         self.chat.end_tools("No result")
@@ -565,15 +566,24 @@ class Driver(Pane):
                     pass
 
 
-def echo(ask):
-    """How the pane shows a comment it sends: (text, head, quote)."""
-    head = f"{ask.get('id', '')} · {'reply' if ask.get('kind') == 'reply' else 'comment'}"
+def short(quote, n=6):
+    """The first few words of a passage, to name its thread."""
+    ws = (quote or "").split()
+    return " ".join(ws[:n]) + ("…" if len(ws) > n else "") if ws else None
+
+
+def echo(ask, passage=None):
+    """How the pane shows a comment it sends: (text, head, quote). A reply
+    carries no quote, so PASSAGE (its thread's) stands in: the pane names a
+    thread by its words, never by its id."""
+    reply = ask.get("kind") == "reply"
+    head = "reply" if reply else "comment"
     img, quote = ask.get("image"), ask.get("quote")
     if img:
         quote = os.path.basename(img.get("path", "")) or "the image"
         if img.get("point"):
             quote += f", at {round(img['point']['x'] * 100)}% across, {round(img['point']['y'] * 100)}% down"
-    return ask.get("text", ""), head, None if ask.get("kind") == "reply" else quote
+    return ask.get("text", ""), head, passage if reply else quote
 
 
 class Stop(Exception):

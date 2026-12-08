@@ -249,7 +249,9 @@ class Claude(Process):
                         words = content if isinstance(content, str) else " ".join(
                             b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
                         words = words.strip()
-                        if words and not words.startswith("<"):
+                        if words.startswith("[Request interrupted"):
+                            out.append({"kind": "notice", "text": "Interrupted."})
+                        elif words and not words.startswith("<"):
                             out.append(said(words))
                         if isinstance(content, str):
                             continue

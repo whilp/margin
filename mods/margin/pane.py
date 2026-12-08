@@ -233,7 +233,7 @@ class Pane:
         t, p = self.turn, self.perm_focus()
         if t and not p:
             spin = SPIN[int(time.time() * 6) % len(SPIN)]
-            what = t["activity"] or ("Answering " + t["comment"] if t["comment"] else "Working")
+            what = t["activity"] or (f"Answering “{t['about']}”" if t.get("about") else "Working")
             bits = [elapsed(time.time() - t["started"])]
             if t["out"] >= 20:
                 bits.append(f"↓ {t['out'] / 1000:.1f}k tokens" if t["out"] >= 1000 else f"↓ {t['out']} tokens")

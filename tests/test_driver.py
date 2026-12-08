@@ -126,7 +126,7 @@ class ClaudeTurns(unittest.TestCase):
         ask = {"kind": "comment", "doc": "d.md", "id": "c3", "line": 2, "quote": 'He said "no": done \\ ok', "text": "why?\n- this\n- that"}
         msg = render(ask)
         self.assertTrue(msg.endswith(": why?\n- this\n- that"))
-        self.assertEqual(said(msg), {"kind": "user", "text": "why?\n- this\n- that", "head": "c3 · comment", "quote": 'He said "no": done \\ ok'})
+        self.assertEqual(said(msg), {"kind": "user", "text": "why?\n- this\n- that", "head": "comment", "comment": "c3", "quote": 'He said "no": done \\ ok'})
 
     def test_result_names_the_echoed_turn(self):
         self.c.send({"turn": "T1", "text": "hi"})
