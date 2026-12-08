@@ -146,7 +146,7 @@ export default class Margin extends View {
     this.hoverChanged = null;   // the thread whose "Changed N passages" is under the mouse
     this.editing = false;
     this.showResolved = false;
-    this.bh = []; this.rh = {}; this.ch = {}; this.expanded = new Set(); this.more = new Set();
+    this.bh = []; this.bhKey = []; this.rh = {}; this.ch = {}; this.expanded = new Set(); this.more = new Set();
     this.full = {};                // a long answer's whole height, measured even while folded
     this.cardTop = {};             // where each card sat in the last frame
     this.images = new Map();       // absolute path -> { file, w, h } copied where Herdr can draw it
@@ -196,6 +196,9 @@ export default class Margin extends View {
     this.watch(cx);
     this.watchDriver(cx);
     cx.timer.every(600, (cx) => this.tick(cx));
+    // The doc draws only the blocks near the view: when scrolling (wheel,
+    // scrollbar, a jump) nears the edge of what was drawn, draw again.
+    cx.timer.every(100, (cx) => this.checkWindow(cx));
     cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); this.command(c, cx); cx.notify(); } });
   }
 
@@ -237,11 +240,14 @@ export default class Margin extends View {
     this.src = src;
     this.blocks = splitBlocks(src);
     // Heights by block text, so text added above doesn't make every block
-    // below wrong for a frame (cards jump); new blocks are measured.
-    const was = new Map(old.map((b, i) => [b.text, [this.bh[i], this.rh[i]]]));
-    const bh = [], rh = {};
-    this.blocks.forEach((b, i) => { const w = was.get(b.text); if (w) { bh[i] = w[0]; if (w[1]) rh[i] = w[1]; } });
-    this.bh = bh; this.rh = rh;
+    // below wrong for a frame (cards jump), and blocks off screen keep
+    // their room without being drawn; new blocks are measured.
+    this.blocks.forEach((b, i) => { b.hkey = `${i === 0}|${b.text}`; });
+    const was = new Map(old.map((b, i) => [b.text, this.rh[i]]));
+    const rh = {};
+    this.blocks.forEach((b, i) => { const w = was.get(b.text); if (w) rh[i] = w; });
+    this.rh = rh;
+    this.keepHeights(old);
     // An image the document named before it existed gets another look.
     for (const [k, it] of this.images) if (it.missing) this.images.delete(k);
     // Each table gets its own sideways scroll; handles are made here, not in render.
@@ -985,7 +991,13 @@ export default class Margin extends View {
 
   // The block holding source offset POS (the blank line after a block counts as it), or -1.
   // The block holding POS; the last one past the end (-1 only with no blocks).
-  blockAt(pos) { const i = this.blocks.findIndex((b) => pos < b.end + 1); return i < 0 ? this.blocks.length - 1 : i; }
+  // The first block whose end (+1) is past pos; blocks are in order, so halve.
+  blockAt(pos) {
+    const bs = this.blocks;
+    let lo = 0, hi = bs.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (pos < bs[m].end + 1) hi = m; else lo = m + 1; }
+    return lo < bs.length ? lo : bs.length - 1;
+  }
 
   // The cursor's whole block, from its first sentence to its last.
   selectBlock() { const b = this.blocks[this.cursor], s = sentences(b); this.setSel(s[0]?.start ?? b.start, s.at(-1)?.end ?? b.end); }
@@ -1588,13 +1600,24 @@ export default class Margin extends View {
   }
 
   docView(t) {
+    this._newest = undefined;
     const zoom = herdrZoom();
     const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
     const tinted = live.filter((c) => c.id === this.hover || c.id === this.replyTo || !this.folded(c));
     // Folded sections take no room; their threads wait on the folded heading.
     const { keys, by } = this.foldInfo();
-    by.forEach((h, i) => { if (h >= 0) this.bh[i] = 0; });
+    by.forEach((h, i) => { if (h >= 0) { this.bh[i] = 0; this.bhKey[i] = undefined; } });
     const shown = live.filter((c) => by[this.blockAt(c.start)] < 0);
+    const win = (this.win = this.window());
+    const tops0 = this.tops();
+    const pin = new Set([this.cursor]);
+    if (this.sel) for (let k = this.blockAt(this.sel.start), e = this.blockAt(this.sel.end); k <= e; k++) pin.add(k);
+    // A jump (G, n, a thread) lands around the keyboard's block before the
+    // scroll shows where it went, so a screen each side of it is drawn too.
+    const cy = tops0[this.cursor] ?? 0, cb = cy + (this.bh[this.cursor] ?? 0);
+    const inside = (i, lo, hi) => tops0[i] + (this.bh[i] ?? 0) >= lo && tops0[i] <= hi;
+    const near = (i) => !win || pin.has(i) || !this.measured(i) || inside(i, win.lo, win.hi) || inside(i, cy - win.vh, cb + win.vh);
+    this.drawn = 0;
     // The gutter: each card beside its passage, pushed down past the one above.
     const tops = []; let y = 0;
     for (let i = 0; i < this.blocks.length; i++) { tops.push(y + TOP); y += this.bh[i] ?? 0; }
@@ -1634,6 +1657,8 @@ export default class Margin extends View {
     }
     const rows = this.blocks.map((b, i) => {
       if (by[i] >= 0) return null;
+      if (!near(i)) return { spacer: this.bh[i] };
+      this.drawn++;
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
       if (b.table && !this.hints) return this.tableRow(b, i, b.table, t, tinted, live, !pos.some((p, k) => p < tops[i] + (this.bh[i] ?? 0) && p + h(items[k]) > tops[i]));
@@ -1648,14 +1673,16 @@ export default class Margin extends View {
     });
     const cards = items.map((it, i) => {
       const top = pos[i];
+      // Cards far from the view keep their measured room and aren't drawn.
+      if (win && this.ch[it.key] !== undefined && i !== focus && it.key !== this.hover && (top + h(it) < win.lo || top > win.hi)) return null;
       return div().id(`slot-${it.key}`).absolute().top(top).left(0).w(GUTTER)
         .on_size_change((size, cx) => this.measure(this.ch, it.key, size.height / zoom, cx)).child(it.el());
-    });
+    }).filter(Boolean);
     const W = this.docW ?? 1000, contentW = Math.min(W - 2 * PAD, MEASURE + GUTTER + GAP);
     const gutterX = (W - contentW) / 2 + contentW - GUTTER;
     const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(PAD)
       .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + GAP).gap(GAP).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
-    const docRows = rows.map((r, i) => !r ? row(`row-${i}`, div().flex_1().h(0)) : row(`row-${i}`, div().id(`bd-${i}`).relative().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
+    const docRows = rows.map((r, i) => !r ? row(`row-${i}`, div().flex_1().h(0)) : r.spacer !== undefined ? div().h(r.spacer + (i === 0 ? TOP : 0)) : row(`row-${i}`, div().id(`bd-${i}`).relative().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
       // The keyboard's block: a faint wash behind it, not a bar beside it.
       .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface))
       // A click puts the keyboard's block where you clicked, so ⌘V, a drop or e acts there.
@@ -1664,9 +1691,11 @@ export default class Margin extends View {
         .child(this.foldMark(i, t)))
       .child(r))
       .when(i === 0, (el) => el.pt(TOP)));
+    this._newest = undefined;
     return div().id("doc").relative().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
+      .on_scroll_wheel((_e, cx) => cx.timer.after(0, (cx) => this.checkWindow(cx)))
       .text_size(17).text_color(tintsOf(t).text)
-      .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.docW ?? 0) - w) > 0.5) { this.docW = w; cx.notify(); } })
+      .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.docW ?? 0) - w) > 0.5) { this.docW = w; this.resizedAt = Date.now(); cx.notify(); } })
       .children(docRows)
       .child(row("tail", div().flex_1().max_w(MEASURE).pb(Math.max(160, bottom - y + 40))))
       .child(div().absolute().top(0).left(gutterX).w(GUTTER).h(Math.max(y, bottom)).children(cards));
@@ -1787,7 +1816,45 @@ export default class Margin extends View {
   }
 
   measure(map, key, h, cx) {
+    if (map === this.bh) this.bhKey[key] = this.blockKey(key);
     if (Math.abs((map[key] ?? -1) - h) > 0.5) { map[key] = h; cx.notify(); }
+  }
+
+  // ------------------------------------------------------------ windowing
+
+  // A block's measured height holds while its text and its place at the
+  // top stay the same; a new width draws every block again (window()).
+  blockKey(i) { return this.blocks[i]?.hkey; }
+  measured(i) { return this.bhKey[i] === this.blockKey(i); }
+
+  // After an edit the blocks shift: carry each height over by its text,
+  // so the blocks off screen keep their room without being drawn again.
+  keepHeights(old) {
+    const by = new Map();
+    old.forEach((b, i) => { if (this.bhKey[i] !== undefined) by.set(this.bhKey[i], this.bh[i]); });
+    this.bh = []; this.bhKey = [];
+    this.blocks.forEach((_b, i) => { const k = this.blockKey(i); if (by.has(k)) { this.bh[i] = by.get(k); this.bhKey[i] = k; } });
+  }
+
+  // The part of the doc to draw: a screen above and below the view, plus
+  // the keyboard's block and the selection, wherever they are.
+  window() {
+    const vh = this.scroll.viewport_size().height, off = this.scroll.offset().y;
+    // Just after the width changed every block is drawn, so all re-measure.
+    if (!vh || Date.now() - (this.resizedAt ?? 0) < 400) return null;
+    return { lo: off - vh, hi: off + 2 * vh, off, vh, at: Date.now() };
+  }
+
+  checkWindow(cx) {
+    const w = this.win;
+    if (this.editing) return;
+    if (!w) { if (this.scroll.viewport_size().height && Date.now() - (this.resizedAt ?? 0) >= 400) cx.notify(); return; }
+    const vh = this.scroll.viewport_size().height, off = this.scroll.offset().y;
+    // A new width (its notify can land inside the frame and be dropped):
+    // draw every block so all re-measure.
+    if ((this.resizedAt ?? 0) >= w.at) { cx.notify(); return; }
+    // Redraw once the view has moved half a screen from where it was drawn.
+    if (Math.abs(off - w.off) > w.vh / 2 || Math.abs(vh - w.vh) > 1) cx.notify();
   }
 
   composer(t) {
@@ -1836,8 +1903,9 @@ export default class Margin extends View {
     if (this.open === c.id || this.replyTo === c.id) return false;
     if (["draft", "queued", "sent", "interrupted", "error"].includes(c.status) || unanswered(c)) return false;
     if ((this.sel && this.composing) || this.replyTo || this.open) return true;
-    const newest = this.data.comments.filter((x) => x.status === "answered").sort((p, q) => (q.thread.at(-1)?.at ?? 0) - (p.thread.at(-1)?.at ?? 0))[0];
-    return newest?.id !== c.id || c.status === "resolved";
+    // Worked out once a frame (docView clears it), not once a card.
+    this._newest ??= this.data.comments.filter((x) => x.status === "answered").sort((p, q) => (q.thread.at(-1)?.at ?? 0) - (p.thread.at(-1)?.at ?? 0))[0] ?? null;
+    return this._newest?.id !== c.id || c.status === "resolved";
   }
 
   // The number on a thread's pin, matching the image's pins.
