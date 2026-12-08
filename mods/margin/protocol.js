@@ -135,13 +135,14 @@ export function resend(data, id) {
 // Resolves or reopens a thread. Returns the turn to stop: the agent's turn
 // on it, when it is being answered and carries no other thread (a batch
 // goes on for the rest). Reopening brings back an interrupted or failed
-// status (and its Resend). A draft is discarded, never resolved.
+// status (and its Resend), or sent while its turn still runs (the driver
+// writes how that turn ended to was). A draft is discarded, never resolved.
 export function setResolved(data, id, resolved) {
   const c = data.comments.find((x) => x.id === id);
   if (!c || c.status === "draft") return null;
   const stop = resolved && c.status === "sent" && batchOf(data, c).length === 1 ? c.turn : null;
   if (resolved) {
-    if (c.status === "interrupted" || c.status === "error") c.was = c.status;
+    if (["interrupted", "error", "sent"].includes(c.status)) c.was = c.status;
     c.status = "resolved"; delete c.ask;
   } else if (c.status === "resolved") {
     c.status = c.was ?? "answered"; delete c.was;

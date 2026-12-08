@@ -242,6 +242,8 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("resend: only an ended turn", resend(d, "c1"), false);
   c.status = "sent"; c.turn = "t3";
   eq("resolve: stops the turn answering it", setResolved(d, "c1", true), "t3");
+  eq("reopen while its turn runs: sent again, so the turn's end still lands", [c.was, setResolved(d, "c1", false), c.status], ["sent", null, "sent"]);
+  setResolved(d, "c1", true);
   Object.assign(c, { status: "interrupted" });
   setResolved(d, "c1", true);
   eq("reopen: brings back interrupted (and so Resend)", [setResolved(d, "c1", false), c.status], [null, "interrupted"]);

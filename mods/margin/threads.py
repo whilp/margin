@@ -77,9 +77,11 @@ class Threads:
         return [c["id"] for c in d["comments"] if c.get("turn") == turn] if d else []
 
     def in_flight(self):
-        """Comments marked sent: after a crash, still waiting on an answer."""
+        """Comments marked sent (or resolved while sent): after a crash,
+        still waiting on an answer."""
         d = self.read()
-        return [c for c in d["comments"] if c.get("status") == "sent"] if d else []
+        return [c for c in d["comments"] if c.get("status") == "sent" or
+                (c.get("status") == "resolved" and c.get("was") == "sent")] if d else []
 
     def take(self, cs, turn, backend=None):
         """Marks queued comments CS (one, or a batch) sent as TURN to
@@ -217,9 +219,8 @@ def apply_sync(d, ev, agent, doc):
         changed = add_message(c, ev["message"], agent) if ev.get("message") else False
         if c.get("status") == "resolved":
             return changed
-        if c.get("status") in ("interrupted", "error"):
-            c["was"] = c["status"]          # as the mod's resolve keeps it, for a reopen
-        c["status"] = "resolved"
+        margin.resolve_comment(c)
+        c.pop("ask", None)
         return True
     if k == "reopen":
         if c.get("status") != "resolved":

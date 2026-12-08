@@ -128,6 +128,15 @@ class AgentReplies(unittest.TestCase):
         self.assertEqual(got, {"c1": ("sent", 0), "c2": ("resolved", 1)})
 
 
+    def test_an_agent_resolve_keeps_resend_for_a_reopen(self):
+        d = tempfile.mkdtemp()
+        doc = os.path.join(d, "doc.md")
+        open(doc, "w").write("text\n")
+        json.dump({"comments": [{"id": "c1", "quote": "text", "status": "interrupted", "thread": []}]}, open(margin.sidecar(doc), "w"))
+        self.assertEqual(margin.main(["resolve", doc, "c1"]), 0)
+        c = json.load(open(margin.sidecar(doc)))["comments"][0]
+        self.assertEqual((c["status"], c["was"]), ("resolved", "interrupted"))
+
 class Images(unittest.TestCase):
     def test_no_clipboard_reader_is_not_an_empty_clipboard(self):
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}

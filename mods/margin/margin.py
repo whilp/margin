@@ -336,6 +336,14 @@ def anchor(src, quote):
     return u16(src[:at]), u16(src[:at]) + u16(quote)
 
 
+def resolve_comment(c):
+    """Comment C resolved, as the mod resolves it: an interrupted or failed
+    status is kept in was, so a reopen brings back its Resend."""
+    if c.get("status") in ("interrupted", "error"):
+        c["was"] = c["status"]
+    c["status"] = "resolved"
+
+
 def next_id(data):
     return "c" + str(1 + max([int(c["id"][1:]) for c in data["comments"] if c["id"][1:].isdigit()] or [0]))
 
@@ -373,7 +381,7 @@ def command(doc, argv, name=None):
                 return False
             if len(rest) == 2:
                 c.setdefault("thread", []).append(said(rest[1], name))
-            c["status"] = "resolved"
+            resolve_comment(c)
             return c["id"]
         done = update(doc, resolve)
         return (f"resolved {done}" if done else f"{rest[0]} stays open: your final message answers it and the person "
