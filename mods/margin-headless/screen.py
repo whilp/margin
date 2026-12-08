@@ -1,133 +1,298 @@
-"""The terminal side of Margin's pane: a scrolling conversation with a live
-area at the bottom (status, the input line, a footer), the way Claude Code's
-own TUI looks. Plain ANSI; colours are the terminal's 16, so the theme
-(Pierre dark colorblind) decides what they look like. No backend in here.
+"""The terminal side of Margin's pane: a full-screen chat with an agent.
+
+The pane owns its screen (the terminal's alternate screen). The conversation
+is a list of blocks (what you said, the agent's answers, tool calls, notes);
+each block lays itself out for the current width, so a resize redraws
+everything correctly and a tool call can fold and unfold. Below the
+conversation sits a live area: the turn's status, a permission prompt, the
+input editor and a footer. Each frame is compared row by row with the last
+one, and only changed rows are written, inside a synchronized update, so
+streaming text does not flicker.
+
+Plain ANSI; colours are the terminal's 16, so the theme (Pierre dark
+colorblind) decides what they look like. Nothing in here knows which agent
+is on the other side.
 """
+import functools
 import os
 import re
 import sys
+import time
 import unicodedata
 
 ESC = "\x1b"
-ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
-RESET, BOLD, DIM, ITALIC = "\x1b[0m", "\x1b[1m", "\x1b[2m", "\x1b[3m"
+ANSI = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+RESET, BOLD, DIM, ITALIC, STRIKE = "\x1b[0m", "\x1b[1m", "\x1b[2m", "\x1b[3m", "\x1b[9m"
 ACCENT, CODE, MINUS, PLUS, WARN, GREY = "\x1b[34m", "\x1b[36m", "\x1b[31m", "\x1b[32m", "\x1b[33m", "\x1b[90m"
-SPIN = "✢✳✶✻✽✻✶✳"
+FG = "\x1b[39m"
+SPIN = "·✢✳✶✻✽✻✶✳✢"
+
+
+# ------------------------------------------------------------------ width
+
+@functools.lru_cache(maxsize=4096)
+def chw(ch):
+    """Cells one character takes: 0 for marks and joiners, 2 for wide
+    (East Asian wide/full and emoji), else 1."""
+    o = ord(ch)
+    if o < 32 or 0x7f <= o < 0xa0:
+        return 0
+    if o in (0x200b, 0x200c, 0x200d, 0x2060, 0xfe0e, 0xfe0f) or unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+        return 0
+    if unicodedata.east_asian_width(ch) in "WF":
+        return 2
+    if 0x1f300 <= o <= 0x1faff or 0x2600 <= o <= 0x27bf and unicodedata.east_asian_width(ch) == "W":
+        return 2
+    return 1
 
 
 def cells(s):
-    """Display width of S, ignoring escapes; wide characters take two."""
-    n = 0
-    for ch in ANSI.sub("", s):
-        if unicodedata.combining(ch) or ch in "​️":
-            continue
-        n += 2 if unicodedata.east_asian_width(ch) in "WF" else 1
-    return n
+    """Display width of S, ignoring escapes."""
+    s = ANSI.sub("", s)
+    if s.isascii():
+        return sum(1 for c in s if c >= " " and c != "\x7f")
+    return sum(chw(c) for c in s)
+
+
+def split_cells(s, n):
+    """S split into a head at most N cells wide (at least one character) and the rest."""
+    w = 0
+    for i, ch in enumerate(s):
+        cw = chw(ch)
+        if w + cw > n and i:
+            return s[:i], s[i:]
+        w += cw
+    return s, ""
+
+
+TOK = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[ \t]+|[^ \t\x1b]+|\x1b")
+
+
+def _style(style, esc):
+    """The SGR state after ESC, so a wrapped line can start styled."""
+    if not esc.endswith("m") or not esc.startswith("\x1b["):
+        return style
+    return "" if esc in (RESET, "\x1b[m") else style + esc
 
 
 def wrap(line, width, indent=""):
-    """Wraps a styled line at word boundaries to WIDTH cells; continuation
-    lines start with INDENT. Escapes carry no width and are never split."""
+    """Wraps a styled line at spaces to WIDTH cells; continuation lines start
+    with INDENT and the style in force. Words wider than a line are split by
+    cells, never by characters, so wide characters never overflow."""
+    iw = cells(indent)
+    width = max(width, iw + 2)
     if cells(line) <= width:
         return [line]
-    out, cur, cur_w = [], "", 0
-    for tok in re.findall(r"\x1b\[[0-9;?]*[A-Za-z]|\s+|[^\s\x1b]+", line):
-        w = 0 if tok.startswith(ESC) else cells(tok)
+    out, cur, w, style = [], "", 0, ""
+    for tok in TOK.findall(line):
         if tok.startswith(ESC):
             cur += tok
+            style = _style(style, tok)
             continue
-        if cur_w + w > width and cur_w > cells(indent):
-            if tok.isspace():
-                out.append(cur); cur, cur_w = indent, cells(indent)
-                continue
-            out.append(cur.rstrip()); cur, cur_w = indent, cells(indent)
-        while w > width - cells(indent) and not tok.isspace():
-            room = width - cur_w
-            out.append(cur + tok[:room]); tok = tok[room:]; w = cells(tok); cur, cur_w = indent, cells(indent)
-        cur += tok; cur_w += w
+        tw = cells(tok)
+        if tok.isspace():
+            if w + tw > width:
+                out.append(cur)
+                cur, w = indent + style, iw
+            elif w > iw or not out:
+                cur += tok
+                w += tw
+            continue
+        if w + tw > width and w > (iw if out else 0):
+            out.append(_rstrip(cur))
+            cur, w = indent + style, iw
+        while w + tw > width:
+            head, tok = split_cells(tok, width - w)
+            out.append(cur + head)
+            cur, w, tw = indent + style, iw, cells(tok)
+        cur += tok
+        w += tw
     out.append(cur)
     return out
 
 
+def _rstrip(s):
+    m = re.search(r"[ \t]+((?:\x1b\[[0-9;]*m)*)$", s)
+    return s[:m.start()] + m.group(1) if m else s
+
+
+def clip(s, width, more="…"):
+    """S cut to WIDTH cells, escapes kept, with MORE at the end when cut."""
+    if cells(s) <= width:
+        return s
+    room, out, w = width - cells(more), "", 0
+    for tok in TOK.findall(s):
+        if tok.startswith(ESC):
+            out += tok
+            continue
+        for ch in tok:
+            cw = chw(ch)
+            if w + cw > room:
+                return out + more + RESET
+            out += ch
+            w += cw
+    return out
+
+
+CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?|[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def plain(s):
+    """Text from outside (the agent, a tool's output) made safe to draw:
+    no escapes or control characters, tabs as spaces, \r\n as \n."""
+    s = str(s).replace("\r\n", "\n").replace("\r", "\n")
+    return CONTROL.sub("", s).expandtabs(4)
+
+
+def pad(s, width):
+    return s + " " * max(0, width - cells(s))
+
+
+# ------------------------------------------------------------------ markdown
+
 def inline(s):
-    """**bold**, *italic*, `code` and [links](url) for one line of Markdown."""
-    s = re.sub(r"`([^`]+)`", lambda m: f"{CODE}{m.group(1)}\x1b[39m", s)
+    """**bold**, *italic*, ~~strike~~, `code` and [links](url) for one line."""
+    codes = []
+
+    def keep(m):
+        codes.append(f"{CODE}{m.group(1)}{FG}")
+        return f"\x00{len(codes) - 1}\x00"
+    s = re.sub(r"`([^`]+)`", keep, s)
     s = re.sub(r"\*\*(.+?)\*\*|__(.+?)__", lambda m: f"{BOLD}{m.group(1) or m.group(2)}\x1b[22m", s)
-    s = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?!\w)|(?<!\w)_(?!\s)(.+?)(?<!\s)_(?!\w)", lambda m: f"{ITALIC}{m.group(1) or m.group(2)}\x1b[23m", s)
-    s = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)", lambda m: f"{m.group(1)} {GREY}({m.group(2)})\x1b[39m", s)
-    return s
+    s = re.sub(r"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])|(?<!\w)_(?![\s_])(.+?)(?<![\s_])_(?!\w)",
+               lambda m: f"{ITALIC}{m.group(1) or m.group(2)}\x1b[23m", s)
+    s = re.sub(r"~~(.+?)~~", lambda m: f"{STRIKE}{m.group(1)}\x1b[29m", s)
+    s = re.sub(r"\[([^\]]+)\]\(([^)\s]+)\)",
+               lambda m: m.group(1) if m.group(1) == m.group(2) else f"{m.group(1)} {GREY}({m.group(2)}){FG}", s)
+    return re.sub(r"\x00(\d+)\x00", lambda m: codes[int(m.group(1))], s)
 
 
-def markdown(text, width, lead="● ", lead_style=""):
-    """Assistant text as Claude Code shows it: a dot, then the text hanging
-    two cells in, with light Markdown."""
-    out, fence = [], None
-    pad = " " * cells(lead)
-    for raw in text.split("\n"):
-        f = re.match(r"\s*(```|~~~)", raw)
-        if f:
-            fence = None if fence else f.group(1)
-            continue
+TABLE_RULE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
+
+
+def _cells_of(row):
+    row = row.strip()
+    if row.startswith("|"):
+        row = row[1:]
+    if row.endswith("|"):
+        row = row[:-1]
+    return [c.strip() for c in re.split(r"(?<!\\)\|", row)]
+
+
+def table(rows, width):
+    head, body = _cells_of(rows[0]), [_cells_of(r) for r in rows[2:]]
+    n = len(head)
+    body = [(r + [""] * n)[:n] for r in body]
+    styled = [[inline(c) for c in head]] + [[inline(c) for c in r] for r in body]
+    ws = [max(cells(r[i]) for r in styled) for i in range(n)]
+    if sum(ws) + 3 * (n - 1) <= width:
+        out = [" │ ".join(f"{BOLD}{pad(c, ws[i])}{RESET}" for i, c in enumerate(styled[0])),
+               f"{GREY}" + "─┼─".join("─" * w for w in ws) + RESET]
+        out += [" │ ".join(pad(c, ws[i]) for i, c in enumerate(r)).rstrip() for r in styled[1:]]
+        return [l.replace(" │ ", f" {GREY}│{RESET} ") for l in out]
+    # Too wide: one record per row, "header: value" wrapped.
+    out = []
+    for r in styled[1:]:
+        for i, c in enumerate(r):
+            out += wrap(f"{GREY}{ANSI.sub('', styled[0][i])}:{RESET} {c}", width, "  ")
+        out.append("")
+    return out[:-1]
+
+
+def markdown(text, width):
+    """Markdown as styled lines WIDTH cells wide: headings, lists, quotes,
+    fenced code, tables, rules and inline styles. An unclosed fence (the
+    text is still streaming) is drawn as code."""
+    out, fence, raw = [], None, text.split("\n")
+    i = 0
+    while i < len(raw):
+        line = raw[i]
+        i += 1
+        f = re.match(r"\s*(```+|~~~+)\s*(\S*)", line)
         if fence:
-            body = [f"{CODE}{raw}{RESET}"] if cells(raw) <= width - 4 else [f"{CODE}{x}{RESET}" for x in wrap(raw, width - 4)]
-            out += [f"{GREY}│{RESET} {b}" for b in body]
+            if f and f.group(1).startswith(fence):
+                fence = None
+                continue
+            body = wrap(line.expandtabs(4), width - 2) if line else [""]
+            out += [f"{GREY}│{RESET} {CODE}{b}{RESET}" for b in body]
             continue
-        h = re.match(r"(#{1,6})\s+(.*)", raw)
-        q = re.match(r"\s*>\s?(.*)", raw)
-        item = re.match(r"(\s*)([-*+]|\d+[.)])\s+(.*)", raw)
+        if f:
+            fence = f.group(1)
+            continue
+        if "|" in line and i < len(raw) and TABLE_RULE.match(raw[i]):
+            rows = [line, raw[i]]
+            i += 1
+            while i < len(raw) and "|" in raw[i] and raw[i].strip():
+                rows.append(raw[i])
+                i += 1
+            out += table(rows, width)
+            continue
+        h = re.match(r"(#{1,6})\s+(.*?)\s*#*\s*$", line)
+        q = re.match(r"\s*>\s?(.*)", line)
+        item = re.match(r"(\s*)([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?(.*)", line)
         if h:
-            lines = wrap(f"{BOLD}{inline(h.group(2))}{RESET}", width)
+            style = BOLD + (ACCENT if len(h.group(1)) == 1 else "")
+            out += wrap(f"{style}{inline(h.group(2))}{RESET}", width)
         elif q:
-            lines = [f"{GREY}▎ {ITALIC}{x}{RESET}" for x in wrap(inline(q.group(1)), width - 2)]
+            out += [f"{GREY}▎{RESET} {ITALIC}{x}{RESET}" for x in wrap(inline(q.group(1)), width - 2)]
+        elif re.match(r"\s*([-*_])(\s*\1){2,}\s*$", line):
+            out.append(f"{GREY}{'─' * min(width, 40)}{RESET}")
         elif item:
-            ind, mark = item.group(1), item.group(2)
-            mark = "•" if mark in "-*+" else mark
+            ind, mark, box = item.group(1).replace("\t", "  "), item.group(2), item.group(3)
+            mark = ("•", "◦", "▪")[min(len(ind) // 2, 2)] if mark in "-*+" else mark
+            if box:
+                mark = f"{PLUS}✓{RESET}" if "x" in box.lower() else "☐"
             hang = ind + " " * (cells(mark) + 1)
-            lines = wrap(f"{ind}{mark} {inline(item.group(3))}", width, hang)
-        elif re.match(r"\s*([-*_])(\s*\1){2,}\s*$", raw):
-            lines = [f"{GREY}{'─' * min(width, 40)}{RESET}"]
+            out += wrap(f"{ind}{GREY if mark in '•◦▪' else ''}{mark}{RESET} {inline(item.group(4))}", width, hang)
+        elif not line.strip():
+            if out and out[-1] != "":
+                out.append("")
         else:
-            lines = wrap(inline(raw), width)
-        out += lines
+            lead = re.match(r"\s*", line).group(0)
+            out += wrap(inline(line), width, lead)
     while out and not ANSI.sub("", out[-1]).strip():
         out.pop()
-    return [(f"{lead_style}{lead}{RESET}" if i == 0 else pad) + l + RESET for i, l in enumerate(out)] or [lead_style + lead + RESET]
+    return out
 
 
-def diff(pairs, width, limit=14, whole=False):
+def diff(pairs, width, limit=None, whole=False):
     """A compact diff of an edit: removed lines in the theme's red, added in
-    its green (Pierre colorblind: orange and blue)."""
-    out = []
+    its green (Pierre colorblind: orange and blue). LIMIT rows at most."""
+    rows = []
     for old, new in pairs:
         if whole:
-            body = new.split("\n")
-            out += [f"{PLUS}+ {x}{RESET}" for x in body[:limit]]
-            if len(body) > limit:
-                out.append(f"{GREY}  … {len(body) - limit} more lines{RESET}")
+            rows += [(PLUS, "+", x) for x in new.split("\n")]
             continue
         o, n = old.split("\n"), new.split("\n")
-        # Trim the lines both sides share so the change is what shows.
-        while len(o) > 1 and len(n) > 1 and o[0] == n[0]:
+        while len(o) > 1 and len(n) > 1 and o[0] == n[0]:          # what both share is not the change
             o.pop(0); n.pop(0)
         while len(o) > 1 and len(n) > 1 and o[-1] == n[-1]:
             o.pop(); n.pop()
-        rows = [f"{MINUS}- {x}{RESET}" for x in o if old] + [f"{PLUS}+ {x}{RESET}" for x in n if new]
-        if len(rows) > limit:
-            rows = rows[:limit] + [f"{GREY}  … {len(rows) - limit} more lines{RESET}"]
-        out += rows
-    return [l if cells(l) <= width else ANSI.sub("", l)[:width - 1] + "…" for l in out]
+        rows += [(MINUS, "-", x) for x in o if old] + [(PLUS, "+", x) for x in n if new]
+    out = [clip(f"{c}{s} {x.expandtabs(4)}{RESET}", width) for c, s, x in rows[:limit]]
+    if limit is not None and len(rows) > limit:
+        out.append(f"{GREY}… {len(rows) - limit} more lines{RESET}")
+    return out
+
+
+def diff_stat(pairs, whole=False):
+    plus = sum(len(n.split("\n")) for _, n in pairs if n)
+    minus = 0 if whole else sum(len(o.split("\n")) for o, _ in pairs if o)
+    return plus, minus
 
 
 # ------------------------------------------------------------------ input
 
 class Editor:
-    """A readline-style multi-line input: ⏎ sends, ctrl-j / alt-⏎ / a
-    trailing backslash make a newline; history with ↑ ↓; emacs keys."""
+    """A readline-style multi-line input: ⏎ sends; ctrl-j, alt-⏎, ⇧⏎ or a
+    trailing backslash make a newline; ↑ ↓ move between lines and then
+    through history; emacs keys with a kill ring (ctrl-y) and undo (ctrl-_)."""
 
     def __init__(self, history_file=None):
         self.text, self.pos = "", 0
         self.history, self.hpos, self.saved = [], 0, ""
         self.hfile = history_file
+        self.killed, self.undos, self.last = "", [], None
         if history_file:
             try:
                 with open(history_file, encoding="utf-8") as f:
@@ -136,8 +301,21 @@ class Editor:
                 pass
         self.hpos = len(self.history)
 
-    def insert(self, s):
-        s = s.replace("\r\n", "\n").replace("\r", "\n")
+    def set(self, text, pos=None):
+        self.text, self.pos = text, len(text) if pos is None else pos
+
+    def snapshot(self, kind):
+        """Remembers the draft before an edit; a run of typing is one undo."""
+        if kind != self.last or kind not in ("type", "delete"):
+            self.undos = (self.undos + [(self.text, self.pos)])[-200:]
+        self.last = kind
+
+    def insert(self, s, kind="type"):
+        s = s.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
+        s = "".join(c for c in s if c == "\n" or c >= " ")
+        if not s:
+            return
+        self.snapshot("paste" if len(s) > 1 else kind)
         self.text = self.text[:self.pos] + s + self.text[self.pos:]
         self.pos += len(s)
 
@@ -154,7 +332,7 @@ class Editor:
 
     def take(self):
         t = self.text
-        self.text, self.pos = "", 0
+        self.text, self.pos, self.undos, self.last = "", 0, [], None
         self.remember(t)
         return t
 
@@ -182,7 +360,8 @@ class Editor:
             self.saved = self.text
         self.hpos = max(0, min(len(self.history), self.hpos + d))
         self.text = self.saved if self.hpos == len(self.history) else self.history[self.hpos]
-        self.pos = len(self.text)
+        self.pos = len(self.text) if d < 0 else min(len(self.text), self.text.find("\n") % (len(self.text) + 1))
+        self.last = None
 
     def word(self, d):
         t, p = self.text, self.pos
@@ -198,20 +377,32 @@ class Editor:
                 p += 1
         return p
 
+    def cut(self, a, b):
+        if a == b:
+            return
+        self.snapshot("kill")
+        self.killed = self.text[a:b]
+        self.text = self.text[:a] + self.text[b:]
+        self.pos = a
+
     def key(self, k):
         """Edits for one key name; returns "submit" on ⏎, else None."""
         a, b = self.line_bounds()
         if k == "enter":
             if self.text[:self.pos].endswith("\\"):
-                self.text = self.text[:self.pos - 1] + self.text[self.pos:]; self.pos -= 1
+                self.text = self.text[:self.pos - 1] + self.text[self.pos:]
+                self.pos -= 1
                 self.insert("\n")
                 return None
             return "submit"
         if k in ("ctrl-j", "alt-enter", "shift-enter"):
-            self.insert("\n")
+            self.insert("\n", "newline")
         elif k == "backspace" and self.pos:
-            self.text = self.text[:self.pos - 1] + self.text[self.pos:]; self.pos -= 1
+            self.snapshot("delete")
+            self.text = self.text[:self.pos - 1] + self.text[self.pos:]
+            self.pos -= 1
         elif k in ("delete", "ctrl-d") and self.pos < len(self.text):
+            self.snapshot("delete")
             self.text = self.text[:self.pos] + self.text[self.pos + 1:]
         elif k in ("left", "ctrl-b"):
             self.pos = max(0, self.pos - 1)
@@ -230,111 +421,596 @@ class Editor:
         elif k in ("alt-f", "ctrl-right"):
             self.pos = self.word(1)
         elif k == "ctrl-u":
-            self.text = self.text[:a] + self.text[self.pos:]; self.pos = a
+            self.cut(a if self.pos > a else max(0, a - 1), self.pos)
         elif k == "ctrl-k":
-            self.text = self.text[:self.pos] + self.text[b if b > self.pos else self.pos + 1:]
+            self.cut(self.pos, b if b > self.pos else min(len(self.text), self.pos + 1))
         elif k in ("ctrl-w", "alt-backspace"):
-            p = self.word(-1)
-            self.text = self.text[:p] + self.text[self.pos:]; self.pos = p
+            self.cut(self.word(-1), self.pos)
+        elif k == "alt-d":
+            self.cut(self.pos, self.word(1))
+        elif k == "ctrl-y" and self.killed:
+            self.insert(self.killed, "yank")
+        elif k in ("ctrl-_", "ctrl-z") and self.undos:
+            self.text, self.pos = self.undos.pop()
+            self.last = None
         return None
 
+    def layout(self, width, max_rows):
+        """The draft wrapped by cells to WIDTH, at most MAX_ROWS rows around
+        the caret; returns (rows, (row, col) of the caret, hidden above, hidden below)."""
+        rows, cur, pos = [], (0, 0), 0
+        for line in self.text.split("\n"):
+            chunk, w = "", 0
+            for i, ch in enumerate(line + " "):
+                cw = max(chw(ch), 0)
+                if w + cw > width:
+                    rows.append(chunk)
+                    chunk, w = "", 0
+                if pos + i == self.pos:
+                    cur = (len(rows), w)
+                if i < len(line):
+                    chunk += ch
+                    w += cw
+            rows.append(chunk)
+            pos += len(line) + 1
+        top = 0
+        if len(rows) > max_rows:
+            top = min(max(0, cur[0] - max_rows + 1), len(rows) - max_rows)
+            top = max(top, 0)
+        shown = rows[top:top + max_rows]
+        return shown, (cur[0] - top, cur[1]), top, len(rows) - top - len(shown)
+
+
+# ------------------------------------------------------------------ keys
 
 KEYS = {
     "\r": "enter", "\n": "ctrl-j", "\x7f": "backspace", "\x08": "backspace", "\t": "tab", "\x1b": "escape",
+    "\x1f": "ctrl-_", "\x00": "ctrl-space",
     "\x1b[A": "up", "\x1b[B": "down", "\x1b[C": "right", "\x1b[D": "left", "\x1bOA": "up", "\x1bOB": "down",
     "\x1bOC": "right", "\x1bOD": "left", "\x1b[H": "home", "\x1b[F": "end", "\x1bOH": "home", "\x1bOF": "end",
-    "\x1b[1~": "home", "\x1b[4~": "end", "\x1b[3~": "delete", "\x1b[5~": "pageup", "\x1b[6~": "pagedown",
-    "\x1b\r": "alt-enter", "\x1b[13;2u": "shift-enter", "\x1b[27;2;13~": "shift-enter", "\x1b\x7f": "alt-backspace",
-    "\x1bb": "alt-b", "\x1bf": "alt-f", "\x1b[1;5D": "ctrl-left", "\x1b[1;5C": "ctrl-right",
-    "\x1bOQ": "f2", "\x1b[12~": "f2", "\x1b[1;2Q": "f2",
+    "\x1b[1~": "home", "\x1b[4~": "end", "\x1b[7~": "home", "\x1b[8~": "end", "\x1b[3~": "delete",
+    "\x1b[5~": "pageup", "\x1b[6~": "pagedown", "\x1b[Z": "shift-tab",
+    "\x1b\r": "alt-enter", "\x1b\n": "alt-enter", "\x1b[13;2u": "shift-enter", "\x1b[27;2;13~": "shift-enter",
+    "\x1b[13;3u": "alt-enter", "\x1b\x7f": "alt-backspace", "\x1b\x08": "alt-backspace",
+    "\x1bb": "alt-b", "\x1bf": "alt-f", "\x1bd": "alt-d", "\x1b[1;5D": "ctrl-left", "\x1b[1;5C": "ctrl-right",
+    "\x1b[1;3D": "alt-b", "\x1b[1;3C": "alt-f", "\x1b[1;2A": "shift-up", "\x1b[1;2B": "shift-down",
+    "\x1b[5;2~": "shift-pageup", "\x1b[6;2~": "shift-pagedown", "\x1b[1;5H": "ctrl-home", "\x1b[1;5F": "ctrl-end",
+    "\x1bOQ": "f2", "\x1b[12~": "f2", "\x1b[1;2Q": "f2", "\x1b[27u": "escape", "\x1b[9;2u": "shift-tab",
+    "\x1b[I": "focus-in", "\x1b[O": "focus-out",
 }
-SEQ = re.compile(r"\x1b\[200~.*?\x1b\[201~|\x1b\[[0-9;?]*[~A-Za-z]|\x1bO.|\x1b(?:\r|[^\x00-\x1f\x1b])|\x1b|.", re.S)
+CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+PASTE_START, PASTE_END = "\x1b[200~", "\x1b[201~"
+
+
+class Keys:
+    """Turns what the terminal sends into events, keeping state across reads:
+    a paste or an escape sequence split between two reads stays whole. A
+    lone Esc is only reported once nothing has followed it for a moment
+    (flush()), so the start of an arrow key never interrupts a turn.
+
+    Events: ("key", name), ("text", s), ("paste", s), ("mouse", (button, col, row, pressed))."""
+
+    WAIT = 0.05         # a lone Esc: is more coming?
+    LONG = 1.0          # half an escape sequence: the rest is surely coming
+    PASTE = 3.0         # half a paste whose end marker never came
+
+    def __init__(self):
+        self.buf, self.paste, self.since = "", None, 0.0
+
+    def _wait(self):
+        if self.paste is not None:
+            return self.PASTE
+        return self.WAIT if self.buf in (ESC, ESC + ESC) else self.LONG
+
+    def pending(self):
+        """Seconds until flush() should run, or None."""
+        if not self.buf and self.paste is None:
+            return None
+        return max(0.0, self.since + self._wait() - time.monotonic())
+
+    def feed(self, data):
+        self.buf += data
+        self.since = time.monotonic()
+        return self._parse(final=False)
+
+    def flush(self):
+        """Reports what a quiet terminal left behind: a bare Esc, a cut-off
+        sequence, a paste that never ended."""
+        if (self.buf or self.paste is not None) and time.monotonic() - self.since >= self._wait():
+            if self.paste is not None:
+                out = [("paste", self.paste + self.buf)]
+                self.paste, self.buf = None, ""
+                return out
+            return self._parse(final=True)
+        return []
+
+    def _parse(self, final):
+        out, s = [], self.buf
+        while s:
+            if self.paste is not None:
+                end = s.find(PASTE_END)
+                if end < 0:
+                    keep = max(0, len(s) - len(PASTE_END) + 1)      # the marker may be split
+                    while keep < len(s) and not PASTE_END.startswith(s[keep:]):
+                        keep += 1
+                    self.paste += s[:keep]
+                    s = s[keep:]
+                    break
+                self.paste += s[:end]
+                out.append(("paste", self.paste))
+                self.paste, s = None, s[end + len(PASTE_END):]
+                continue
+            if s[0] == ESC:
+                if s.startswith(PASTE_START):
+                    self.paste, s = "", s[len(PASTE_START):]
+                    continue
+                m = CSI.match(s)
+                if m:
+                    seq = m.group(0)
+                    mouse = re.match(r"\x1b\[<(\d+);(\d+);(\d+)([mM])$", seq)
+                    if mouse:
+                        out.append(("mouse", (int(mouse.group(1)), int(mouse.group(2)) - 1, int(mouse.group(3)) - 1, mouse.group(4) == "M")))
+                    else:
+                        out.append(("key", KEYS.get(seq) or _csi_u(seq) or "unknown"))
+                    s = s[len(seq):]
+                    continue
+                if len(s) >= 3 and s[1] == "O":
+                    out.append(("key", KEYS.get(s[:3], "unknown")))
+                    s = s[3:]
+                    continue
+                if len(s) >= 2 and s[1] not in "[O":
+                    two = s[:2]
+                    if two in KEYS:
+                        out.append(("key", KEYS[two]))
+                    elif s[1] < " ":
+                        out.append(("key", "escape"))       # esc, then a control key: the Esc is real
+                        s = s[1:]
+                        continue
+                    else:
+                        out.append(("key", "alt-" + s[1]))
+                    s = s[2:]
+                    continue
+                if not final:
+                    break                                     # an incomplete sequence: wait for the rest
+                out.append(("key", "escape" if s == ESC else KEYS.get(s, "unknown")))      # a cut-off sequence: ignored
+                s = ""
+                continue
+            ch = s[0]
+            if ch in KEYS:
+                out.append(("key", KEYS[ch]))
+                s = s[1:]
+            elif ord(ch) < 32:
+                out.append(("key", "ctrl-" + chr(ord(ch) + 96)))
+                s = s[1:]
+            else:
+                m = re.match(r"[^\x00-\x1f\x1b\x7f]+", s)
+                if out and out[-1][0] == "text":
+                    out[-1] = ("text", out[-1][1] + m.group(0))
+                else:
+                    out.append(("text", m.group(0)))
+                s = s[m.end():]
+        self.buf = s
+        return out
+
+
+def _csi_u(seq):
+    """Kitty / fixterms keys: ESC [ code ; mods u."""
+    m = re.match(r"\x1b\[(\d+)(?:;(\d+))?u$", seq)
+    if not m:
+        return None
+    code, mods = int(m.group(1)), int(m.group(2) or 1) - 1
+    name = {13: "enter", 27: "escape", 9: "tab", 127: "backspace"}.get(code) or (chr(code) if 32 < code < 127 else None)
+    if not name:
+        return None
+    pre = ("ctrl-" if mods & 4 else "") + ("alt-" if mods & 2 else "") + ("shift-" if mods & 1 else "")
+    return pre + name
 
 
 def keys(data):
-    """Splits what the terminal sent into key names and pasted text:
-    ("key", name) or ("text", s)."""
-    out = []
-    for m in SEQ.finditer(data):
-        s = m.group(0)
-        if s.startswith("\x1b[200~"):
-            out.append(("text", s[6:-6]))
-        elif s in KEYS:
-            out.append(("key", KEYS[s]))
-        elif len(s) == 1 and ord(s) < 32:
-            out.append(("key", "ctrl-" + chr(ord(s) + 96)))
-        elif s.startswith(ESC):
-            out.append(("key", "unknown"))
-        elif out and out[-1][0] == "text":
-            out[-1] = ("text", out[-1][1] + s)
-        else:
-            out.append(("text", s))
-    return out
+    """One-shot parse of a whole read (tests, simple uses); pastes come back as text."""
+    k = Keys()
+    out = k.feed(data)
+    out += k._parse(final=True) if k.buf else []
+    return [("text", v) if kind == "paste" else (kind, v) for kind, v in out]
 
 
-# ------------------------------------------------------------------ the screen
+# ------------------------------------------------------------------ blocks
 
-class Screen:
-    """Output scrolls up above a live area that is redrawn in place. The
-    live area's lines never reach the right edge, so the terminal never
-    wraps them and we always know how far up it starts, even after the
-    window is resized (each line then takes ceil(width / columns) rows)."""
+class Block:
+    """One entry in the conversation. lines(width) is cached until touch()."""
+    gap = True          # a blank line before it
+    foldable = False
+
+    def __init__(self):
+        self.v, self._key, self._lines = 0, None, []
+        self.folded = None      # None: the block's own default
+
+    def touch(self):
+        self.v += 1
+
+    def lines(self, width, chat):
+        key = (width, self.v, chat.verbose if self.foldable else None, self.folded, self.anim(chat))
+        if key != self._key:
+            self._key, self._lines = key, self.render(width, chat)
+        return self._lines
+
+    def anim(self, chat):
+        return None
+
+    def render(self, width, chat):
+        return []
+
+
+class Note(Block):
+    def __init__(self, text, style=GREY, gap=True, lead=""):
+        super().__init__()
+        self.text, self.style, self.gap, self.lead = text, style, gap, lead
+
+    def render(self, width, chat):
+        out = []
+        for i, para in enumerate(self.text.split("\n")):
+            lead = self.lead if i == 0 else " " * cells(self.lead)
+            out += wrap(f"{lead}{self.style}{para}{RESET}", width, " " * cells(self.lead) + self.style)
+        return out
+
+
+class Banner(Block):
+    def __init__(self, title, lines):
+        super().__init__()
+        self.title, self.body = title, lines
+
+    def render(self, width, chat):
+        out = [clip(f"{ACCENT}✻{RESET} {BOLD}{self.title}{RESET}", width)]
+        for l in self.body:
+            out += wrap(f"  {GREY}{l}{RESET}", width, "  " + GREY)
+        return out
+
+
+class You(Block):
+    """What the person said, typed in the pane or from a comment in the margin."""
+
+    def __init__(self, text, head=None, quote=None):
+        super().__init__()
+        self.text, self.head, self.quote = text, head, quote
+
+    def render(self, width, chat):
+        out = []
+        if self.head:
+            out.append(clip(f"{ACCENT}◆{RESET} {BOLD}Margin{RESET} {GREY}{self.head}{RESET}", width))
+            if self.quote:
+                q = " ".join(self.quote.split())
+                out += [f"  {GREY}▎ {ITALIC}{x}{RESET}" for x in wrap(q if len(q) < 200 else q[:199] + "…", width - 4)][:3]
+            out += [f"  {x}" for line in self.text.split("\n") for x in wrap(line, width - 2)]
+            return out
+        rows = [x for line in self.text.split("\n") for x in wrap(line, width - 2)]
+        return [(f"{GREY}›{RESET} " if i == 0 else "  ") + r for i, r in enumerate(rows)]
+
+
+class Agent(Block):
+    """The agent's text, streamed in as it is written."""
+
+    def __init__(self, text="", live=False):
+        super().__init__()
+        self.text, self.live = text, live
+
+    def render(self, width, chat):
+        body = markdown(self.text, width - 2) or [""]
+        return [("● " if i == 0 else "  ") + l + RESET for i, l in enumerate(body)]
+
+
+class Tool(Block):
+    """A tool call: its title, then (when done) a one-line summary that
+    unfolds into the output or the diff (click it, or ctrl-o for all)."""
+    foldable = True
+
+    def __init__(self, tid, title, edit=None, base=None):
+        super().__init__()
+        self.id, self.title, self.edit, self.base = tid, title, edit, base
+        self.state, self.output, self.started = "running", "", time.monotonic()
+        self.ask = None          # a permission request for this call: {"preview": fn, "said": str|None}
+
+    def anim(self, chat):
+        return int(time.monotonic() * 2) % 2 if self.state == "running" else None
+
+    def done(self, ok, output, edit=None):
+        self.state = "ok" if ok else "error"
+        self.output = plain(output or "")
+        if edit:
+            self.edit = edit
+        self.touch()
+
+    def is_folded(self, chat):
+        if self.folded is not None:
+            return self.folded
+        if chat.verbose:
+            return False
+        return not (self.edit and self.state == "ok")      # diffs show; other output folds
+
+    def render(self, width, chat):
+        name, _, arg = self.title.partition("(")
+        dot = {"running": (ACCENT if self.anim(chat) else GREY) + "●", "ok": PLUS + "●", "error": MINUS + "●"}[self.state]
+        head = clip(f"{dot}{RESET} {BOLD}{name}{RESET}" + (f"{GREY}({arg}{RESET}" if arg else ""), width)
+        out = [head]
+        if self.ask and not self.ask.get("said"):
+            out += [f"  {WARN}│{RESET}  {r}" for r in self.ask["preview"](width - 5)]
+            out.append(f"  {WARN}└  Waiting for your answer{RESET}")
+            return out
+        if self.ask and self.ask["said"] and not self.ask["said"].startswith(("Allowed", "Answered")):
+            out.append(f"  {GREY}└  {self.ask['said']}{RESET}")
+            return out
+        if self.state == "running":
+            return out
+        folded = self.is_folded(chat)
+        w = width - 5
+        lines = self.output.replace("<tool_use_error>", "").replace("</tool_use_error>", "").rstrip().split("\n")
+        if self.state == "error":
+            first = lines[0].strip() or "failed"
+            out.append(f"  {GREY}└{RESET}  " + clip(f"{MINUS}{first}{RESET}", w))
+            if not folded:
+                out += [f"     {MINUS}{clip(l, w)}{RESET}" for l in lines[1:40]]
+            elif len(lines) > 1:
+                out[-1] += f" {GREY}(+{len(lines) - 1} lines){RESET}"
+            return out
+        if self.edit:
+            plus, minus = diff_stat(self.edit["pairs"], self.edit.get("whole"))
+            path = self.edit["path"]
+            if self.base and path.startswith(self.base + os.sep):
+                path = os.path.relpath(path, self.base)
+            what = "Wrote" if self.edit.get("whole") else "Updated"
+            stat = f"{PLUS}+{plus}{RESET}" + (f" {MINUS}−{minus}{RESET}" if minus else "")
+            out.append(f"  {GREY}└  {what} {path}{RESET} {stat}" + (f" {GREY}· ctrl-o to show{RESET}" if folded else ""))
+            if not folded:
+                limit = None if chat.verbose or self.folded is False else 16
+                out += [f"     {r}" for r in diff(self.edit["pairs"], w, limit, self.edit.get("whole"))]
+            return out
+        body = [l for l in lines]
+        while body and not body[0].strip():
+            body.pop(0)
+        if not body:
+            out.append(f"  {GREY}└  done{RESET}")
+            return out
+        more = len(body) - 1
+        out.append(f"  {GREY}└  {clip(body[0].strip(), w - 12)}" + (f" (+{more} lines · ctrl-o)" if folded and more else "") + RESET)
+        if not folded:
+            shown = body[1:200]
+            out += [f"     {GREY}{clip(l.expandtabs(4), w)}{RESET}" for l in shown]
+            if len(body) > 200:
+                out.append(f"     {GREY}… {len(body) - 200} more lines{RESET}")
+        return out
+
+
+class Ask(Block):
+    """A permission request, with what it would do (a diff, a command)."""
+
+    def __init__(self, req, agent, preview):
+        super().__init__()
+        self.req, self.agent, self.preview = req, agent, preview
+        self.said = None
+
+    def resolve(self, said):
+        self.said = said
+        self.touch()
+
+    def render(self, width, chat):
+        title = self.req.get("title") or self.req.get("tool") or "a tool"
+        if self.said:
+            ok = self.said.startswith("Allowed")
+            return [clip(f"{(PLUS if ok else MINUS)}◆{RESET} {self.agent} asked to use {BOLD}{title}{RESET}", width),
+                    f"  {GREY}└  {self.said}{RESET}"]
+        out = [clip(f"{WARN}◆{RESET} {self.agent} wants to use {BOLD}{title}{RESET}", width)]
+        out += [f"  {GREY}│{RESET}  {r}" for r in self.preview(width - 5)]
+        return out
+
+
+# ------------------------------------------------------------------ the chat view
+
+class Chat:
+    """The whole pane: the conversation above, a live area below. Owns the
+    alternate screen while active. The driver adds blocks and hands draw()
+    the live area each tick; only rows that changed are written."""
 
     def __init__(self, out=None):
         self.out = out or sys.stdout
-        self.drawn = []          # cell widths of the live area's lines as last drawn
-        self.row = 0             # the cursor's line within it
-        self.col = 0
-        self.cols = self.size()[0]
+        self.blocks = []
+        self.verbose = False
+        self.scroll = 0                  # lines scrolled back from the end
+        self.total = 0
+        self.prev, self.prev_size = None, None
+        self.rowmap = []
+        self.mouse = True
+        self.active = False
+        self.stream = None               # the Agent block being streamed into
+        self.tools = {}
+
+    # -------------------------------------------------------- terminal
 
     @staticmethod
     def size():
         try:
             s = os.get_terminal_size(sys.stdout.fileno())
-            return max(20, s.columns), max(1, s.lines)
+            return s.columns, s.lines
         except OSError:
             return 80, 24
 
-    def write(self, s):
-        self.out.write(s)
-        self.out.flush()
+    def width(self):
+        return max(20, self.size()[0]) - 1
 
-    def clear_area(self):
-        cols = self.size()[0]
-        rows = lambda w: max(1, -(-w // cols))
-        up = sum(rows(w) for w in self.drawn[:self.row]) + (self.col // cols if self.drawn else 0)
-        self.drawn, self.row, self.col = [], 0, 0
-        return "\r" + (f"\x1b[{up}A" if up else "") + "\x1b[J"
+    def write(self, s):
+        try:
+            self.out.write(s)
+            self.out.flush()
+        except (OSError, ValueError):
+            pass
+
+    def enter(self):
+        """Takes the screen: alternate buffer, no autowrap, bracketed paste, mouse."""
+        self.active = True
+        self.write("\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?1004h" + ("\x1b[?1000h\x1b[?1006h" if self.mouse else ""))
+        self.forget()
+
+    def leave(self):
+        """Gives the screen back as it was."""
+        if self.active:
+            self.write("\x1b[?1000l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l")
+        self.active = False
+
+    def set_mouse(self, on):
+        self.mouse = on
+        if self.active:
+            self.write("\x1b[?1000h\x1b[?1006h" if on else "\x1b[?1000l\x1b[?1006l")
 
     def forget(self):
-        """The live area is gone (the screen was cleared or someone else drew)."""
-        self.drawn, self.row, self.col, self.last = [], 0, 0, None
+        """Someone else drew (or the size changed): the next frame is drawn whole."""
+        self.prev = None
 
-    def emit(self, lines, area, cursor):
-        """Prints LINES above the live area, then draws AREA again."""
-        self.write(self.clear_area() + "".join(l + RESET + "\r\n" for l in lines) + self.paint(area, cursor))
+    # -------------------------------------------------------- content
 
-    def draw(self, area, cursor):
-        """Draws AREA again, unless it is what is already there."""
-        frame = (tuple(area), cursor, *self.size())
-        if frame == getattr(self, "last", None):
+    def add(self, block):
+        if self.stream is not None and not isinstance(block, Agent):
+            self.end_stream()
+        self.blocks.append(block)
+        if isinstance(block, Tool):
+            self.tools[block.id] = block
+        return block
+
+    def note(self, text, style=GREY, gap=True, lead=""):
+        return self.add(Note(plain(text), style, gap, lead))
+
+    def you(self, text, head=None, quote=None):
+        return self.add(You(plain(text), head and plain(head), quote and plain(quote)))
+
+    def delta(self, text):
+        """Streamed text from the agent: appended to the open block."""
+        if self.stream is None:
+            self.stream = self.add(Agent("", live=True))
+        self.stream.text += plain(text)
+        self.stream.touch()
+
+    def agent(self, text):
+        """The agent's finished text block; replaces what was streamed for it."""
+        text = plain(text)
+        if self.stream is not None:
+            self.stream.text, self.stream.live = text, False
+            self.stream.touch()
+            self.stream = None
             return
-        self.write(self.clear_area() + self.paint(area, cursor))
+        self.add(Agent(text))
 
-    def paint(self, area, cursor):
-        """AREA: the live lines; CURSOR: (line, cell) where the caret goes."""
+    def end_stream(self):
+        if self.stream is not None:
+            self.stream.live = False
+            self.stream.touch()
+            self.stream = None
+
+    def tool(self, tid, title, edit=None, base=None):
+        return self.add(Tool(tid, plain(title).replace("\n", " "), edit, base))
+
+    def ask(self, req, agent, preview):
+        """A permission request: shown inside its tool call when there is
+        one, else as a block of its own. Returns a resolve(said) function."""
+        t = self.tools.get(req.get("tool_id"))
+        if t is not None:
+            t.ask = {"preview": preview, "said": None}
+            t.touch()
+
+            def resolve(said):
+                t.ask["said"] = said
+                t.touch()
+            return resolve
+        return self.add(Ask(req, agent, preview)).resolve
+
+    def tool_done(self, tid, ok, output, edit=None):
+        t = self.tools.pop(tid, None)
+        if t:
+            t.done(ok, output, edit)
+        return t
+
+    def toggle_all(self):
+        self.verbose = not self.verbose
+        for b in self.blocks:
+            b.folded = None
+
+    # -------------------------------------------------------- scrolling
+
+    def scroll_by(self, n):
+        self.scroll = max(0, min(self.scroll + n, max(0, self.total - 1)))
+
+    def click(self, col, row):
+        """A click on a tool call folds or unfolds it."""
+        b = self.rowmap[row] if 0 <= row < len(self.rowmap) else None
+        if isinstance(b, Tool) and b.state != "running":
+            b.folded = not b.is_folded(self)
+            return True
+        return False
+
+    def mouse_event(self, ev):
+        button, col, row, pressed = ev
+        if button & 64:
+            self.scroll_by(3 if button & 1 == 0 else -3)
+        elif pressed and button & 3 == 0 and not button & 32:
+            self.click(col, row)
+
+    # -------------------------------------------------------- frames
+
+    def count(self, width):
+        n = 0
+        for i, b in enumerate(self.blocks):
+            n += len(b.lines(width, self)) + (1 if b.gap and i else 0)
+        return n
+
+    def transcript(self, width, want):
+        """At least the last WANT lines of the conversation, each with its block."""
+        rows = []
+        for i in range(len(self.blocks) - 1, -1, -1):
+            b = self.blocks[i]
+            ls = [(l, b) for l in b.lines(width, self)]
+            if b.gap and i:
+                ls = [("", None)] + ls
+            rows[:0] = ls
+            if len(rows) >= want:
+                break
+        return rows
+
+    def draw(self, live, cursor):
+        """Draws the conversation and LIVE (styled lines); CURSOR is (row in
+        live, cell) or None to hide it."""
         cols, rows = self.size()
-        self.last = (tuple(area), cursor, cols, rows)
-        if len(area) >= rows:
-            area = []        # a pane squeezed to a line or two (hidden behind a zoom): draw nothing
-        if not area:
-            self.drawn, self.row, self.col = [], 0, 0
-            return ""
-        area = [l if cells(l) < cols else ANSI.sub("", l)[:cols - 2] + "…" for l in area]
-        s = "\r\n".join(l + RESET for l in area)
-        self.drawn = [cells(l) for l in area]
-        row, col = cursor
-        back = len(area) - 1 - row
-        s += (f"\x1b[{back}A" if back > 0 else "") + "\r" + (f"\x1b[{col}C" if col else "")
-        self.row, self.col = row, col
-        return s
+        if cols < 20 or rows < 4:
+            # Squeezed (a hidden pane is often one row): draw nothing, and
+            # draw everything once it is big enough again.
+            self.prev, self.prev_size = None, (cols, rows)
+            return
+        width = cols - 1
+        live = [clip(l, width) for l in live][-(rows - 1):]
+        room = rows - len(live)
+        total = self.count(width)
+        if self.scroll and self.total and width == getattr(self, "total_width", width):
+            self.scroll += max(0, total - self.total)      # reading back: new lines don't move the view
+        self.total, self.total_width = total, width
+        self.scroll = max(0, min(self.scroll, total - room))
+        lines = self.transcript(width, room + self.scroll)
+        end = len(lines) - self.scroll
+        view = lines[max(0, end - room):end]
+        if self.scroll:
+            hint = f"{GREY}↓ {self.scroll} more line{'s' if self.scroll != 1 else ''} · pgdn, end{RESET}"
+            view = view[:-1] + [(" " * max(0, width - cells(hint)) + hint, None)]
+        frame = [clip(l, width) for l, _ in view] + live
+        self.rowmap = [b for _, b in view] + [None] * len(live)
+        frame += [""] * (rows - len(frame))
+        crow = None if cursor is None else len(view) + cursor[0]
+        self.paint(frame, (crow, cursor[1]) if cursor is not None else None, (cols, rows))
+
+    def paint(self, frame, cursor, size):
+        full = self.prev is None or self.prev_size != size
+        out = ["\x1b[?2026h\x1b[?25l"]
+        if full:
+            out.append("\x1b[H\x1b[2J")
+        for i, row in enumerate(frame):
+            if full or i >= len(self.prev) or self.prev[i] != row:
+                out.append(f"\x1b[{i + 1};1H\x1b[0m{row}\x1b[0m\x1b[K")
+        if cursor is not None:
+            out.append(f"\x1b[{cursor[0] + 1};{cursor[1] + 1}H\x1b[?25h")
+        out.append("\x1b[?2026l")
+        if full or len(out) > 3 or cursor != getattr(self, "prev_cursor", None):
+            self.write("".join(out))
+        self.prev, self.prev_size, self.prev_cursor = frame, size, cursor

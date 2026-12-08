@@ -1,0 +1,257 @@
+"""Tests for the pane's terminal side: widths and wrapping, Markdown, the key
+decoder across split reads, the editor, and frames drawn by the chat view.
+Also Claude's partial messages and session history as neutral events."""
+import io
+import json
+import os
+import re
+import sys
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin-headless"))
+sys.dont_write_bytecode = True
+import screen  # noqa: E402
+from backend_claude import Claude  # noqa: E402
+from screen import ANSI, Chat, Editor, Keys, cells, clip, markdown, wrap  # noqa: E402
+
+
+def bare(s):
+    return ANSI.sub("", s)
+
+
+class Width(unittest.TestCase):
+    def test_wide_and_zero_width(self):
+        self.assertEqual(cells("日本"), 4)
+        self.assertEqual(cells("é"), 1)           # combining accent
+        self.assertEqual(cells("🙂"), 2)
+        self.assertEqual(cells(f"{screen.BOLD}ab{screen.RESET}"), 2)
+
+    def test_wrap_by_cells_never_overflows(self):
+        text = "日本語のテキストも正しく折り返されます。" * 4 + " and some English words " * 3
+        for w in (7, 10, 13, 31):
+            rows = wrap(text, w, "  ")
+            self.assertTrue(all(cells(r) <= w for r in rows), (w, [cells(r) for r in rows]))
+            self.assertEqual("".join(bare(r).replace(" ", "") for r in rows), text.replace(" ", ""))
+
+    def test_wrap_carries_style_to_continuations(self):
+        rows = wrap(f"{screen.CODE}" + "word " * 20 + screen.RESET, 12)
+        self.assertTrue(all(r.startswith(screen.CODE) for r in rows))
+
+    def test_clip_keeps_width_and_escapes(self):
+        s = clip(f"{screen.MINUS}日本語のテキスト{screen.RESET}", 7)
+        self.assertLessEqual(cells(s), 7)
+        self.assertTrue(bare(s).endswith("…"))
+
+    def test_plain_strips_control(self):
+        self.assertEqual(screen.plain("a\x1b[31mb\x1b]0;title\x07c\r\nd\x07\te"), "abc\nd   e")
+
+
+class Markdown(unittest.TestCase):
+    def test_blocks(self):
+        rows = [bare(r) for r in markdown("# Title\n\n- one\n  - two\n1. first\n> quoted\n```py\nx = 1\n```\n---\n- [x] done", 40)]
+        self.assertEqual(rows[0], "Title")
+        self.assertIn("• one", rows)
+        self.assertIn("  ◦ two", rows)
+        self.assertIn("1. first", rows)
+        self.assertIn("▎ quoted", rows)
+        self.assertIn("│ x = 1", rows)
+        self.assertIn("✓ done", rows)
+
+    def test_inline_code_is_not_styled_inside(self):
+        rows = markdown("use `**not bold**` here", 40)
+        self.assertIn("**not bold**", bare(rows[0]))
+
+    def test_table_fits_or_falls_back(self):
+        md = "| a | b |\n|---|---|\n| 1 | two |"
+        self.assertEqual([bare(r) for r in markdown(md, 40)], ["a │ b  ", "──┼────", "1 │ two"])
+        narrow = [bare(r) for r in markdown("| name | description |\n|--|--|\n| x | " + "long " * 10 + "|", 20)]
+        self.assertTrue(all(cells(r) <= 20 for r in narrow))
+        self.assertTrue(narrow[0].startswith("name: x"))
+
+    def test_unclosed_fence_streams_as_code(self):
+        self.assertEqual(bare(markdown("```\nhalf", 20)[-1]), "│ half")
+
+
+class Decoder(unittest.TestCase):
+    def test_paste_split_across_reads_stays_one_paste(self):
+        k = Keys()
+        got = k.feed("\x1b[20") + k.feed("0~line1\r\nli") + k.feed("ne2\x1b[2") + k.feed("01~x")
+        self.assertEqual(got, [("paste", "line1\r\nline2"), ("text", "x")])
+
+    def test_split_escape_sequence_is_not_a_bare_escape(self):
+        k = Keys()
+        self.assertEqual(k.feed("\x1b"), [])
+        self.assertEqual(k.feed("[A"), [("key", "up")])
+        self.assertEqual(k.feed("\x1b["), [])
+        self.assertEqual(k.feed("1;5C"), [("key", "ctrl-right")])
+
+    def test_lone_escape_after_a_pause(self):
+        k = Keys()
+        self.assertEqual(k.feed("\x1b"), [])
+        self.assertEqual(k.flush(), [])                  # too soon
+        k.since -= 1
+        self.assertEqual(k.flush(), [("key", "escape")])
+        k.feed("\x1b[1;")                                # half a sequence waits longer than a lone Esc
+        k.since -= 0.2
+        self.assertEqual(k.flush(), [])
+        k.since -= 1
+        self.assertEqual(k.flush(), [("key", "unknown")])
+
+    def test_paste_without_end_marker_is_kept(self):
+        k = Keys()
+        self.assertEqual(k.feed("\x1b[200~abc\ndef"), [])
+        k.since -= 5
+        self.assertEqual(k.flush(), [("paste", "abc\ndef")])
+
+    def test_mouse_alt_and_kitty_keys(self):
+        k = Keys()
+        self.assertEqual(k.feed("\x1b[<64;10;5M\x1b[<0;3;4M"), [("mouse", (64, 9, 4, True)), ("mouse", (0, 2, 3, True))])
+        self.assertEqual(k.feed("\x1bb\x1b[13;2u\x1b[99;5u"), [("key", "alt-b"), ("key", "shift-enter"), ("key", "ctrl-c")])
+
+    def test_one_shot_keys(self):
+        self.assertEqual(screen.keys("ab\x1b[A\r\x1b\x03"), [("text", "ab"), ("key", "up"), ("key", "enter"),
+                                                              ("key", "escape"), ("key", "ctrl-c")])
+
+
+class EditorKeys(unittest.TestCase):
+    def test_kill_yank_undo(self):
+        e = Editor()
+        e.insert("hello world")
+        e.key("ctrl-w")
+        self.assertEqual(e.text, "hello ")
+        e.key("ctrl-a")
+        e.key("ctrl-y")
+        self.assertEqual(e.text, "worldhello ")
+        e.key("ctrl-_")
+        self.assertEqual(e.text, "hello ")
+        e.key("ctrl-_")
+        self.assertEqual(e.text, "hello world")
+
+    def test_paste_keeps_newlines_and_drops_control(self):
+        e = Editor()
+        e.insert("a\r\nb\x1b[31m\tc")
+        self.assertEqual(e.text, "a\nb[31m    c")
+
+    def test_layout_scrolls_around_caret(self):
+        e = Editor()
+        e.insert("\n".join(str(i) for i in range(20)))
+        rows, cur, above, below = e.layout(10, 5)
+        self.assertEqual((rows[-1], cur, above, below), ("19", (4, 2), 15, 0))
+        e.set(e.text, 0)
+        rows, cur, above, below = e.layout(10, 5)
+        self.assertEqual((rows[0], cur, above, below), ("0", (0, 0), 0, 15))
+
+    def test_wide_caret(self):
+        e = Editor()
+        e.insert("日本語")
+        self.assertEqual(e.layout(20, 3)[1], (0, 6))
+
+
+class Frames(unittest.TestCase):
+    def chat(self, cols=60, rows=12):
+        c = Chat(io.StringIO())
+        c.size = lambda: (cols, rows)
+        return c
+
+    def frame(self, c):
+        return [bare(r) for r in c.prev]
+
+    def test_streaming_redraws_only_changed_rows(self):
+        c = self.chat()
+        c.you("hi")
+        c.draw(["> "], (0, 2))
+        c.out.truncate(0); c.out.seek(0)
+        c.delta("Hel")
+        c.draw(["> "], (0, 2))
+        c.delta("lo there")
+        c.out.truncate(0); c.out.seek(0)
+        c.draw(["> "], (0, 2))
+        writes = re.findall(r"\x1b\[(\d+);1H", c.out.getvalue())
+        self.assertEqual(len(writes), 1)                  # one row changed
+        c.agent("Hello there.")
+        self.assertIn("● Hello there.", self.frame(c) + [bare(l) for l in c.blocks[-1].lines(59, c)])
+        self.assertEqual(sum(isinstance(b, screen.Agent) for b in c.blocks), 1)
+
+    def test_resize_redraws_whole_and_rewraps(self):
+        c = self.chat(60, 12)
+        c.agent("word " * 30)
+        c.draw([], None)
+        wide = len([r for r in self.frame(c) if r.strip()])
+        c.size = lambda: (30, 12)
+        c.draw([], None)
+        self.assertIn("\x1b[2J", c.out.getvalue().rsplit("\x1b[?2026h", 1)[1])
+        self.assertGreater(len([r for r in self.frame(c) if r.strip()]), wide)
+        self.assertTrue(all(cells(r) <= 29 for r in self.frame(c)))
+
+    def test_squeezed_pane_draws_nothing_then_everything(self):
+        c = self.chat(60, 12)
+        c.agent("hello")
+        c.draw(["live"], None)
+        c.size = lambda: (60, 1)
+        c.out.truncate(0); c.out.seek(0)
+        c.draw(["live"], None)
+        self.assertEqual(c.out.getvalue(), "")
+        c.size = lambda: (60, 12)
+        c.draw(["live"], None)
+        self.assertIn("\x1b[2J", c.out.getvalue())
+
+    def test_scrollback_holds_still_while_output_arrives(self):
+        c = self.chat(40, 8)
+        for i in range(30):
+            c.note(f"line {i}", gap=False)
+        c.draw(["live"], None)
+        c.scroll_by(10)
+        c.draw(["live"], None)
+        top = self.frame(c)[0]
+        c.note("new", gap=False)
+        c.draw(["live"], None)
+        self.assertEqual(self.frame(c)[0], top)
+        self.assertIn("more lines", self.frame(c)[6])
+
+    def test_tool_folds_and_click_unfolds(self):
+        c = self.chat(60, 20)
+        c.tool("t1", "Bash(seq 3)")
+        c.tool_done("t1", True, "1\n2\n3")
+        c.draw([], None)
+        self.assertEqual(self.frame(c)[:2], ["● Bash(seq 3)", "  └  1 (+2 lines · ctrl-o)"])
+        c.click(0, 0)
+        c.draw([], None)
+        self.assertEqual(self.frame(c)[2:4], ["     2", "     3"])
+
+    def test_permission_shows_inside_its_tool(self):
+        c = self.chat(60, 20)
+        c.tool("t1", "Edit(doc.md)", {"path": "/w/doc.md", "pairs": [("a", "b")], "whole": False}, "/w")
+        done = c.ask({"tool_id": "t1"}, "Agent", lambda w: ["- a", "+ b"])
+        c.draw([], None)
+        self.assertEqual(self.frame(c)[1:4], ["  │  - a", "  │  + b", "  └  Waiting for your answer"])
+        done("Denied.")
+        c.draw([], None)
+        self.assertEqual(self.frame(c)[1], "  └  Denied.")
+
+
+class ClaudePartial(unittest.TestCase):
+    def test_deltas_then_final_text_and_usage(self):
+        c = Claude("/work", "p")
+        ev = []
+        for line in open(os.path.join(HERE, "fixtures", "claude-partial.jsonl")):
+            ev += c.parse(json.loads(line))
+        deltas = "".join(e["text"] for e in ev if e["kind"] == "text_delta")
+        final = next(e["text"] for e in ev if e["kind"] == "text")
+        self.assertEqual(deltas.strip(), final)
+        usage = [e for e in ev if e["kind"] == "usage"]
+        self.assertEqual(usage[0]["context"], 64000)
+        self.assertEqual(usage[-1]["window"], 1000000)
+
+    def test_history_from_session_record(self):
+        ev = Claude("/work", "p").replay(os.path.join(HERE, "fixtures", "claude-session.jsonl"))
+        kinds = [e["kind"] for e in ev]
+        self.assertEqual(ev[0], {"kind": "user", "text": "fix this typo", "head": "c1 · comment", "quote": "teh mat"})
+        self.assertNotIn("subagent noise", [e.get("text") for e in ev])
+        self.assertIn("tool_done", kinds)
+        self.assertEqual(next(e for e in ev if e["kind"] == "tool" and e["name"] == "Edit")["edit"]["pairs"], [("teh", "the")])
+
+
+if __name__ == "__main__":
+    unittest.main()

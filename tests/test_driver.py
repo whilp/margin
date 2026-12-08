@@ -249,7 +249,7 @@ class FakeBackend:
         return None
 
 
-class FakeScreen(screen.Screen):
+class FakeScreen(screen.Chat):
     def __init__(self):
         super().__init__(io.StringIO())
 
@@ -466,7 +466,7 @@ class Mapping(unittest.TestCase):
         self.assertEqual(self.state()["terminal"], "t9")
         self.d.shutdown()
         self.assertFalse(os.path.exists(os.path.join(self.dir, "chan", "state.json")))
-        self.assertIn("\x1b]7501;state=clear", self.d.screen.out.getvalue())
+        self.assertIn("\x1b]7501;state=clear", self.d.chat.out.getvalue())
 
 
 class Input(unittest.TestCase):

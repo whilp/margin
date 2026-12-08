@@ -70,18 +70,22 @@ import uuid
 sys.dont_write_bytecode = True   # never write into the installed mod's folder: that reloads it
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import margin  # noqa: E402
-from screen import (ACCENT, BOLD, DIM, GREY, ITALIC, RESET, SPIN, WARN, MINUS, Editor, Screen,  # noqa: E402
-                    cells, diff, keys, markdown, wrap)
+from screen import (ACCENT, BOLD, DIM, GREY, RESET, SPIN, WARN, MINUS, Banner, Chat, Editor, Keys,  # noqa: E402
+                    cells, clip, diff, wrap)
 
 HELP = """\
 Margin sends each comment here as a message and puts the answer in the margin.
-You can talk to {name} directly too:
+You can talk to {name} directly too.
 
-  ⏎            send             ctrl-j, alt-⏎, \\⏎   new line
-  ↑ ↓          history          esc               interrupt the turn
-  /tui, F2     {name}'s own screen for this conversation; exit it to come back
-  /mode [m]    show or set when {name} asks before acting ({modes})
-  /help        this             /exit             stop (t in the document starts it again)
+  ⏎             send                 ctrl-j  alt-⏎  \\⏎   new line
+  ↑ ↓           lines, then history  esc               interrupt the turn
+  pgup pgdn     scroll back          ctrl-home ctrl-end  top, end
+  ctrl-o        unfold every tool call (or click one)
+  ctrl-y ctrl-_ paste what you cut, undo
+  F2, /tui      {name}'s own screen for this conversation; exit it to come back
+  /mode [m]     show or set when {name} asks before acting ({modes})
+  /mouse        mouse on or off (off: select text without ⇧)
+  /help         this                 /exit             stop (t in the document starts it again)
 
 When {name} asks for permission: ↑ ↓ and ⏎, or a number. tab moves between
 the request and your draft. Several requests wait in line.
@@ -108,11 +112,12 @@ def elapsed(s):
 
 
 class Driver:
-    def __init__(self, doc, channel, session, backend, screen=None):
+    def __init__(self, doc, channel, session, backend, chat=None):
         self.doc, self.channel, self.session, self.backend = os.path.abspath(doc), channel, session, backend
         self.name = os.path.basename(self.doc)
         os.makedirs(os.path.join(channel, "inbox"), exist_ok=True)
-        self.screen = screen or Screen()
+        self.chat = chat or Chat()
+        self.keys = Keys()
         self.editor = Editor(os.path.join(channel, "history"))
         self.turn = None          # the turn running: {id, comment, texts, tools, edits, started, activity}
         self.sent = {}            # turn id -> turn, for each message sent and not yet ended
@@ -123,6 +128,9 @@ class Driver:
         self.mode = None          # the agent's permission mode
         self.queue = []           # what the person typed while a turn ran
         self.model = self.cost = self.error = None
+        self.context = self.window = None   # tokens in the context window, and its size
+        self.asks = {}            # request id -> resolve(said) for its place in the conversation
+        self.why = None           # the request being denied with a reason typed in the editor
         self.handing = False      # the agent's own TUI has the terminal
         self.status = None        # last OSC state sent
         self.written = None       # last state.json written
@@ -130,7 +138,6 @@ class Driver:
         self.started = 0
         self.ctrl_c = 0
         self.quit = False
-        self.previewed = set()    # tool calls whose diff the permission prompt already showed
         self.terminal = os.environ.get("HC_TERMINAL_ID")   # Herdr's id for this pane's terminal
 
     GUARD = 0.4                   # seconds a new permission prompt ignores keys
@@ -239,9 +246,10 @@ class Driver:
         return True
 
     def new_turn(self, tid, cid=None):
-        return {"id": tid, "comment": cid, "texts": [], "tools": {}, "edits": [], "count": 0, "started": time.time(), "activity": None}
+        return {"id": tid, "comment": cid, "texts": [], "tools": {}, "edits": [], "count": 0, "started": time.time(), "activity": None, "out": 0}
 
     def begin(self, text=None, cid=None, echo=None, ask=None, tid=None):
+        """ECHO: (head, quote, said) to show for a comment instead of TEXT."""
         """Sends one message as a new turn. A comment's turn id was already
         written to its thread (pump), so a crash can still find its answer."""
         tid = tid or str(uuid.uuid4())
@@ -255,12 +263,9 @@ class Driver:
         self.sent[tid] = t
         if not self.turn:
             self.turn = t
-        self.emit([""] + (echo or self.you(text or "")))
+        head, quote, said = echo or (None, None, text or "")
+        self.chat.you(said, head, quote)
         return True
-
-    def you(self, text):
-        w = self.screen.size()[0] - 2
-        return [f"{GREY}›{RESET} " + l if i == 0 else "  " + l for i, l in enumerate(x for line in text.split("\n") for x in wrap(line, w))]
 
     def pump(self):
         """Starts the next turn: what the person typed first, then the oldest queued comment."""
@@ -287,18 +292,17 @@ class Driver:
         if self.change(sent) is not True:
             return                # not marked as sent (changed, or unwritable): send nothing
         mine = [m for m in nxt.get("thread", []) if m.get("who") == "you"]
-        w = self.screen.size()[0] - 4
         quote = " ".join(nxt.get("quote", "").split())
         if nxt.get("point"):
             img = quote.rsplit("(", 1)[-1].rstrip(")").split()[0] if "](" in quote else "the image"
             quote = f"{img}, at {round(nxt['point']['x'] * 100)}% across, {round(nxt['point']['y'] * 100)}% down"
-        head = f"{ACCENT}◆{RESET} {BOLD}Margin{RESET} {GREY}{nxt['id']} · {'reply' if len(mine) > 1 else 'comment'}{RESET}"
-        quoted = [] if len(mine) > 1 else [f"  {GREY}▎ {ITALIC}{x}{RESET}" for x in wrap(quote if len(quote) < 160 else quote[:159] + "…", w)]
-        said = [f"  {x}" for line in (mine[-1]["text"] if mine else ask.get("text", "")).split("\n") for x in wrap(line, w)]
+        reply = len(mine) > 1
+        echo = (f"{nxt['id']} · {'reply' if reply else 'comment'}", None if reply else quote,
+                mine[-1]["text"] if mine else ask.get("text", ""))
         if ask.get("kind") == "text":
-            self.begin(ask["text"], nxt["id"], [head] + quoted + said, tid=tid)
+            self.begin(ask["text"], nxt["id"], echo, tid=tid)
         else:
-            self.begin(None, nxt["id"], [head] + quoted + said, ask=ask, tid=tid)
+            self.begin(None, nxt["id"], echo, ask=ask, tid=tid)
 
     def on(self, ev):
         k, t = ev["kind"], self.turn
@@ -316,50 +320,46 @@ class Driver:
                 self.turn = self.sent[tid]
             elif not self.turn:
                 self.turn = self.new_turn(None)     # the agent's own turn: pane only
+        elif k == "text_delta":
+            if t:
+                t["out"] += max(1, len(ev["text"]) // 4)
+            self.chat.delta(ev["text"])
         elif k == "text":
             if t:
                 t["texts"].append(ev["text"])
-            self.emit([""] + markdown(ev["text"], self.screen.size()[0] - 3))
+            self.chat.agent(ev["text"])
+        elif k == "user":                    # history: something the person said earlier
+            self.chat.you(ev["text"], ev.get("head"), ev.get("quote"))
         elif k == "tool":
             edit = ev.get("edit")
             if t and edit:
                 t["tools"][ev["id"]] = edit
             if t:
                 t["activity"] = f"Running {ev['title']}"
-            self.emit(["", f"{ACCENT}●{RESET} {BOLD}{ev['title'].split('(')[0]}{RESET}" + (f"({ev['title'].split('(', 1)[1]}" if "(" in ev["title"] else "")])
+            self.chat.tool(ev["id"], ev["title"], edit, os.path.dirname(self.doc))
         elif k == "tool_done":
             edit = t and t["tools"].pop(ev["id"], None)
             if t:
                 t["activity"] = None
-            w = self.screen.size()[0] - 6
-            if not ev["ok"]:
-                first = (ev["output"].strip().split("\n") or [""])[0].replace("<tool_use_error>", "").replace("</tool_use_error>", "")
-                self.emit([f"  {GREY}└{RESET}  {MINUS}{first[:w]}{RESET}"])
-            elif edit:
-                if edit["path"] == self.doc:
-                    t["count"] += len(edit["pairs"])
-                    t["edits"] += [n.strip() for _, n in edit["pairs"] if not edit["whole"] and len(n.strip()) > 2]
-                rows = diff(edit["pairs"], w, whole=edit["whole"])
-                if ev["id"] in self.previewed:      # the diff was just shown with the permission prompt
-                    n = len(edit["pairs"])
-                    rows = [f"{GREY}Updated {os.path.relpath(edit['path'], os.path.dirname(self.doc))}"
-                            f" ({'written' if edit['whole'] else f'{n} change' + ('s' if n > 1 else '')}){RESET}"]
-                self.emit([f"  {GREY}└{RESET}  " + (rows[0] if rows else f"{GREY}no change{RESET}")] + [f"     {r}" for r in rows[1:]])
-            else:
-                out = ev["output"].strip().split("\n")
-                summary = (out[0][:w - 12] + (f" {GREY}(+{len(out) - 1} lines){RESET}" if len(out) > 1 else "")) if out[0] else "done"
-                self.emit([f"  {GREY}└  {summary}{RESET}"])
+            if ev["ok"] and edit and edit["path"] == self.doc:
+                t["count"] += len(edit["pairs"])
+                t["edits"] += [n.strip() for _, n in edit["pairs"] if not edit["whole"] and len(n.strip()) > 2]
+            self.chat.tool_done(ev["id"], ev["ok"], ev.get("output", ""))
         elif k == "permission":
             first = not self.perms
             self.perms[ev["id"]] = dict(ev, chosen=[], picked=set())
-            self.previewed.add(ev.get("tool_id"))
+            self.asks[ev["id"]] = self.chat.ask(ev, self.backend.name, lambda w, ev=ev: self.perm_detail(ev, w))
             if first:
                 self.show_perm()
-            self.emit(["", f"{WARN}◆{RESET} {self.backend.name} asks to use {BOLD}{ev['title']}{RESET}"] + self.perm_detail(ev))
         elif k == "permission_cancel":
             if self.perms.pop(ev["id"], None):
-                self.note("A request was withdrawn.")
+                self.resolve(ev["id"], "Withdrawn.")
                 self.show_perm()
+        elif k == "usage":
+            self.context = ev.get("context", self.context)
+            self.window = ev.get("window") or self.window
+            if t and ev.get("output"):
+                t["out"] = max(t["out"], ev["output"])
         elif k == "activity":
             if t:
                 t["activity"] = ev["text"]
@@ -372,22 +372,35 @@ class Driver:
             if young or self.turn:
                 self.failures.append(time.time())
             why = ev.get("error") or f"{self.backend.name} stopped (exit code {ev['code']})."
-            self.perms.clear()
+            self.clear_perms(f"Withdrawn: {self.backend.name} stopped.")
             if self.turn or self.sent:
                 self.finish({"kind": "turn_end", "reason": "error", "error": why, "text": "", "turns": list(self.sent)})
             if young or ev["code"]:
                 self.error = why
                 self.note(why, MINUS)
 
-    def perm_detail(self, ev):
-        w = self.screen.size()[0] - 6
+    def resolve(self, rid, said):
+        done = self.asks.pop(rid, None)
+        if done:
+            done(said)
+        if self.why == rid:
+            self.why = None
+
+    def clear_perms(self, said):
+        for rid in list(self.perms):
+            self.resolve(rid, said)
+        self.perms.clear()
+
+    def perm_detail(self, ev, w):
+        """What a permission request would do, as rows W cells wide."""
         if ev.get("questions"):
-            return [f"  {q['question']}" for q in ev["questions"]]
+            return [x for q in ev["questions"] for x in wrap(q["question"], w)]
         pv = ev.get("preview") or {}
         if pv.get("kind") == "diff":
-            return [f"     {r}" for r in diff(pv["pairs"], w, limit=10, whole=pv.get("whole"))]
+            return diff(pv["pairs"], w, 12, pv.get("whole"))
         if pv.get("kind") in ("command", "text"):
-            return [f"     {GREY}{x}{RESET}" for x in wrap(pv["text"], w)][:8]
+            rows = [x for line in pv["text"].split("\n") for x in wrap(line, w)]
+            return [f"{GREY}{r}{RESET}" for r in rows[:10]] + ([f"{GREY}… {len(rows) - 10} more lines{RESET}"] if len(rows) > 10 else [])
         return []
 
     def finish(self, ev):
@@ -406,19 +419,20 @@ class Driver:
                 o["edits"] = self.turn["edits"] + o["edits"]
         self.turn = next(iter(self.sent.values()), None)
         if not self.sent:
-            self.perms.clear()
+            self.clear_perms("Withdrawn: the turn ended.")
+            self.chat.end_stream()
         if ev.get("cost") is not None:
             self.cost = ev["cost"]
+        lead = f"  {GREY}└{RESET}  "
         if ev.get("local") and ev.get("text"):
-            self.emit([f"  {GREY}└{RESET}  " + l if i == 0 else "     " + l for i, l in enumerate(
-                x for line in ev["text"].strip().split("\n") for x in wrap(line, self.screen.size()[0] - 6))])
+            self.chat.note(ev["text"].strip(), "", gap=False, lead=lead)
         if ev["reason"] == "interrupted":
-            self.emit([f"  {GREY}└  Interrupted.{RESET}"])
+            self.chat.note("Interrupted.", GREY, gap=False, lead=lead)
         elif ev["reason"] == "error":
-            self.emit([f"  {GREY}└{RESET}  {MINUS}{ev.get('error') or 'Something went wrong.'}{RESET}"])
+            self.chat.note(ev.get("error") or "Something went wrong.", MINUS, gap=False, lead=lead)
         took = time.time() - t["started"] if t else 0
         if took > 60:
-            self.emit([f"  {GREY}✻ {elapsed(took)}{RESET}"])
+            self.chat.note(f"✻ Worked for {elapsed(took)}", GREY, gap=False, lead="  ")
         for o in ours:
             if o["comment"]:
                 self.answer(o, ev)
@@ -447,7 +461,7 @@ class Driver:
     # ------------------------------------------------------------ the person
 
     def note(self, text, style=GREY):
-        self.emit([f"{style}{l}{RESET}" for l in wrap(text, self.screen.size()[0] - 2, "  ")])
+        self.chat.note(text, style)
 
     def submit(self, text):
         cmd = text.strip()
@@ -457,7 +471,11 @@ class Driver:
             self.quit = True
         elif cmd == "/help":
             modes = ", ".join(getattr(self.backend, "modes", ())) or "none"
-            self.emit([""] + [f"{GREY}{l}{RESET}" for l in HELP.format(name=self.backend.name, modes=modes).split("\n")])
+            self.chat.note(HELP.format(name=self.backend.name, modes=modes))
+        elif cmd == "/mouse":
+            self.chat.set_mouse(not self.chat.mouse)
+            self.note("Mouse on: the wheel scrolls, a click folds a tool call; hold ⇧ to select text." if self.chat.mouse
+                      else "Mouse off: select text as usual; pgup and pgdn scroll.")
         elif cmd == "/tui":
             self.handoff()
         elif cmd == "/mode" or cmd.startswith("/mode "):
@@ -472,14 +490,29 @@ class Driver:
                 self.editor.text, self.editor.pos = text, len(text)   # keep what they wrote
 
     def key(self, kind, k):
-        if self.perms:
+        if kind == "mouse":
+            self.chat.mouse_event(k)
+            return
+        if kind == "key" and self.view_key(k):
+            return
+        if self.why:
+            if kind == "key" and k == "escape":
+                self.why = None
+                self.editor.set(self.why_draft)
+                return
+            if kind == "key" and k == "enter":
+                reason, rid = self.editor.text.strip(), self.why
+                self.editor.set(self.why_draft)
+                self.decide("deny", "pane", message=reason or None, rid=rid)
+                return
+        elif self.perms:
             if k == "tab" and kind == "key":
                 self.perm_keys = not self.perm_keys
                 self.perm_at = time.time() if self.perm_keys else self.perm_at
                 return
             if self.perm_keys:
                 return self.perm_key(kind, k)
-        if kind == "text":
+        if kind in ("text", "paste"):
             self.editor.insert(k)
             return
         if k != "ctrl-c":
@@ -488,12 +521,12 @@ class Driver:
             if self.turn:
                 self.interrupt()
             else:
-                self.editor.text, self.editor.pos = "", 0
+                self.editor.set("")
         elif k == "ctrl-c":
             if self.turn:
                 self.interrupt()
             elif self.editor.text:
-                self.editor.text, self.editor.pos = "", 0
+                self.editor.set("")
             elif time.time() - self.ctrl_c < 2:
                 self.quit = True
             else:
@@ -503,16 +536,39 @@ class Driver:
             self.quit = True
         elif k == "f2":
             self.handoff()
-        elif k == "ctrl-l":
-            self.screen.write("\x1b[H\x1b[2J\x1b[3J")
-            self.screen.forget()
         elif self.editor.key(k) == "submit":
             if not self.editor.text.strip() and self.error and not self.backend.alive():
                 self.failures, self.error = [], None
                 if self.ensure():
                     self.note(f"{self.backend.name} is running again.")
             else:
+                self.chat.scroll = 0
                 self.submit(self.editor.take())
+
+    def view_key(self, k):
+        """Keys for the view itself: scrolling, folding, redrawing."""
+        rows = self.chat.size()[1]
+        if k in ("pageup", "shift-pageup"):
+            self.chat.scroll_by(max(1, rows - 6))
+        elif k in ("pagedown", "shift-pagedown"):
+            self.chat.scroll_by(-max(1, rows - 6))
+        elif k == "shift-up":
+            self.chat.scroll_by(1)
+        elif k == "shift-down":
+            self.chat.scroll_by(-1)
+        elif k == "ctrl-home":
+            self.chat.scroll_by(10 ** 9)
+        elif k == "ctrl-end":
+            self.chat.scroll = 0
+        elif k == "ctrl-o":
+            self.chat.toggle_all()
+        elif k == "ctrl-l":
+            self.chat.forget()
+        elif k in ("focus-in", "focus-out", "unknown"):
+            pass
+        else:
+            return False
+        return True
 
     def show_perm(self):
         """A new request is in front: it takes the keyboard only when the
@@ -527,7 +583,8 @@ class Driver:
         if p.get("questions"):
             q = current_question(p)
             return [("pick", o["label"]) for o in q["options"]] + ([("done", "Done")] if q.get("multi") else []) + [("deny", "Skip, and tell it no")]
-        return [("allow", "Yes")] + ([("always", "Yes, and don't ask again this session")] if p.get("always") else []) + [("deny", "No")]
+        return [("allow", "Yes")] + ([("always", "Yes, and don't ask again this session")] if p.get("always") else []) + [("deny", "No")] + \
+               [("why", f"No, and tell {self.backend.name} what to do instead")]
 
     def perm_key(self, kind, k):
         """Answers need a deliberate key: ↑ ↓ then ⏎, or the choice's number.
@@ -552,6 +609,10 @@ class Driver:
         decision, label = choice
         if decision in ("allow", "always", "deny"):
             return self.decide(decision, "pane")
+        if decision == "why":             # the reason is typed in the editor; ⏎ denies with it
+            self.why, self.why_draft = p["id"], self.editor.text
+            self.editor.set("")
+            return
         q = current_question(p)
         if decision == "pick" and q.get("multi"):
             p["picked"] ^= {label}
@@ -560,7 +621,6 @@ class Driver:
         p["picked"] = set()
         self.pick = 0
         last = p["chosen"][-1]
-        self.emit([f"  {GREY}└  {q['question']} {RESET}{', '.join(last) if isinstance(last, list) else last}"])
         if len(p["chosen"]) == len(p["questions"]):
             self.decide("allow", "pane", answers={x["question"]: a for x, a in zip(p["questions"], p["chosen"])})
 
@@ -578,7 +638,12 @@ class Driver:
         said = {"allow": "Allowed", "always": "Allowed for the rest of this session", "deny": "Denied"}[decision]
         if p.get("questions") and decision != "deny":
             said = "Answered"
-        self.emit([f"  {GREY}└  {said}{' from the margin' if where == 'margin' else ''}: {p['title']}.{RESET}"])
+        if p.get("questions") and answers:
+            said += ": " + "; ".join(", ".join(a) if isinstance(a, list) else str(a) for a in answers.values())
+        said += " from the margin." if where == "margin" else "."
+        if message:
+            said += f" {message}"
+        self.resolve(p["id"], said)
         if shown:
             self.show_perm()
         self.sync()
@@ -622,19 +687,19 @@ class Driver:
         self.backend.stop()
         self.handing = True
         self.sync()
-        self.emit(["", f"{GREY}Opening {self.backend.name}'s own screen. Exit it (ctrl-d twice, or /exit) to come back to Margin.{RESET}"])
-        self.screen.draw([], (0, 0))
+        self.chat.leave()
         restore_tty(self.tty)
+        self.chat.write(f"\r\nOpening {self.backend.name}'s own screen. Exit it (ctrl-d twice, or /exit) to come back to Margin.\r\n")
         try:
             subprocess.run(argv, cwd=os.path.dirname(self.doc))
         except OSError as e:
             print(f"Couldn't start it: {e}")
         finally:
             self.tty = raw_tty()
-            self.screen.forget()
+            self.chat.enter()
             self.handing = False
             self.status = None
-            self.emit(["", f"{GREY}Back in Margin.{RESET}"])
+            self.note(f"Back in Margin. {self.backend.name} picks up the same conversation.")
             self.sync()
 
     # ------------------------------------------------------------ mod files
@@ -697,7 +762,7 @@ class Driver:
             if want != self.status and not (want == "idle" and self.status == "done"):
                 p = self.perm_focus()
                 msg = f"{self.backend.name} needs permission: {p['title']}" if p else None
-                self.screen.write(osc(want, self.backend.app, "question" if p and p.get("questions") else "permission" if p else None, msg))
+                self.chat.write(osc(want, self.backend.app, "question" if p and p.get("questions") else "permission" if p else None, msg))
                 self.status = want
         if s != self.written:
             self.written = s
@@ -711,80 +776,125 @@ class Driver:
 
     # ------------------------------------------------------------ drawing
 
-    def emit(self, lines):
-        self.screen.emit(lines, *self.area())
-
     def draw(self):
-        self.screen.draw(*self.area())
+        self.chat.draw(*self.area())
 
     def area(self):
-        cols = self.screen.size()[0]
-        out = []
+        """The live area under the conversation: the turn's status, the
+        permission prompt, the draft, a footer. Returns (lines, caret)."""
+        cols, rows = self.chat.size()
+        w = cols - 1
+        out, caret = [], None
         t, p = self.turn, self.perm_focus()
         if t and not p:
-            spin = SPIN[int(time.time() * 8) % len(SPIN)]
+            spin = SPIN[int(time.time() * 6) % len(SPIN)]
             what = t["activity"] or ("Answering " + t["comment"] if t["comment"] else "Working")
-            out.append("")
-            out.append(f"{ACCENT}{spin}{RESET} {what}… {GREY}({elapsed(time.time() - t['started'])} · esc to interrupt){RESET}")
+            bits = [elapsed(time.time() - t["started"])]
+            if t["out"] >= 20:
+                bits.append(f"↓ {t['out'] / 1000:.1f}k tokens" if t["out"] >= 1000 else f"↓ {t['out']} tokens")
+            bits.append("esc to interrupt")
+            out += ["", clip(f"{ACCENT}{spin}{RESET} {what}… {GREY}({' · '.join(bits)}){RESET}", w)]
         if self.queue:
-            out.append(f"{GREY}  {len(self.queue)} message{'s' if len(self.queue) > 1 else ''} queued{RESET}")
-        if p:
-            out.append("")
-            more = f"   {GREY}(1 of {len(self.perms)}){RESET}" if len(self.perms) > 1 else ""
-            if p.get("questions"):
-                q = current_question(p)
-                out.append(f"{WARN}?{RESET} {BOLD}{q['question']}{RESET}{more}")
-            else:
-                out.append(f"{WARN}?{RESET} Allow {BOLD}{p['title']}{RESET}?{more}")
-            for i, (dec, label) in enumerate(self.perm_choices(p)):
-                mark = "✓ " if label in p.get("picked", ()) else ""
-                here = i == self.pick and self.perm_keys
-                out.append(f"  {ACCENT if here else GREY}{'›' if here else ' '} {i + 1}.{RESET} {BOLD if here else ''}{mark}{label}{RESET}")
-            if self.perm_keys:
-                out.append(f"  {GREY}↑ ↓ ⏎ or a number · esc no · tab back to your draft · or answer in the margin{RESET}")
-                return out, (len(out) - 1, cells(out[-1]))
-            out.append(f"  {WARN}tab{RESET} {GREY}to answer · your draft keeps the keyboard until then{RESET}")
+            n = len(self.queue)
+            out.append(f"{GREY}  {n} message{'s' if n > 1 else ''} queued for after this turn{RESET}")
         if self.handing:
-            return out, (0, 0)
-        out.append(f"{GREY}{'─' * (cols - 1)}{RESET}")
+            return out, None
+        if p:
+            out += [""] + self.prompt_rows(p, w)
+        out.append(f"{GREY}{'─' * w}{RESET}")
         top = len(out)
-        rows, cur = self.input_rows(cols - 3)
-        out += [("› " if i == 0 else "  ") + r for i, r in enumerate(rows)]
-        left = f"{GREY}⏎ send · ctrl-j newline · F2 {self.backend.name}'s screen · /help{RESET}"
+        if self.why:
+            hint = f"Tell {self.backend.name} what to do instead · ⏎ send · esc back"
+        else:
+            hint = f"Talk to {self.backend.name}, or comment in the document above"
+        shown, cur, above, below = self.editor.layout(w - 2, max(1, min(10, rows // 3)))
+        if not self.editor.text:
+            out.append(f"{ACCENT}›{RESET} {GREY}{DIM}{clip(hint, w - 2)}{RESET}")
+        else:
+            out += [(f"{ACCENT}›{RESET} " if i == 0 else "  ") + r for i, r in enumerate(shown)]
+        if above:
+            out[top] += f"{GREY} ↑{above}{RESET}"
+        if below:
+            out[-1] += f"{GREY} ↓{below}{RESET}"
+        if not (p and self.perm_keys and not self.why):
+            caret = (top + cur[0], 2 + cur[1])
+        out.append(self.footer(w))
+        return out, caret
+
+    def prompt_rows(self, p, w):
+        """The permission prompt: what is asked, the choices, the keys.
+        Numbered from perm_choices, so the numbers are the ones perm_key takes."""
+        choices = self.perm_choices(p)
+        more = len(self.perms) - 1
+        if p.get("questions"):
+            q = current_question(p)
+            head = f"{WARN}?{RESET} {BOLD}{q['question']}{RESET}" + (f" {GREY}(pick any, then Done){RESET}" if q.get("multi") else "")
+            desc = {o["label"]: o.get("description") for o in q["options"]}
+        else:
+            head = f"{WARN}◆{RESET} Allow {BOLD}{p['title']}{RESET}?"
+            desc = {}
+        rows = [clip(head + (f" {GREY}· {more} more waiting{RESET}" if more > 0 else ""), w)]
+        live = self.perm_keys and not self.why
+        for i, (decision, label) in enumerate(choices):
+            on = i == self.pick and live
+            mark = f"{ACCENT}❯{RESET}" if on else " "
+            box = ("◉ " if label in p.get("picked", ()) else "○ ") if decision == "pick" and current_question(p).get("multi") else ""
+            text = f"{ACCENT}{box}{label}{RESET}" if on else f"{box}{label}"
+            d = desc.get(label) if decision == "pick" else None
+            rows.append(clip(f"  {mark} {GREY}{i + 1}.{RESET} {text}" + (f"  {GREY}{d}{RESET}" if d else ""), w))
+        if self.why:
+            keys = "type below what to do instead, then ⏎ · esc goes back"
+        elif live:
+            keys = "↑↓ and ⏎, or a number · esc no · tab back to your draft · or answer in the margin"
+        else:
+            keys = "tab to answer (your draft is kept) · or answer in the margin"
+        rows.append(clip(f"  {GREY}{keys}{RESET}", w))
+        return rows
+
+    def footer(self, w):
+        left = f"{GREY}⏎ send · ctrl-j newline · pgup scroll · F2 {self.backend.name}'s screen · /help{RESET}"
         if self.error and not self.backend.alive():
             left = f"{MINUS}{self.error}{RESET}"
+        elif self.chat.scroll:
+            left = f"{GREY}reading back · ctrl-end or pgdn to return{RESET}"
         model = re.sub(r"-(\d+)-(\d+)$", r" \1.\2", (self.model or "").replace("claude-", ""))
-        mode = self.mode if self.mode not in (None, "default", "manual") else ""
-        right = " · ".join(x for x in [mode, model, f"${self.cost:.2f}" if (self.cost or 0) >= 0.01 else ""] if x)
-        gap = cols - 1 - cells(left) - cells(right)
-        out.append(left + (" " * gap + f"{GREY}{right}{RESET}" if gap > 1 and right else ""))
-        return out, (top + cur[0], 2 + cur[1])
-
-    def input_rows(self, width):
-        """The draft wrapped by hand to WIDTH, and where the caret lands."""
-        rows, cur, pos = [], (0, 0), 0
-        text, caret = self.editor.text, self.editor.pos
-        for line in text.split("\n"):
-            chunk, w, start = "", 0, pos
-            for i, ch in enumerate(line + " "):
-                cw = cells(ch)
-                if w + cw > width:
-                    rows.append(chunk); chunk, w = "", 0
-                if start + i == caret:
-                    cur = (len(rows), w)
-                if i < len(line):
-                    chunk += ch; w += cw
-            rows.append(chunk)
-            pos += len(line) + 1
-        if not text:
-            rows = [f"{GREY}{DIM}Talk to {self.backend.name}, or comment in the document above{RESET}"]
-        return rows, cur
+        right = []
+        if model:
+            right.append(model)
+        if self.context and self.window:
+            pct = round(100 * self.context / self.window)
+            right.append((WARN if pct >= 80 else "") + f"{pct}% context" + (GREY if pct >= 80 else ""))
+        if (self.cost or 0) >= 0.01:
+            right.append(f"${self.cost:.2f}")
+        if self.mode and self.mode != "default":
+            right.append(f"{WARN}{self.mode}{GREY}")
+        right = " · ".join(right)
+        room = w - cells(right) - 2
+        if cells(left) > room:
+            left = clip(left, max(10, room))
+        gap = w - cells(left) - cells(right)
+        return left + (" " * gap + f"{GREY}{right}{RESET}" if right and gap >= 2 else "")
 
     def banner(self, resumed):
         b = self.backend.name
-        self.emit([f"{ACCENT}✻{RESET} {BOLD}Margin{RESET} · {self.name}",
-                   f"{GREY}  {b} answers your comments here and edits the document; its answers appear in the margin.{RESET}",
-                   f"{GREY}  {'Picking up the earlier conversation. ' if resumed else ''}Type here to talk to it directly · /help{RESET}"])
+        self.chat.add(Banner(f"Margin · {self.name}", [
+            f"{b} answers your comments here and edits the document; its answers appear in the margin.",
+            ("Picking up the earlier conversation. " if resumed else "") + "Type here to talk to it directly · /help"]))
+
+    def replay(self):
+        """The conversation so far, from the agent's own record (if it keeps one)."""
+        history = getattr(self.backend, "history", None)
+        try:
+            events = history(self.session) if history else None
+        except Exception:      # a record we can't read is no reason not to start
+            events = None
+        if not events:
+            return
+        for ev in events:
+            if ev["kind"] in ("user", "text", "tool", "tool_done"):
+                self.on(ev)
+        self.chat.end_stream()
+        self.chat.note("Earlier conversation above.", GREY, lead=f"{GREY}─── {RESET}")
 
     # ------------------------------------------------------------ main loop
 
@@ -794,10 +904,12 @@ class Driver:
             time.sleep(3)
             return
         self.tty = raw_tty()
-        self.screen.write("\x1b[?2004h")
+        self.chat.enter()
         resumed = getattr(self.backend, "known", lambda s: False)(self.session)
         self.mode = getattr(self.backend, "mode", None)
         self.banner(resumed)
+        if resumed:
+            self.replay()
         self.orphan()
         self.recover()
         self.ensure()
@@ -807,8 +919,7 @@ class Driver:
         dec = codecs.getincrementaldecoder("utf-8")("replace")
         fds = []
         last_poll = 0
-        signal.signal(signal.SIGWINCH, lambda *_: setattr(self, "resized", True))
-        self.resized = False
+        signal.signal(signal.SIGWINCH, lambda *_: self.chat.forget())
         while not self.quit:
             if self.backend.fds() != fds:
                 for f in fds:
@@ -819,15 +930,23 @@ class Driver:
                 fds = self.backend.fds()
                 for f in fds:
                     sel.register(f, selectors.EVENT_READ, "agent")
-            busy = bool(self.turn and not self.perms)
-            ready = sel.select(0.125 if busy else 0.4)
+            busy = bool(self.turn and not self.perms) or any(b.state == "running" for b in self.chat.tools.values())
+            wait = 0.1 if busy else 0.4
+            if self.keys.pending() is not None:
+                wait = min(wait, self.keys.pending() + 0.005)
+            try:
+                ready = sel.select(wait)
+            except InterruptedError:
+                ready = []
+            events = []
             for k, _ in ready:
                 if k.data == "in":
-                    data = dec.decode(os.read(0, 65536))
-                    for kind, val in keys(data):
-                        self.key(kind, val)
-                        if self.quit:
-                            break
+                    events += self.keys.feed(dec.decode(os.read(0, 65536)))
+            events += self.keys.flush()
+            for kind, val in events:
+                self.key(kind, val)
+                if self.quit:
+                    break
             if any(k.data == "agent" for k, _ in ready) or (fds and not self.backend.alive()):
                 for ev in self.backend.read():
                     self.on(ev)
@@ -855,8 +974,8 @@ class Driver:
                 os.unlink(os.path.join(self.channel, "state.json"))
             except OSError:
                 pass
-            for out in (lambda: self.screen.write(osc("clear", self.backend.app)), lambda: self.screen.draw([], (0, 0)),
-                        lambda: self.screen.write("\x1b[?2004l"), lambda: restore_tty(getattr(self, "tty", None))):
+            for out in (lambda: self.chat.write(osc("clear", self.backend.app)), self.chat.leave,
+                        lambda: restore_tty(getattr(self, "tty", None))):
                 try:
                     out()
                 except (OSError, ValueError, termios.error):
@@ -895,7 +1014,10 @@ def raw_tty():
 
 def restore_tty(old):
     if old:
-        termios.tcsetattr(0, termios.TCSADRAIN, old)
+        try:
+            termios.tcsetattr(0, termios.TCSADRAIN, old)
+        except termios.error:
+            pass          # the terminal is gone (the pane closed)
 
 
 def backend_for(name, cwd, doc, script, mode, allow, args):

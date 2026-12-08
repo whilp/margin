@@ -1,0 +1,21 @@
+{"type": "user", "isMeta": true, "message": {"role": "user", "content": "<command-name>/model</command-name>"}}
+{"type": "user", "message": {"role": "user", "content": "[margin doc.md c1 · line 3] on \"teh mat\": fix this typo"}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Fixed it."}]}}
+{"type": "assistant", "isSidechain": true, "message": {"role": "assistant", "content": [{"type": "text", "text": "subagent noise"}]}}
+{"type": "user", "message": {"role": "user", "content": "please edit the doc"}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "I'll fix the typo."}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_8a59838022224764a059", "name": "Read", "input": {"file_path": "/work/doc.md"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"tool_use_id": "toolu_8a59838022224764a059", "type": "tool_result", "content": "1\t# Notes\n2\t\n3\tThe cat sat on teh mat.\n4\t"}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_59deb0b495ac45738284", "name": "Edit", "input": {"replace_all": false, "file_path": "/work/doc.md", "old_string": "teh", "new_string": "the"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"tool_use_id": "toolu_59deb0b495ac45738284", "type": "tool_result", "content": "The file /tmp/t1/doc.md has been updated successfully. (file state is current in your context — no need to Read it back)"}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Fixed: **teh** is now **the**."}]}}
+{"type": "user", "message": {"role": "user", "content": "run bash please"}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_9d605887366d444f97b2", "name": "Bash", "input": {"command": "seq 1 40 | sed 's/^/line /'", "description": "Print forty lines"}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"tool_use_id": "toolu_9d605887366d444f97b2", "type": "tool_result", "content": "line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30\nline 31\nline 32\nline 33\nline 34\nline 35\nline 36\nline 37\nline 38\nline 39\nline 40", "is_error": false}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "That printed forty lines."}]}}
+{"type": "user", "message": {"role": "user", "content": "a question please"}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "toolu_55ce7565c1d94d619d93", "name": "AskUserQuestion", "input": {"questions": [{"question": "Which section should I trim?", "header": "Trim", "multiSelect": false, "options": [{"label": "Intro", "description": "the first section"}, {"label": "Method", "description": "the long one"}]}]}}]}}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "Your questions have been answered: \"Which section should I trim?\"=\"Method\". You can now continue with these answers in mind.", "tool_use_id": "toolu_55ce7565c1d94d619d93"}]}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Thanks, I'll trim that one."}]}}
+{"type": "user", "message": {"role": "user", "content": "wide text"}}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "日本語のテキストも正しく折り返されます。全角文字は二つのセルを使います 🙂 絵文字も同じです 🎉。This line mixes English and 日本語 so the wrap has to count cells, not characters."}]}}

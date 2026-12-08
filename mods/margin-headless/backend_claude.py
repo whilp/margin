@@ -17,6 +17,7 @@ its result names no turn and never lands on a comment.
 import glob
 import json
 import os
+import re
 import signal
 import subprocess
 
@@ -91,6 +92,8 @@ class Claude:
         self.sent = {}           # turn id -> text, sent and not yet echoed
         self.echoed = []         # turn ids Claude took into the turn now running
         self.busy = False        # a turn is running, ours or Claude's own
+        self.window = getattr(self, "window", None)   # the model's context window, once a result tells us
+        self.out = 0             # output tokens of this turn so far (estimated while streaming)
 
     # ---------------------------------------------------------- process
 
@@ -113,7 +116,8 @@ class Claude:
         # (permissions.defaultMode in ~/.claude/settings.json) by itself.
         mode = ["--permission-mode", self.mode] if self.mode else []
         base = [self.program] if interactive else [self.program, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
-                                                "--verbose", "--permission-prompt-tool", "stdio", "--replay-user-messages"]
+                                                "--verbose", "--permission-prompt-tool", "stdio", "--replay-user-messages",
+                                                "--include-partial-messages"]
         prompt = ["--append-system-prompt", self.prompt] if self.prompt else []
         return base + resume + mode + prompt + tools + self.args
 
@@ -254,6 +258,78 @@ class Claude:
         self.busy = True
         return [{"kind": "turn_start", "turn": None}]
 
+    def partial(self, ev):
+        """--include-partial-messages: text as it is written, and usage."""
+        t = ev.get("type")
+        if t == "message_start":
+            return self.usage((ev.get("message") or {}).get("usage"))
+        if t == "content_block_delta":
+            d = ev.get("delta") or {}
+            chunk = d.get("text") or d.get("thinking") or d.get("partial_json") or ""
+            if not chunk:
+                return []
+            self.out += max(1, len(chunk) // 4)
+            out = self.started()
+            if d.get("type") == "text_delta":
+                out.append({"kind": "text_delta", "text": chunk})
+            elif d.get("type") == "thinking_delta":
+                out.append({"kind": "activity", "text": "Thinking"})
+            return out + [{"kind": "usage", "output": self.out}]
+        return []
+
+    def usage(self, u):
+        """How full the context window is, from a message's usage."""
+        if not u or not u.get("input_tokens") and not u.get("cache_read_input_tokens"):
+            return []
+        ctx = (u.get("input_tokens") or 0) + (u.get("cache_read_input_tokens") or 0) + (u.get("cache_creation_input_tokens") or 0)
+        return [{"kind": "usage", "context": ctx, "window": self.window}]
+
+    # ---------------------------------------------------------- history
+
+    def history(self, session, limit=400):
+        """The conversation so far as neutral events (user, text, tool,
+        tool_done), read from Claude Code's own record of the session."""
+        path = self.transcript(session)
+        return self.replay(path, limit) if path else []
+
+    def replay(self, path, limit=400):
+        out, keep = [], (self.tools, self.busy, self.out)
+        self.tools = {}
+        try:
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    if e.get("isSidechain") or e.get("isMeta") or e.get("type") not in ("user", "assistant"):
+                        continue
+                    content = (e.get("message") or {}).get("content")
+                    if e["type"] == "user":
+                        words = content if isinstance(content, str) else " ".join(
+                            b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
+                        words = words.strip()
+                        if words and not words.startswith("<"):
+                            out.append(self.said(words))
+                        if isinstance(content, str):
+                            continue
+                    e = {k: v for k, v in e.items() if k not in ("parent_tool_use_id", "isReplay")}
+                    out += [x for x in self.parse(e) if x["kind"] in ("text", "tool", "tool_done")]
+        except OSError:
+            return []
+        finally:
+            self.tools, self.busy, self.out = keep
+        return out[-limit:]
+
+    @staticmethod
+    def said(text):
+        """A message the person sent; a margin comment is shown as one."""
+        m = re.match(r'\[margin \S+ (\S+) · line \d+\] (?:on "(.*?)"|(reply)|on image (\S+)[^:]*): (.*)$', text, re.S)
+        if m:
+            cid, quote, reply, img, body = m.groups()
+            return {"kind": "user", "text": body, "head": f"{cid} · {'reply' if reply else 'comment'}", "quote": quote or img}
+        return {"kind": "user", "text": text}
+
     def parse(self, e):
         t, sub = e.get("type"), e.get("subtype")
         if t == "control_request":
@@ -263,6 +339,8 @@ class Claude:
             return [{"kind": "permission_cancel", "id": e.get("request_id")}]
         if e.get("parent_tool_use_id"):
             return []            # a subagent's inner work: its Task call stands for it
+        if t == "stream_event":
+            return self.partial(e.get("event") or {})
         if t == "system":
             if sub == "init":
                 now = (e.get("session_id"), e.get("model"), e.get("permissionMode"))
@@ -287,7 +365,7 @@ class Claude:
         if t == "assistant":
             if (e.get("message") or {}).get("model") == "<synthetic>":
                 return []        # a local /command's output: its result carries the same text
-            out = self.started()
+            out = self.started() + self.usage((e.get("message") or {}).get("usage"))
             for b in (e.get("message") or {}).get("content") or []:
                 if b.get("type") == "text" and b.get("text", "").strip():
                     out.append({"kind": "text", "text": b["text"].strip()})
@@ -317,6 +395,9 @@ class Claude:
             return out
         if t == "result":
             self.tools.clear()
+            self.out = 0
+            for m in (e.get("modelUsage") or {}).values():
+                self.window = m.get("contextWindow") or self.window
             turns, self.echoed, self.busy = self.echoed, [], False
             if not turns and self.sent and e.get("local_command"):
                 # A local /command may end without an echo: it is the oldest one sent.
@@ -332,7 +413,7 @@ class Claude:
             else:
                 why = e.get("result") or "; ".join(x for x in e.get("errors") or [] if not x.startswith("[ede_diagnostic]")) or sub or "error"
                 end = {"reason": "error", "error": self.explain(why)}
-            return [{"kind": "turn_end", "turns": turns, "text": (e.get("result") or "") if end["reason"] == "done" else "",
+            return ([{"kind": "usage", "window": self.window}] if self.window else []) + [{"kind": "turn_end", "turns": turns, "text": (e.get("result") or "") if end["reason"] == "done" else "",
                      "local": bool(e.get("local_command")), "cost": e.get("total_cost_usd"), **end}]
         if t == "rate_limit_event":
             info = e.get("rate_limit_info") or {}
