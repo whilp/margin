@@ -8,7 +8,7 @@ import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles, shared, setShared,
 } from "herdr";
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans } from "./doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans, readline, READLINE_KEYS } from "./doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
@@ -121,6 +121,9 @@ const FOLD_KEYS = {
   ..."123456".split("").reduce((o, n) => ({ ...o, [n]: (v) => v.foldDepth(Number(n)) }), {}),
 };
 
+// The action a readline chord is bound to (see readlineKey).
+const rlAction = (k) => `margin_rl_${k.replace(/-/g, "_")}`;
+
 const HELP = [
   ["Move"],
   ["j k", "next, previous block"], ["space ⇧space", "page down, up"], ["g G", "top, end"],
@@ -139,6 +142,10 @@ const HELP = [
   ["Document"],
   ["e", "edit the Markdown"], ["t", "the agent’s terminal"], ["⇧t", "the agent’s own screen (its TUI)"],
   ["⇧o", "reopen: as if you closed the tab and opened it again"], ["esc", "cancel, close"],
+  ["Typing, in the editor and every box"],
+  ["⌃a ⌃e", "line start, end"], ["⌃b ⌃f", "back, forward a letter"], ["⌥b ⌥f", "back, forward a word"],
+  ["⌃p ⌃n", "line up, down"], ["⌃k ⌃u", "cut to line end, start"], ["⌃w ⌥d", "cut a word back, forward"],
+  ["⌃d ⌃h", "delete forward, back"], ["⌃y", "put back what you cut"],
 ];
 
 // ---------------------------------------------------------------- view
@@ -176,6 +183,10 @@ export default class Margin extends View {
     this.picks = {};               // question request id -> { question: label | [labels] }
     this.multiDone = {};           // question request id -> multi-choice questions finished
     this.handle = cx.focus_handle();
+    // Herdr's fields bind some of these chords themselves (ctrl-a selects all
+    // on Linux), and a binding beats a key handler, so Margin binds them too,
+    // for fields inside it only; the root's on_action does the edit.
+    cx.bind_keys(READLINE_KEYS.map((k) => ({ keystroke: k, action: rlAction(k), context: "Margin > Input" })));
     this.draft = TextareaState.new({ placeholder: "Comment…" });
     this.draft.set_auto_grow(1, 8);
     this.draft.on("submit", (e, cx) => { if (!e.shift) this.submitComment(cx, Boolean(e.secondary)); });
@@ -873,7 +884,9 @@ export default class Margin extends View {
   }
 
   command(c, cx) {
-    if (c === "edit") this.edit(!this.editing, cx);
+    // An older keys.json binds ctrl-e to edit; in text, ctrl-e is the line's end.
+    if (c === "edit" && this.readlineKey("ctrl-e")) cx.notify();
+    else if (c === "edit") this.edit(!this.editing, cx);
     else if (c === "save") this.save(cx);
     else if (c === "terminal") this.toggleTerminal(cx);
     else if (c === "reopen") this.reopen(cx);
@@ -888,6 +901,8 @@ export default class Margin extends View {
     const k = e.keystroke;
     if (this.hints) { this.hintKey(k, cx); return cx.stop_propagation(); }
     if (k === "escape") { if (this.cancel(cx)) return cx.stop_propagation(); if (this.editing) { this.edit(false, cx); cx.stop_propagation(); } return; }
+    if (this.readlineKey(k)) { cx.stop_propagation(); return cx.notify(); }
+    this.killing = null;
     if (k === "ctrl-e" || k === "cmd-e") { this.edit(!this.editing, cx); return cx.stop_propagation(); }
     if (k === "ctrl-s" || k === "cmd-s") { this.save(cx); return cx.stop_propagation(); }
     if (k === "ctrl-enter" || k === "cmd-enter") {
@@ -908,6 +923,54 @@ export default class Margin extends View {
     cx.stop_propagation();
     cx.notify();
   }
+
+  // Readline keys (ctrl-a, ctrl-k, ctrl-y…) in whichever text has the keys:
+  // the editor, or a comment, reply, find or answer box. Herdr's fields don't
+  // have them all, and not on every platform, so Margin does them itself.
+  // One kill ring for all of them; kills in a row add up, as in Emacs.
+  readlineKey(k, bound = false) {
+    // Which box: the one whose focus event came, else the one open (focus
+    // events can lag, or not come for a box focused by a click). Only a bound
+    // chord guesses: it comes only while a box inside Margin has the keys.
+    const name = [...this.typing].pop() ?? (!bound ? null
+      : this.finding ? "find" : this.otherFor ? "other" : this.replyTo ? "reply" : this.composing ? "draft" : null);
+    const f = this.editing && this.editor ? this.editor
+      : { draft: this.draft, reply: this.reply, find: this.find, other: this.other }[name];
+    if (!f) return false;
+    // A field takes a new caret on its next frame, so keys in quick
+    // succession (a held ctrl-n) would each start from the old one. Until the
+    // field shows a change, go on from where the last key left it.
+    let text = f.value(), r = f.selected_range();
+    const sh = this.rlShadow, same = (x, y) => x.start === y.start && x.end === y.end;
+    if (sh?.f === f && text === sh.readText && same(r, sh.readSel)) { text = sh.text; r = sh.sel; }
+    const op = readline(k, text, r.start, r.end);
+    if (!op) return false;
+    const was = this.killing; this.killing = null;
+    let next = text, at = r;
+    if (op.yank) {
+      if (!this.killed) return true;
+      f.set_selected_range(r); f.replace(this.killed);
+      next = text.slice(0, r.start) + this.killed + text.slice(r.end);
+      at = { start: r.start + this.killed.length, end: r.start + this.killed.length };
+    } else if (op.to !== undefined) {
+      at = { start: op.to, end: op.to };
+      f.set_selected_range(at);
+    } else {
+      const [a, b] = op.cut ?? op.del;
+      if (a >= b) return true;
+      if (op.cut) {
+        const piece = text.slice(a, b), back = b <= r.start && a < r.start;
+        this.killed = was ? (back ? piece + this.killed : this.killed + piece) : piece;
+        this.killing = true;
+      }
+      f.set_selected_range({ start: a, end: b });
+      f.replace("");
+      next = text.slice(0, a) + text.slice(b); at = { start: a, end: a };
+    }
+    this.rlShadow = { f, readText: f.value(), readSel: f.selected_range(), text: next, sel: at };
+    return true;
+  }
+
 
   // ------------------------------------------------------------ keyboard
 
@@ -1368,11 +1431,12 @@ export default class Margin extends View {
 
   render(cx) {
     const t = theme();
-    const root = v_flex().id("margin").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
+    let root = v_flex().id("margin").key_context("Margin").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).bg(BG).text_color(t.foreground).font_family(SANS)
       .on_size_change((size, _cx) => { const z = herdrZoom(), h = size.height / z; if (this.self()?.zoomed) this.height = h; else this.fitNow(h); })
       .on_mouse_down("left", (_e, _cx) => { if (!this.editing && !this.sel && !this.replyTo) this.handle.focus(); })
       .on_drop((e, cx) => { if (this.src !== null && e.paths?.length) this.drop(e.paths, cx); });
+    for (const k of READLINE_KEYS) root = root.on_action(rlAction(k), (_e, cx) => { if (this.readlineKey(k, true)) cx.notify(); });
     if (!this.file) return root.items_center().justify_center().gap(10)
       .child(div().text_size(17).text_color(t.muted).child("Margin"))
       .child(div().id("pick").px(14).py(7).rounded(7).border_1().border_color(t.input).text_size(14).cursor_pointer()
@@ -1407,11 +1471,11 @@ export default class Margin extends View {
   helpCard(t) {
     // With the terminal open the pane is short: the list scrolls rather than run off the top.
     const room = (this.scroll.viewport_size().height || 600) + 34 - 60;
-    return div().absolute().bottom(18).right(20).w(330).rounded(8).bg(t.popover)
+    return div().absolute().bottom(18).right(20).w(360).rounded(8).bg(t.popover)
       .child(v_flex().id("help").max_h(Math.max(160, room)).overflow_y_scroll().px(16).py(12).gap(4).text_size(13)
       .children(HELP.map(([k, what], i) => what === undefined
         ? div().pt(i ? 8 : 0).text_size(12).text_color(t.dim).child(k)
-        : h_flex().gap(12).child(div().w(96).flex_none().text_color(t.foreground).font_family(MONO).text_size(13).child(k)).child(div().flex_1().min_w(0).text_color(t.muted).child(what)))));
+        : h_flex().gap(12).child(div().w(120).flex_none().text_color(t.foreground).font_family(MONO).text_size(13).child(k)).child(div().flex_1().min_w(0).text_color(t.muted).child(what)))));
   }
 
   // One line on the agent, from Herdr's status (the same dot the sidebar

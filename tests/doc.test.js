@@ -1,6 +1,6 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows } from "../mods/margin/doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows, readline } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
@@ -244,6 +244,23 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("contract: the threads file parses", parse(JSON.stringify(C.threads))?.comments.length, C.threads.comments.length);
   eq("contract: authors", byId.c6.thread.map(authorOf), ["Codex", "Claude", "jdoe"]);
   eq("contract: permission previews", C.state.permissions.map((p) => previewLines(p)), [["- teh", "+ the"], []]);
+}
+
+// readline keys in a text field
+{
+  const t = "hello world\nsecond line";
+  eq("ctrl-a goes to the line's start", readline("ctrl-a", t, 15, 15), { to: 12 });
+  eq("ctrl-e goes to the line's end", readline("ctrl-e", t, 2, 2), { to: 11 });
+  eq("ctrl-k cuts to the line's end", readline("ctrl-k", t, 6, 6), { cut: [6, 11] });
+  eq("ctrl-k at a line's end joins the next", readline("ctrl-k", t, 11, 11), { cut: [11, 12] });
+  eq("ctrl-u cuts to the line's start", readline("ctrl-u", t, 15, 15), { cut: [12, 15] });
+  eq("ctrl-u at a line's start joins the last", readline("ctrl-u", t, 12, 12), { cut: [11, 12] });
+  eq("ctrl-w cuts the word before", readline("ctrl-w", t, 11, 11), { cut: [6, 11] });
+  eq("ctrl-w with a selection cuts it", readline("ctrl-w", t, 2, 4), { cut: [2, 4] });
+  eq("alt-f, alt-b by words", [readline("alt-f", t, 0, 0), readline("alt-b", t, 8, 8)], [{ to: 5 }, { to: 6 }]);
+  eq("ctrl-p, ctrl-n keep the column", [readline("ctrl-p", t, 15, 15), readline("ctrl-n", t, 3, 3), readline("ctrl-n", t, 15, 15)], [{ to: 3 }, { to: 15 }, { to: t.length }]);
+  eq("ctrl-d, ctrl-h delete without killing", [readline("ctrl-d", t, 0, 0), readline("ctrl-h", t, 0, 0)], [{ del: [0, 1] }, { del: [0, 0] }]);
+  eq("other keys are left alone", readline("x", t, 0, 0), null);
 }
 
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;

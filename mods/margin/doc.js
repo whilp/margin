@@ -236,3 +236,54 @@ export function tableOf(text) {
   const rows = lines.slice(2).map(cells).map((r) => head.map((_, j) => r[j] ?? { text: "", start: 0, end: 0 }));
   return { head, align: head.map((_, j) => align[j] ?? "left"), rows };
 }
+
+// Readline (Emacs) keys for a text field, as the chat pane's line editor has
+// them (screen.py Editor.key). Takes the key, the text and the selection;
+// returns what to do, or null for a key it leaves alone:
+//   { to }          move the caret
+//   { cut: [a, b] } kill that range (ctrl-y yanks it back)
+//   { del: [a, b] } delete that range, keeping the kill
+//   { yank: true }  insert the last kill
+// Lines are the text's own lines, not the wrapped rows on screen.
+export const READLINE_KEYS = ["ctrl-a", "ctrl-e", "ctrl-b", "ctrl-f", "alt-b", "alt-f", "ctrl-p", "ctrl-n",
+  "ctrl-d", "ctrl-h", "ctrl-k", "ctrl-u", "ctrl-w", "alt-d", "alt-backspace", "ctrl-y"];
+export function readline(k, text, start, end) {
+  if (!READLINE_KEYS.includes(k)) return null;
+  const sel = start !== end, p = sel && (k === "ctrl-a" || k === "ctrl-b" || k === "ctrl-p" || k === "ctrl-u") ? start : end;
+  const a = text.lastIndexOf("\n", p - 1) + 1;
+  const nl = text.indexOf("\n", p), b = nl < 0 ? text.length : nl;
+  const word = (d) => {
+    const w = (i) => /[\p{L}\p{N}_]/u.test(text[i]);
+    let q = p;
+    if (d < 0) { while (q > 0 && !w(q - 1)) q--; while (q > 0 && w(q - 1)) q--; }
+    else { while (q < text.length && !w(q)) q++; while (q < text.length && w(q)) q++; }
+    return q;
+  };
+  const vertical = (d) => {
+    const col = p - a;
+    if (d < 0) { if (!a) return 0; const pa = text.lastIndexOf("\n", a - 2) + 1; return Math.min(pa + col, a - 1); }
+    if (b >= text.length) return text.length;
+    const n2 = text.indexOf("\n", b + 1), nb = n2 < 0 ? text.length : n2;
+    return Math.min(b + 1 + col, nb);
+  };
+  switch (k) {
+    case "ctrl-a": return { to: a };
+    case "ctrl-e": return { to: b };
+    case "ctrl-b": return { to: sel ? start : Math.max(0, p - 1) };
+    case "ctrl-f": return { to: sel ? end : Math.min(text.length, p + 1) };
+    case "alt-b": return { to: word(-1) };
+    case "alt-f": return { to: word(1) };
+    case "ctrl-p": return { to: vertical(-1) };
+    case "ctrl-n": return { to: vertical(1) };
+    case "ctrl-d": return { del: sel ? [start, end] : [p, Math.min(text.length, p + 1)] };
+    case "ctrl-h": return { del: sel ? [start, end] : [Math.max(0, p - 1), p] };
+    // At a line's end ctrl-k joins the next line; at its start ctrl-u joins the last.
+    case "ctrl-k": return { cut: [p, b > p ? b : Math.min(text.length, p + 1)] };
+    case "ctrl-u": return { cut: [p > a ? a : Math.max(0, a - 1), p] };
+    // With a selection, ctrl-w kills it (Emacs's kill-region).
+    case "ctrl-w": case "alt-backspace": return { cut: sel ? [start, end] : [word(-1), p] };
+    case "alt-d": return { cut: [p, word(1)] };
+    case "ctrl-y": return { yank: true };
+  }
+  return null;
+}
