@@ -1,5 +1,5 @@
-// Tests for the pure modules. Run with tests/run.sh (headless Chrome; any
-// ES module runtime works: they import nothing from Herdr).
+// Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
+// is the fallback); they import nothing from Herdr.
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines } from "../mods/margin/protocol.js";
 

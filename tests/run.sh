@@ -2,7 +2,11 @@
 # Runs the tests: margin.py and the driver with python3, the JS modules in Node (or headless Chrome).
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
-PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$here/tests" -p 'test_*.py' 2>&1 | tail -3
+log=$(mktemp)
+rc=0
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s "$here/tests" -p 'test_*.py' >"$log" 2>&1 || rc=$?
+if [ "$rc" -ne 0 ]; then cat "$log"; rm -f "$log"; exit "$rc"; fi
+tail -3 "$log"; rm -f "$log"
 chrome=$(command -v google-chrome || command -v chromium || command -v chromium-browser || true)
 if command -v node >/dev/null 2>&1; then
   # The JS modules are plain ES modules, so Node runs them; Chrome is the fallback.
