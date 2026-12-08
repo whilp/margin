@@ -899,7 +899,7 @@ export default class Margin extends View {
     this.setFolds(next);
   }
 
-  tops() { const out = []; let y = 18; for (let i = 0; i < this.blocks.length; i++) { out.push(y); y += this.bh[i] ?? 0; } return out; }
+  tops() { const out = []; let y = TOP; for (let i = 0; i < this.blocks.length; i++) { out.push(y); y += this.bh[i] ?? 0; } return out; }
 
   page(dir) {
     const vh = this.scroll.viewport_size().height, y = this.scroll.offset().y, tops = this.tops();
@@ -1528,7 +1528,7 @@ export default class Margin extends View {
       items.push({ key: "hint", el: () => v_flex().gap(4).py(2).text_size(13).text_color(t.dim)
         .child(div().child("Select text to comment, or press f and a word’s first letter."))
         .child(div().child("? lists every key.")) });
-      pos.push(tops[0] ?? 18);
+      pos.push(tops[0] ?? TOP);
     }
     const cards = items.map((it, i) => {
       const top = pos[i];
