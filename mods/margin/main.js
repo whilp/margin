@@ -1,7 +1,7 @@
 // Margin: a Markdown document with comments in the right gutter, paired with
 // the Claude Code terminal below it. Select rendered text to comment; the
 // comment goes to Claude, which edits the file and answers in the margin.
-import { View, div } from "gpui-kit";
+import { View, div, image } from "gpui-kit";
 import { randomUUID } from "crypto";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, InputState, Input, ScrollHandle } from "gpui-base";
 import {
@@ -73,8 +73,16 @@ function words(b) {
   return out;
 }
 
+// A block that is only an image: ![alt](src "title"). Those render as a
+// picture you can point at; images inside a paragraph stay as text.
+function imageOf(text) {
+  const m = /^\s*!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+["'(][^)]*)?\)\s*$/.exec(text);
+  return m ? { alt: m[1], src: m[2] } : null;
+}
+
 // Words a jump can land on: what the reader sees, not link targets.
 function visibleWords(b) {
+  if (imageOf(b.text)) return [];
   const hidden = [...b.text.matchAll(/\]\([^)]*\)|<[a-z]+:[^>]*>|^\s*```.*$|^\s*\d+[.)](?=\s)|\[[ xX]\]/gimu)].map((m) => [b.start + m.index, b.start + m.index + m[0].length]);
   return words(b).filter((w) => !hidden.some(([s, e]) => w.start < e && w.end > s));
 }
@@ -119,6 +127,7 @@ function claudePrompt(file, script) {
     `You are paired with a Markdown document the person has open in Herdr's margin view: ${file}`,
     `They read it rendered and comment on passages they select. A comment reaches you as:`,
     `[margin <doc> <id> · line <n>] on "<selected passage>": <their comment>`,
+    `or, for a comment on an image or a point in it: [margin <doc> <id> · line <n>] on image <path> (<w>×<h>) at <x>% from the left, <y>% from the top: <their comment>. Look at the image with your Read tool.`,
     `Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document with your edit tools.`,
     `Your final message in the turn is shown to them in the margin next to the passage, so end with a short answer addressed to them: one to three sentences on what you changed or what you think. Light Markdown is fine.`,
     `To start a thread of your own on a passage: python3 ${script} comment ${file} "exact passage" "your note"`,
@@ -172,7 +181,7 @@ const KEYS = {
   "shift-w": (v) => v.grow(1), "shift-b": (v) => v.growStart(-1),
   "+": (v) => v.expand(), "shift-=": (v) => v.expand(), "shift-+": (v) => v.expand(), "=": (v) => v.expand(), "ctrl-=": (v) => v.expand(),
   "-": (v) => v.shrink(), "ctrl--": (v) => v.shrink(),
-  "v": (v) => v.sentence(0),
+  "v": (v) => (imageOf(v.blocks[v.cursor].text) ? v.pointAt(v.cursor, 0.5, 0.5) : v.sentence(0)),
   "l": (v) => v.sentence(1), "right": (v) => v.sentence(1),
   "h": (v) => v.sentence(-1), "left": (v) => v.sentence(-1),
   "shift-l": (v) => v.grow(1), "shift-right": (v) => v.grow(1),
@@ -219,6 +228,7 @@ export default class Margin extends View {
     this.editing = false;
     this.showResolved = false;
     this.bh = []; this.ch = {}; this.expanded = new Set();
+    this.images = new Map();       // absolute path -> { file, w, h } copied where Herdr can draw it
     this.cursor = 0;               // the block the keyboard is on
     this.composing = false;        // the composer is open on this.sel
     this.findQ = ""; this.finding = false; this.help = false;
@@ -418,6 +428,7 @@ export default class Margin extends View {
   // Runs every 600 ms: pairs the pane, keeps the terminal tucked away at
   // first, and delivers queued comments once Claude can take them.
   tick(cx) {
+    if (this.imagesChanged) { this.imagesChanged = false; cx.notify(); }
     const me = this.self();
     if (!me) return;
     const cl = this.claude();
@@ -498,7 +509,13 @@ export default class Margin extends View {
   message(c, text, isReply) {
     const at = `[margin ${this.name} ${c.id} · line ${lineOf(this.src ?? "", c.start)}]`;
     const said = oneLine(text, 2000);
-    return isReply ? `${at} reply: ${said}` : `${at} on "${oneLine(c.quote, 400)}": ${said}`;
+    if (isReply) return `${at} reply: ${said}`;
+    const img = imageOf(c.quote);
+    if (img) {
+      const it = this.imageFor(img.src), where = c.point ? ` at ${Math.round(c.point.x * 100)}% from the left, ${Math.round(c.point.y * 100)}% from the top` : "";
+      return `${at} on image ${it.abs ?? img.src}${it.w ? ` (${it.w}×${it.h})` : ""}${where}: ${said}`;
+    }
+    return `${at} on "${oneLine(c.quote, 400)}": ${said}`;
   }
 
   // ------------------------------------------------------------ actions
@@ -532,6 +549,7 @@ export default class Margin extends View {
         const n = 1 + Math.max(0, ...d.comments.map((c) => parseInt(c.id.slice(1), 10) || 0));
         const c = { id: `c${n}`, quote: sel.quote, start: sel.start, end: sel.end, status: "queued", created: Date.now(),
           thread: [{ who: "you", text, at: Date.now() }] };
+        if (sel.point) c.point = { x: Math.round(sel.point.x * 1000) / 1000, y: Math.round(sel.point.y * 1000) / 1000 };
         c.pending = this.message(c, text, false);
         d.comments.push(c);
       });
@@ -636,6 +654,7 @@ export default class Margin extends View {
     if (k === "ctrl-e" || k === "cmd-e") { this.edit(!this.editing, cx); return cx.stop_propagation(); }
     if (k === "ctrl-s" || k === "cmd-s") { this.save(cx); return cx.stop_propagation(); }
     if (this.editing || this.typing.size || !this.blocks.length) return;
+    if (this.sel?.point && this.nudge(k)) { this.kb = true; cx.stop_propagation(); return cx.notify(); }
     const act = KEYS[k];
     if (!act) return;
     this.kb = true;
@@ -781,7 +800,76 @@ export default class Margin extends View {
     else { const w = all.find((x) => x.start > this.sel.start && x.start < this.sel.end); if (w) this.setSel(w.start, this.sel.end); }
   }
 
+  // ------------------------------------------------------------ images
+
+  // Herdr draws images only from inside its own folder, so margin.py keeps a
+  // copy there (re-copied when the file changes) and reports its size.
+  imageFor(src) {
+    if (/^[a-z]+:/i.test(src)) return { remote: true };
+    const abs = src.startsWith("/") ? src : `${this.dir}/${decodeURI(src)}`;
+    let it = this.images.get(abs);
+    if (!it) {
+      it = { abs, loading: true };
+      this.images.set(abs, it);
+      this.loadImage(it);
+    }
+    return it;
+  }
+
+  async loadImage(it) {
+    const r = await exec("python3", [this.script, "image", it.abs, `${appHome()}/data/margin/img`]).catch(() => null);
+    try { Object.assign(it, JSON.parse(r?.stdout ?? ""), { loading: false, missing: false }); }
+    catch { Object.assign(it, { loading: false, missing: true }); }
+    this.imagesChanged = true;
+  }
+
+  // A point on an image is a selection of the whole image plus where, as
+  // fractions of its width and height from the top left.
+  pointAt(i, x, y) {
+    const b = this.blocks[i], lead = b.text.length - b.text.trimStart().length;
+    this.setSel(b.start + lead, b.start + b.text.trimEnd().length);
+    this.sel.point = { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
+    this.cursor = i;
+  }
+
+  // With a point placed, the arrows (or h j k l) move it; shift moves it finely.
+  nudge(k) {
+    const m = /^(shift-)?(left|right|up|down|h|j|k|l)$/.exec(k);
+    if (!m) return false;
+    const d = m[1] ? 0.01 : 0.05, p = this.sel.point;
+    const dir = { left: [-1, 0], h: [-1, 0], right: [1, 0], l: [1, 0], up: [0, -1], k: [0, -1], down: [0, 1], j: [0, 1] }[m[2]];
+    p.x = Math.max(0, Math.min(1, p.x + dir[0] * d)); p.y = Math.max(0, Math.min(1, p.y + dir[1] * d));
+    return true;
+  }
+
+  imageRow(b, i, img, t) {
+    const it = this.imageFor(img.src);
+    const W = Math.min(MEASURE, this.docW ? this.docW - 56 - GUTTER - 36 : MEASURE);
+    const w = it.w ? Math.min(W, it.w) : W, h = it.w ? Math.round(w * it.h / it.w) : 120;
+    const live = this.data.comments.filter((c) => c.point && (this.showResolved || c.status !== "resolved") && c.start >= b.start && c.start <= b.end);
+    const pin = (key, p, n, hot, color) => div().absolute().left(p.x * w - 11).top(p.y * h - 11).size(22).rounded(11)
+      .flex().items_center().justify_center().text_size(11).text_color("#0a0a0a").bg(color).border_2().border_color(hot ? "#fafafa" : "#0a0a0a")
+      .id(`pin-${key}`).cursor_pointer().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); if (key !== "new") { this.open = key; this.hover = key; cx.notify(); } })
+      .child(n);
+    const box = div().id(`img-${i}`).relative().w(w).h(h).rounded(6).overflow_hidden().cursor_crosshair()
+      .bg(t.surface).on_mouse_down("left", (e, cx) => {
+        const p = e.local_position; if (!p) return;
+        cx.stop_propagation();
+        this.pointAt(i, p.x / w, p.y / h); this.compose(); cx.notify();
+      });
+    const body = it.remote ? div().p(12).text_size(12).text_color(t.dim).child(`Remote image: ${img.src}`)
+      : it.missing ? div().p(12).text_size(12).text_color(t.dim).child(`Can't show ${img.src}`)
+      : it.loading ? div() : image(`data/margin/img/${it.file}`).size_full();
+    return v_flex().id(`bw-${i}`).w_full().py(8).gap(6)
+      .on_size_change((size, cx) => this.measure(this.bh, i, size.height / (Number(settings()?.zoom ?? 1) || 1), cx))
+      .child(box.child(body)
+        .children(live.map((c, n) => pin(c.id, c.point, String(n + 1), c.id === this.hover || c.id === this.open, c.thread.at(-1)?.who === "claude" ? t.done : t.accent)))
+        .when(Boolean(this.sel?.point && this.sel.start >= b.start && this.sel.start <= b.end), (el) => el.child(pin("new", this.sel.point, "+", true, t.working))))
+      .when(Boolean(img.alt), (el) => el.child(div().text_size(12.5).text_color(t.dim).child(img.alt)));
+  }
+
   compose() {
+    if (!this.sel && imageOf(this.blocks[this.cursor].text)) { this.pointAt(this.cursor, 0.5, 0.5); this.sel.point = null; }
     if (!this.sel) { const b = this.blocks[this.cursor]; const s = sentences(b); this.setSel(s[0]?.start ?? b.start, s.at(-1)?.end ?? b.end); }
     this.composing = true; this.replyTo = null;
     this.draft.focus();
@@ -927,6 +1015,8 @@ export default class Margin extends View {
     const resolved = this.data.comments.filter((c) => c.status === "resolved").length;
     const blockAt = (pos) => { const i = this.blocks.findIndex((b) => pos < b.end + 1); return i < 0 ? this.blocks.length - 1 : i; };
     const rows = this.blocks.map((b, i) => {
+      const img = imageOf(b.text);
+      if (img) return this.imageRow(b, i, img, t);
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b);
       if (hinted) return div().id(`bw-${i}`).w_full().py(5).line_height(1.65)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
@@ -1050,7 +1140,16 @@ export default class Margin extends View {
     return newest?.id !== c.id || c.status === "resolved";
   }
 
+  // The number on a thread's pin, matching the image's pins.
+  pinBadge(c, t) {
+    if (!c.point) return null;
+    const same = this.data.comments.filter((x) => x.point && (this.showResolved || x.status !== "resolved") && x.quote === c.quote);
+    return div().flex_none().size(16).rounded(8).flex().items_center().justify_center().text_size(10).text_color("#0a0a0a")
+      .bg(c.thread.at(-1)?.who === "claude" ? t.done : t.accent).child(String(same.indexOf(c) + 1));
+  }
+
   card(c, t) {
+    const badge = this.pinBadge(c, t);
     if (this.folded(c)) {
       const last = c.thread[c.thread.length - 1];
       return h_flex().id(`card-${c.id}`).px(10).py(7).gap(8).rounded(8).items_center().cursor_pointer()
@@ -1059,6 +1158,7 @@ export default class Margin extends View {
         .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
+        .when(Boolean(badge), (el) => el.child(badge))
         .child(div().flex_none().text_size(11).text_color(last?.who === "claude" ? t.accent : t.dim).child(last?.who === "claude" ? "Claude" : "You"))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(oneLine(last?.text ?? "", 140)))
         .when(c.thread.length > 2, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(String(c.thread.length))));
@@ -1089,6 +1189,7 @@ export default class Margin extends View {
       .when(c.status === "resolved", (el) => el.opacity(0.6))
       .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().text_size(11).text_color(t.dim).child(badge).child("Point on the image")))
       .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(12).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
       .children(c.thread.map(msg))
       .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().text_size(11.5).text_color(footer[1])
