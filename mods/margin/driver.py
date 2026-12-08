@@ -41,7 +41,7 @@ import margin  # noqa: E402
 from asks import short  # noqa: E402
 from pane import Pane, current_question, elapsed  # noqa: E402
 from threads import Threads  # noqa: E402
-from screen import GREY, MINUS, RESET, Chat, Editor, Keys  # noqa: E402
+from screen import GREY, MINUS, RESET, Chat, Editor, Keys, clean, plain  # noqa: E402
 
 def osc(state, app, kind=None, msg=None):
     """Herdr's agent status (OSC 7501): drives the sidebar dots, sounds,
@@ -205,6 +205,15 @@ class Driver(Pane):
             self.begin(cid=nxt["id"], ask=nxt["ask"], tid=tid)
 
     def on(self, ev):
+        """One event from the backend. Every string in it is cleaned of
+        escapes first (an edit's raw text is kept to follow the document),
+        and an event we can't handle is a note, never a dead driver."""
+        try:
+            self.handle(clean(ev), ev.get("edit"))
+        except Exception as e:
+            self.note(f"Margin couldn't handle {self.backend.name}'s {ev.get('kind')!r} event: {plain(repr(e))}", MINUS)
+
+    def handle(self, ev, raw_edit=None):
         k, t = ev["kind"], self.turn
         if k == "ready":
             if ev.get("model") and ev["model"] != self.model:
@@ -237,8 +246,8 @@ class Driver(Pane):
             self.chat.you(ev["text"], ev.get("head"), quote)
         elif k == "tool":
             edit = ev.get("edit")
-            if t and edit:
-                t["tools"][ev["id"]] = edit
+            if t and raw_edit:
+                t["tools"][ev["id"]] = raw_edit
             if t:
                 t["activity"] = f"Preparing {ev['title']}" if ev.get("input_size") is not None else f"Running {ev['title']}"
             self.chat.tool(ev["id"], ev["title"], edit, os.path.dirname(self.doc), ev.get("input_size"))
@@ -251,7 +260,8 @@ class Driver(Pane):
             self.chat.tool_done(ev["id"], ev["ok"], ev.get("output", ""))
         elif k == "permission":
             first = not self.perms
-            self.perms[ev["id"]] = dict(ev, chosen=[], picked=set())
+            ev = dict(ev, title=ev.get("title") or ev.get("tool") or "something", chosen=[], picked=set())
+            self.perms[ev["id"]] = ev
             self.asks[ev["id"]] = self.chat.ask(ev, self.backend.name, lambda w, ev=ev: self.perm_detail(ev, w))
             if first:
                 self.show_perm()

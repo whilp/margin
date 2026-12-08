@@ -147,7 +147,20 @@ def clip(s, width, more="…"):
     return out
 
 
-CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?|[\x00-\x08\x0b-\x1f\x7f]")
+CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def clean(x):
+    """X from outside (an agent's event: strings, lists, dicts) with no
+    escapes or control characters but tabs and newlines in any string, so
+    nothing it carries can drive the terminal."""
+    if isinstance(x, str):
+        return CONTROL.sub("", x.replace("\r\n", "\n"))
+    if isinstance(x, dict):
+        return {k: clean(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return type(x)(clean(v) for v in x)
+    return x
 
 
 def plain(s):
@@ -354,7 +367,7 @@ class Editor:
 
     def insert(self, s, kind="type"):
         s = s.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
-        s = "".join(c for c in s if c == "\n" or c >= " ")
+        s = CONTROL.sub("", s)
         if not s:
             return
         self.snapshot("paste" if len(s) > 1 else kind)
@@ -695,7 +708,11 @@ class Block:
     def lines(self, width, chat):
         key = (width, self.v, chat.verbose if self.foldable else None, self.folded, self.anim(chat))
         if key != self._key:
-            self._key, self._lines = key, self.render(width, chat)
+            try:
+                out = self.render(width, chat)
+            except Exception as e:     # one block that can't draw is one red row, not a dead pane
+                out = [clip(f"{MINUS}Couldn't draw this: {plain(repr(e))}{RESET}", width)]
+            self._key, self._lines = key, out
         return self._lines
 
     def anim(self, chat):

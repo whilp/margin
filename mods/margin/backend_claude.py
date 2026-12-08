@@ -48,7 +48,7 @@ class Claude(Process):
 
     def reset(self):
         self.tools = {}          # tool_use id -> neutral tool event, until its result
-        self.suggest = {}        # permission request id -> Claude's "don't ask again" rules
+        self.asked = {}          # permission request id -> (its tool input as Claude sent it, its "don't ask again" rules)
         self.ready = None        # the init we last reported
         self.sent = {}           # turn id -> text, sent and not yet echoed
         self.echoed = []         # turn ids Claude took into the turn now running
@@ -141,11 +141,11 @@ class Claude(Process):
         """decision: allow, always (allow and keep Claude's suggested rule) or
         deny. For a question, ANSWERS maps each question to the chosen
         label(s); Claude's AskUserQuestion takes multi-select as one string."""
-        sugg = self.suggest.pop(req["id"], None)
+        inp, sugg = self.asked.pop(req["id"], (req.get("input"), None))
         if decision == "deny":
             res = {"behavior": "deny", "message": message or "The person declined this."}
         else:
-            inp = dict(req.get("input") or {})
+            inp = dict(inp or {})
             if answers:
                 inp["answers"] = {q: ", ".join(a) if isinstance(a, list) else a for q, a in answers.items()}
             res = {"behavior": "allow", "updatedInput": inp}
@@ -272,7 +272,7 @@ class Claude(Process):
         if t == "control_request":
             return self.control(e)
         if t == "control_cancel_request":
-            self.suggest.pop(e.get("request_id"), None)
+            self.asked.pop(e.get("request_id"), None)
             return [{"kind": "permission_cancel", "id": e.get("request_id")}]
         if e.get("parent_tool_use_id"):
             return []            # a subagent's inner work: its Task call stands for it
@@ -371,7 +371,7 @@ class Claude(Process):
             self.write({"type": "control_response", "response": {"subtype": "error", "request_id": rid, "error": "not supported by Margin"}})
             return []
         name, inp = req.get("tool_name", "?"), req.get("input") or {}
-        self.suggest[rid] = req.get("permission_suggestions") or None
+        self.asked[rid] = (inp, req.get("permission_suggestions") or None)   # the driver only sees a cleaned copy
         ev = {"kind": "permission", "id": rid, "tool": name, "tool_id": req.get("tool_use_id"), "input": inp, "title": self.title(name, inp),
               "always": bool(req.get("permission_suggestions")), "preview": self.preview(name, inp)}
         if name == "AskUserQuestion":

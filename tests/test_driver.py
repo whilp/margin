@@ -720,5 +720,26 @@ class Mapping(unittest.TestCase):
         self.assertIn("\x1b]7501;state=clear", self.d.chat.out.getvalue())
 
 
+    def test_agent_text_never_reaches_the_terminal_raw(self):
+        self.d.pump()
+        self.d.on({"kind": "turn_start", "turn": self.be.last()})
+        self.d.on({"kind": "tool", "id": "t1", "name": "Edit", "title": "Edit(\x1b]0;evil\x07doc.md)",
+                   "edit": {"path": self.doc, "pairs": [("teh mat", "the\x1b]52;c;aGk=\x07 mat")], "whole": False}})
+        self.perm("r1", title="Bash(\x1b[5nrm)")
+        self.d.draw()
+        out = self.d.chat.out.getvalue()
+        self.assertNotIn("\x1b]52", out)
+        self.assertNotIn("\x1b]0;evil", out)
+        self.assertNotIn("\x1b[5n", out)
+        self.assertEqual(self.d.perms["r1"]["title"], "Bash(rm)")
+        self.assertEqual(self.d.turn["tools"]["t1"]["pairs"][0][1], "the\x1b]52;c;aGk=\x07 mat")   # followed as written
+
+    def test_a_bad_event_is_a_note_not_a_crash(self):
+        self.d.on({"kind": "tool_done"})
+        self.d.on({"kind": "permission", "id": "r9", "tool": "X"})
+        self.d.draw()
+        self.d.sync()
+        self.assertIn("couldn't handle", self.d.chat.out.getvalue())
+
 if __name__ == "__main__":
     unittest.main()

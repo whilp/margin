@@ -170,7 +170,7 @@ class EditorKeys(unittest.TestCase):
     def test_paste_keeps_newlines_and_drops_control(self):
         e = Editor()
         e.insert("a\r\nb\x1b[31m\tc")
-        self.assertEqual(e.text, "a\nb[31m    c")
+        self.assertEqual(e.text, "a\nb    c")      # a whole escape goes, not just its ESC
 
     def test_editor_newlines_history_and_words(self):
         e = screen.Editor()
