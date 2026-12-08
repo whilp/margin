@@ -75,6 +75,8 @@ import signal
 import subprocess
 import time
 
+from asks import short
+
 
 class Backend:
     app = "agent"              # OSC 7501 app=: what Herdr calls it
@@ -154,6 +156,8 @@ class Process(Backend):
 
     def spawn(self, argv, stderr=True):
         """Runs ARGV in its own process group, its pipes non-blocking."""
+        self.buf = {"out": b"", "err": b""}
+        self.stderr = []         # the last lines it wrote that were not events
         self.proc = subprocess.Popen(argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE if stderr else subprocess.DEVNULL, start_new_session=True,
                                      env=dict(os.environ, MARGIN_AGENT=self.name))
@@ -167,6 +171,51 @@ class Process(Backend):
             return True
         except (OSError, AttributeError, ValueError):
             return False
+
+    def read(self):
+        """Drains what the process wrote: each JSON line on stdout goes to
+        parse(); other lines are kept for explain(). An `exit` event comes
+        last once the process has ended."""
+        out = []
+        for key, f in (("out", self.proc and self.proc.stdout), ("err", self.proc and self.proc.stderr)):
+            if not f:
+                continue
+            while True:
+                try:
+                    chunk = os.read(f.fileno(), 65536)
+                except BlockingIOError:
+                    break
+                except OSError:
+                    chunk = b""
+                if not chunk:
+                    break
+                self.buf[key] += chunk
+            *lines, self.buf[key] = self.buf[key].split(b"\n")
+            for line in lines:
+                text = re.sub(r"\x1b\[[0-9;]*m", "", line.decode("utf-8", "replace")).strip()
+                if not text:
+                    continue
+                try:
+                    obj = json.loads(text) if key == "out" else None
+                except ValueError:
+                    obj = None
+                if isinstance(obj, dict):
+                    out.extend(self.parse(obj))
+                else:
+                    self.stderr = (self.stderr + [text])[-20:]
+        if self.proc and self.proc.poll() is not None:
+            code = self.proc.returncode
+            self.proc = None
+            out.append({"kind": "exit", "code": code, "error": self.explain("\n".join(self.stderr[-6:]))})
+        return out
+
+    def parse(self, obj):
+        """One JSON object from stdout -> a list of neutral events."""
+        return []
+
+    def explain(self, text):
+        """The last lines the process wrote -> why it stopped, for the person."""
+        return short(text, 400)
 
     def fds(self):
         return [f for f in (self.proc.stdout, self.proc.stderr) if f] if self.proc else []

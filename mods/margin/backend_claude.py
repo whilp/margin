@@ -44,8 +44,6 @@ class Claude(Process):
         super().__init__(cwd, doc, script, mode, allow, args)
         self.prompt = system_prompt(doc, script) + "\nLook at images with your Read tool." if doc else ""
         self.ids = 0             # control request ids
-        self.buf = {"out": b"", "err": b""}
-        self.stderr = []
         self.reset()
 
     def reset(self):
@@ -98,8 +96,6 @@ class Claude(Process):
     def start(self, session):
         """Starts or resumes SESSION. Raises OSError when claude can't run."""
         self.reset()
-        self.stderr = []
-        self.buf = {"out": b"", "err": b""}
         self.spawn(self.argv(session))
 
     def tui(self, session):
@@ -155,41 +151,6 @@ class Claude(Process):
             if decision == "always" and sugg:
                 res["updatedPermissions"] = sugg
         return self.write({"type": "control_response", "response": {"subtype": "success", "request_id": req["id"], "response": res}})
-
-    def read(self):
-        """Drains what the process wrote; returns neutral events. An `exit`
-        event comes last once the process has ended."""
-        out = []
-        for key, f in (("out", self.proc and self.proc.stdout), ("err", self.proc and self.proc.stderr)):
-            if not f:
-                continue
-            while True:
-                try:
-                    chunk = os.read(f.fileno(), 65536)
-                except BlockingIOError:
-                    break
-                except OSError:
-                    chunk = b""
-                if not chunk:
-                    break
-                self.buf[key] += chunk
-            *lines, self.buf[key] = self.buf[key].split(b"\n")
-            for line in lines:
-                text = line.decode("utf-8", "replace").strip()
-                if not text:
-                    continue
-                if key == "err":
-                    self.stderr = (self.stderr + [text])[-20:]
-                    continue
-                try:
-                    out.extend(self.parse(json.loads(text)))
-                except ValueError:
-                    self.stderr = (self.stderr + [text])[-20:]
-        if self.proc and self.proc.poll() is not None:
-            code = self.proc.returncode
-            self.proc = None
-            out.append({"kind": "exit", "code": code, "error": self.explain("\n".join(self.stderr[-6:]))})
-        return out
 
     # ---------------------------------------------------------- stream-json -> neutral events
 
@@ -464,8 +425,7 @@ class Claude(Process):
                          for b in (r["message"].get("content") or []) if b.get("type") == "text").strip()
         return {"done": True, "text": text, "edits": edits}
 
-    @staticmethod
-    def explain(text):
+    def explain(self, text):
         low = text.lower()
         if "/login" in low or "not logged in" in low or "invalid api key" in low or "oauth" in low and "expired" in low:
             return "Claude isn't logged in. Press F2 (or type /tui) and run /login, then exit to come back."

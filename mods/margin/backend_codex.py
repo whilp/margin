@@ -26,9 +26,7 @@ unanswered. A turn Codex starts itself has no Margin id.
 Margin's session is "codex:<thread id>" once Codex has made a thread; the
 first start makes one, later starts resume it.
 """
-import json
 import os
-import re
 
 from asks import render, short, system_prompt
 from backend import Process
@@ -79,8 +77,6 @@ class Codex(Process):
         self.reset()
 
     def reset(self):
-        self.buf = {"out": b"", "err": b""}
-        self.stderr = []
         self.next_id = 1
         self.thread = None         # Codex thread id: Margin's session, without "codex:"
         self.calls = {}            # JSON-RPC id -> (method, Margin turn id)
@@ -158,39 +154,6 @@ class Codex(Process):
         return self.write({"jsonrpc": "2.0", "id": rid, "result": {"decision": verdict}})
 
     # ---------------------------------------------------------- app-server -> neutral events
-
-    def read(self):
-        out = []
-        for key, f in (("out", self.proc and self.proc.stdout), ("err", self.proc and self.proc.stderr)):
-            if not f:
-                continue
-            while True:
-                try:
-                    chunk = os.read(f.fileno(), 65536)
-                except BlockingIOError:
-                    break
-                except OSError:
-                    chunk = b""
-                if not chunk:
-                    break
-                self.buf[key] += chunk
-            *lines, self.buf[key] = self.buf[key].split(b"\n")
-            for line in lines:
-                text = line.decode("utf-8", "replace").strip()
-                if not text:
-                    continue
-                if key == "err":
-                    self.stderr = (self.stderr + [re.sub(r"\x1b\[[0-9;]*m", "", text)])[-20:]
-                    continue
-                try:
-                    out += self.parse(json.loads(text))
-                except ValueError:
-                    continue
-        if self.proc and self.proc.poll() is not None:
-            code = self.proc.returncode
-            self.proc = None
-            out.append({"kind": "exit", "code": code, "error": short("\n".join(self.stderr[-4:]), 400)})
-        return out
 
     def parse(self, m):
         method, params = m.get("method"), m.get("params") or {}
