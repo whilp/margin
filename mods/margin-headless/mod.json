@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "focusable": true,
+  "palette": [
+    { "title": "Margin (headless): open a Markdown document", "command": "tab.new", "args": { "mod": "margin-headless" }, "words": "doc markdown comment claude headless" },
+    { "title": "Margin (headless): switch to its layout", "command": "layout.switch", "args": { "name": "margin-headless" }, "words": "doc markdown headless" }
+  ]
+}

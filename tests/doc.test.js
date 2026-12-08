@@ -1,7 +1,7 @@
 // Tests for the pure modules. Run with tests/run.sh (headless Chrome; any
 // ES module runtime works: they import nothing from Herdr).
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "../mods/margin/doc.js";
-import { sidecarOf, parse, ask } from "../mods/margin/protocol.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "../mods/margin-headless/doc.js";
+import { sidecarOf, parse, ask, channelOf } from "../mods/margin-headless/protocol.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -78,6 +78,11 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("ask: reply", ask({ doc: "d.md", id: "c1", line: 3, text: "ok", reply: true }), "[margin d.md c1 · line 3] reply: ok");
   eq("ask: image point", ask({ doc: "d.md", id: "c2", line: 5, text: "this?", image: { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } } }),
     "[margin d.md c2 · line 5] on image /p.png (10×20) at 25% from the left, 50% from the top: this?");
+}
+// the driver's channel
+{
+  const a = channelOf("/h/data/m/run", "/w/my notes.md"), b = channelOf("/h/data/m/run", "/x/my notes.md");
+  eq("channel: named for the document, unique per path", [a.startsWith("/h/data/m/run/my_notes.md-"), a !== b, a === channelOf("/h/data/m/run", "/w/my notes.md")], [true, true, true]);
 }
 
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;

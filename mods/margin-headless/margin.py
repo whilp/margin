@@ -2,7 +2,8 @@
 """margin: comments in the margin of a Markdown file, shared with the Herdr margin mod.
 
 Threads live beside the document in .<name>.comments.json. The mod writes the
-person's comments; Claude replies, resolves and leaves its own comments here.
+person's comments, the driver (driver.py) writes the agent's answers, and the
+agent can reply, resolve and leave its own comments here.
 
 For Claude (and for you, by hand):
 
@@ -16,9 +17,6 @@ For the mod:
 
   margin.py image   PATH CACHE_DIR      copy an image where Herdr can show it;
                                         prints {"file", "w", "h"}
-  margin.py answers TRANSCRIPT DOC JSON Claude's answers to margin messages
-                                        (JSON maps id -> message sent); prints
-                                        {id: {"text", "edits"}} for finished turns
 """
 import hashlib
 import json
@@ -154,75 +152,6 @@ def image(path, cache):
     print(json.dumps({"file": key + ext, "w": size[0], "h": size[1]}))
 
 
-def norm(s):
-    return " ".join(s.split())
-
-
-def answers(transcript, doc, asked):
-    """Claude Code writes each session to a JSONL transcript. For each margin
-    message, find the turn it started and return what Claude ended that turn
-    saying, with the new text of each edit it made to DOC on the way.
-    Only finished turns count."""
-    doc = os.path.abspath(doc)
-    turns = []  # [prompt, blocks, ended]
-
-    def prompt_of(e):
-        if e.get("isSidechain") or e.get("isMeta") or e.get("isCompactSummary"):
-            return None
-        if e.get("type") == "attachment":
-            a = e.get("attachment") or {}
-            return a.get("prompt") if a.get("type") == "queued_command" and isinstance(a.get("prompt"), str) else None
-        if e.get("type") != "user":
-            return None
-        c = (e.get("message") or {}).get("content")
-        if isinstance(c, str):
-            return c
-        if isinstance(c, list) and not any(b.get("type") == "tool_result" for b in c if isinstance(b, dict)):
-            return "".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text") or None
-        return None
-
-    with open(transcript, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            p = prompt_of(e)
-            if p is not None:
-                if turns:
-                    turns[-1][2] = True
-                turns.append([p, [], False])
-            elif not turns or e.get("isSidechain"):
-                continue
-            elif e.get("type") == "system" and e.get("subtype") in ("turn_duration", "stop_hook_summary"):
-                turns[-1][2] = True
-            elif e.get("type") == "assistant":
-                turns[-1][1].extend(b for b in (e.get("message") or {}).get("content") or [] if isinstance(b, dict))
-
-    out = {}
-    for cid, msg in asked.items():
-        head, want = msg.split("]", 1)[0], norm(msg)[:600]
-        turn = next((t for t in reversed(turns) if head in t[0] and want in norm(t[0])), None)
-        if not turn or not turn[2]:
-            continue
-        texts, after, edits = [], [], []
-        for b in turn[1]:
-            if b.get("type") == "text" and b.get("text", "").strip():
-                texts.append(b["text"].strip())
-                after.append(b["text"].strip())
-            elif b.get("type") == "tool_use":
-                after = []
-                inp = b.get("input") or {}
-                if inp.get("file_path") and os.path.abspath(inp["file_path"]) == doc:
-                    for m in [inp] + list(inp.get("edits") or []):
-                        if isinstance(m.get("new_string"), str) and len(m["new_string"].strip()) > 2:
-                            edits.append(m["new_string"].strip())
-        text = "\n\n".join(after) or (texts[-1] if texts else "")
-        if text:
-            out[cid] = {"text": text, "edits": edits}
-    print(json.dumps(out, ensure_ascii=False))
-
-
 def main(argv):
     if len(argv) < 2 or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -230,8 +159,6 @@ def main(argv):
     cmd, doc, rest = argv[0], argv[1], argv[2:]
     if cmd == "image" and len(rest) == 1:
         image(doc, rest[0])
-    elif cmd == "answers" and len(rest) == 2:
-        answers(doc, rest[0], json.loads(rest[1]))
     elif cmd == "list":
         _, data = load(doc)
         open_ = [c for c in data["comments"] if c.get("status") != "resolved"]
