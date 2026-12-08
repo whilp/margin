@@ -390,22 +390,28 @@ export default class Margin extends View {
     const me = this.self(), cl = this.claude();
     if (!me) return;
     if (!cl) { this.startClaude(); return; }
-    if (me.zoomed) { run("pane.zoom", { pane: me.pane }); this.fitTerminal(me); run("pane.focus", { pane: cl.pane }); }
+    if (me.zoomed) { this.fitTerminal(me); run("pane.zoom", { pane: me.pane }); run("pane.focus", { pane: cl.pane }); }
     else { run("pane.zoom", { pane: me.pane }); run("pane.focus", { pane: me.pane }); }
   }
 
-  // A fresh split is half and half; the first time it opens, give the
-  // document about two thirds.
-  fitTerminal(me) {
-    if (this.fitted || !this.height) return;
-    this.fitted = true;
-    run("pane.resize", { pane: me.pane, direction: "down", px: Math.round(this.height * 0.15) });
+  // Each time the terminal opens, the document gets about two thirds of the
+  // height: measured once the pane is unzoomed, so it holds after reloads
+  // and after someone drags the divider somewhere silly.
+  fitTerminal(_me) { this.wantFit = Date.now(); }
+
+  fitNow(h) {
+    const me = this.self();
+    if (!this.wantFit || !this.height || !me || me.zoomed) return;
+    if (Date.now() - this.wantFit > 3000) { this.wantFit = 0; return; }
+    this.wantFit = 0;
+    const delta = Math.round(this.height * 0.68 - h);
+    if (Math.abs(delta) > 24) run("pane.resize", { pane: me.pane, direction: delta > 0 ? "down" : "up", px: Math.abs(delta) });
   }
 
   openTerminal() {
     const me = this.self(), cl = this.claude();
     if (!me || !cl) return;
-    if (me.zoomed) { run("pane.zoom", { pane: me.pane }); this.fitTerminal(me); }
+    if (me.zoomed) { this.fitTerminal(me); run("pane.zoom", { pane: me.pane }); }
     run("pane.focus", { pane: cl.pane });
   }
 
@@ -415,7 +421,9 @@ export default class Margin extends View {
     const me = this.self();
     if (!me) return;
     const cl = this.claude();
-    if (me.focused && !this.wasFocused && !this.editing && !this.typing.size) this.handle.focus();
+    // Whenever the pane has the keyboard and no field of ours wants it, the
+    // document takes it (zooming or a reload can drop it on the floor).
+    if (me.focused && !this.editing && !this.typing.size && !this.handle.is_focused()) this.handle.focus();
     this.wasFocused = me.focused;
     const others = panes().filter((p) => p.tab === me.tab && p.pane !== me.pane);
     if (!cl && !others.length && !this.autostarted) { this.autostarted = true; this.startClaude(); }
@@ -831,7 +839,7 @@ export default class Margin extends View {
     const t = theme();
     const root = v_flex().id("margin").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).bg(t.background).text_color(t.foreground)
-      .on_size_change((size, _cx) => { const z = Number(settings()?.zoom ?? 1) || 1; if (this.self()?.zoomed) this.height = size.height / z; })
+      .on_size_change((size, _cx) => { const z = Number(settings()?.zoom ?? 1) || 1, h = size.height / z; if (this.self()?.zoomed) this.height = h; else this.fitNow(h); })
       .on_mouse_down("left", (_e, _cx) => { if (!this.editing && !this.sel && !this.replyTo) this.handle.focus(); });
     if (!this.file) return root.items_center().justify_center().gap(10)
       .child(div().text_size(15).text_color(t.muted).child("Margin"))
