@@ -59,6 +59,7 @@ tucks it away; `t` shows it.
 | `r` on a draft | add to it; **Edit** on its card changes your last message. `⏎` keeps it a draft, `⌃⏎` sends it now; the agent gets all its messages as one comment |
 | `]` `[` | next, previous thread: opens it beside its passage |
 | `r` `x` `o` | reply, resolve (stops Claude if it is answering it), fold the thread here |
+| select in a thread, `r` | reply quoting the words you selected (or click "Reply to selection"; "Quote selection" when the reply box is open) |
 | `⇧r` | resend a message that was interrupted or failed |
 | `y` `a` `d` | allow, always allow (this session), deny the first thing Claude asks to do |
 | `1`–`9` | answer Claude's question: an option, Other… (type an answer), or Done on a multi-choice one |

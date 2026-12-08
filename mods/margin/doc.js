@@ -112,6 +112,12 @@ const URL_RE = /https?:\/\/[^\s<>]+/g;
 export function linkedText(text) {
   if (!URL_RE.test(text ?? "")) return null;
   URL_RE.lastIndex = 0;
+  return asTyped(text);
+}
+// The same, whether or not the words hold an address: a message you can
+// select in, drawn exactly as typed.
+export function asTyped(text) {
+  URL_RE.lastIndex = 0;
   const esc = (s) => s.replace(/[\\`*_{}[\]()#+\-.!|<>~&]/g, "\\$&");
   const line = (l) => {
     let out = "", at = 0;
@@ -131,6 +137,24 @@ export function linkedText(text) {
   };
   const ls = text.split("\n");
   return ls.map((l, i) => line(l) + (i < ls.length - 1 && l.trim() && ls[i + 1].trim() ? "\\" : "")).join("\n");
+}
+
+// Quote-reply. QUOTE (words selected in a thread) as a Markdown quote that
+// opens a reply: each line behind "> ", then a blank line for the reply.
+export function quoteOf(quote) {
+  const ls = String(quote ?? "").replace(/\r/g, "").trim().split("\n");
+  return ls.map((l) => (l.trim() ? `> ${l}` : ">")).join("\n") + "\n\n";
+}
+// A message you typed, cut into runs of quoted lines ("> ...") and your
+// own words, so the quotes can be drawn quietly: [{quote, text}], the
+// quote markers taken off.
+export function quoteParts(text) {
+  const out = [];
+  for (const l of String(text ?? "").split("\n")) {
+    const q = /^ {0,3}>/.test(l), body = q ? l.replace(/^ {0,3}> ?/, "") : l, last = out.at(-1);
+    if (last && last.quote === q) last.text += "\n" + body; else out.push({ quote: q, text: body });
+  }
+  return out.map((p) => ({ quote: p.quote, text: p.text.replace(/^\n+|\n+$/g, "") })).filter((p) => p.text.trim());
 }
 
 export const lineOf = (src, at) => src.slice(0, at).split("\n").length;

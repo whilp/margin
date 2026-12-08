@@ -8,8 +8,10 @@ import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles, shared, setShared,
 } from "herdr";
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans, readline, READLINE_KEYS, linkedText } from "./doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans, readline, READLINE_KEYS, asTyped, quoteOf, quoteParts } from "./doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
+// A message's own words for a one-line preview: a quote it replies to is left out.
+const ownWords = (m) => { if (!m) return ""; if (fromAgent(m)) return m.text ?? ""; const own = quoteParts(m.text).filter((p) => !p.quote).map((p) => p.text).join(" "); return own || (m.text ?? ""); };
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
@@ -113,7 +115,7 @@ const KEYS = {
   "n": (v) => v.findFrom((v.sel?.start ?? 0) + 1, 1), "shift-n": (v) => v.findFrom((v.sel?.start ?? 1) - 1, -1),
   "]": (v) => v.thread(1), "[": (v) => v.thread(-1),
   "o": (v) => { const c = v.current(); if (c) v.open = v.open === c.id ? null : c.id; },
-  "r": (v) => { const c = v.current(); if (c) v.startReply(c.id); },
+  "r": (v) => { const c = v.quoteSel ? { id: v.quoteSel.id } : v.current(); if (c) v.startReply(c.id); },
   "x": (v, cx) => { const c = v.current(); if (c && c.status !== "draft") v.resolve(c.id, c.status !== "resolved", cx); },
   "e": (v, cx) => v.edit(true, cx),
   "t": (v, cx) => v.toggleTerminal(cx),
@@ -146,7 +148,7 @@ const HELP = [
   ["+ -", "grow to sentence, block; back"], ["⇧← ⇧→", "end in, out by a word"],
   ["/ n N", "find, next, previous"],
   ["Discuss"],
-  ["c ⏎", "comment on the selection"], ["⏎ in a comment", "keep it as a draft"], ["r on a draft", "add to it (Edit on its card changes it)"], ["⌃⏎", "send it now; elsewhere, send every draft"], ["⌘v", "comment with the image you copied"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
+  ["c ⏎", "comment on the selection"], ["⏎ in a comment", "keep it as a draft"], ["r on a draft", "add to it (Edit on its card changes it)"], ["⌃⏎", "send it now; elsewhere, send every draft"], ["⌘v", "comment with the image you copied"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"], ["select in a thread, r", "reply quoting it"],
   ["⇧r", "resend an interrupted message"], ["y a d", "allow, always allow, deny the first request"],
   ["1–9", "answer the first question"],
   ["Sections"],
@@ -174,6 +176,7 @@ export default class Margin extends View {
     this.editMsg = null;           // {id, i}: the reply box edits that draft's message i instead
     this.hover = null;
     this.hoverChanged = null;   // the thread whose "Changed N passages" is under the mouse
+    this.quoteSel = null;       // { id, key, text }: words selected in a thread's message, for a quote-reply
     this.editing = false;
     this.showResolved = false;
     this.bh = []; this.bhKey = []; this.rh = {}; this.ch = {}; this.expanded = new Set(); this.more = new Set();
@@ -722,6 +725,7 @@ export default class Margin extends View {
     const quote = this.src.slice(start, end);
     if (!quote.trim()) return;
     this.sel = { start, end, quote };
+    this.quoteSel = null;
     this.cursor = this.blocks.indexOf(block);
     this.replyTo = null;
     this.composing = true;
@@ -800,9 +804,41 @@ export default class Margin extends View {
   startReply(id) {
     const c = this.data.comments.find((x) => x.id === id);
     if (!c || ["resolved", "queued", "sent"].includes(c.status)) return;
+    // Words selected in this thread open the reply quoted, the caret after the quote.
+    const quote = this.quoteSel?.id === id ? quoteOf(this.quoteSel.text) : "";
+    this.quoteSel = null;
     this.open = id; this.replyTo = id; this.editMsg = null; this.sel = null; this.composing = false;
-    this.reply.set_value(""); this.attach.reply = [];
+    this.reply.set_value(quote); this.attach.reply = [];
+    this.reply.set_selected_range({ start: quote.length, end: quote.length });
     this.reply.focus();
+  }
+
+  // Words selected in a thread while its reply box is open go in where the
+  // caret is, as a quote of their own.
+  insertQuote() {
+    const q = this.quoteSel; if (!q || q.id !== this.replyTo) return;
+    this.quoteSel = null;
+    const v = this.reply.value(), r = this.reply.selected_range();
+    this.reply.replace(ownParagraph(v, r.start, r.end, quoteOf(q.text).trimEnd()) + (v.slice(r.end) ? "" : "\n\n"));
+    this.reply.focus();
+  }
+
+  // A settled selection in a thread's message (KEY names the view, MD is
+  // its Markdown): kept so Reply or r quotes it; cleared when that view's
+  // selection goes.
+  quoteSelect(c, key, md, s, cx) {
+    let text = s?.text?.trim();
+    // A drag that starts or ends inside a word takes the whole word, as in the document.
+    if (text && s.range) {
+      const w = /[\p{L}\p{N}'’_-]/u;
+      let a = s.range.start, b = s.range.end;
+      while (a > 0 && w.test(md[a - 1]) && w.test(md[a])) text = md[--a] + text;
+      while (b < md.length && w.test(md[b]) && w.test(md[b - 1])) text += md[b++];
+    }
+    if (text && !["resolved", "queued", "sent"].includes(c.status)) this.quoteSel = { id: c.id, key, text };
+    else if (this.quoteSel?.key === key) this.quoteSel = null;
+    else return;
+    cx.notify();
   }
 
   // Edits your last message on a draft, in the reply box.
@@ -2122,10 +2158,11 @@ export default class Margin extends View {
         .when(Boolean(badge), (el) => el.child(badge))
         .when(unread(c), (el) => el.child(div().flex_none().size(6).rounded(3).bg(t.accent)))
         .child(div().flex_none().text_size(12).text_color(t.dim).child(authorOf(last)))
-        .child(div().flex_1().min_w(0).truncate().text_size(14).text_color(hot ? tintsOf(t).text : t.muted).child(oneLine((last?.text ?? "").replace(/[*_`#>]/g, ""), 140)))
+        .child(div().flex_1().min_w(0).truncate().text_size(14).text_color(hot ? tintsOf(t).text : t.muted).child(oneLine(ownWords(last).replace(/[*_`#>]/g, ""), 140)))
         .when(c.thread.length > 2, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(String(c.thread.length))));
     }
     const replying = this.replyTo === c.id;
+    const quoted = this.quoteSel?.id === c.id;
     const waiting = c.status === "queued" || c.status === "sent";
     const asks = this.askingThread()?.id === c.id && !this.editing;
     // A note at rest is grey beside the text; the one you're on reads at body colour.
@@ -2139,7 +2176,7 @@ export default class Margin extends View {
     const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(13)
       .on_click((_e, cx) => { this.expanded.add(c.id); cx.notify(); })
       .child(div().flex_none().text_size(12).text_color(t.dim).child(authorOf(m)))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(m.text.replace(/[*_`#>]/g, ""), 160)));
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(ownWords(m).replace(/[*_`#>]/g, ""), 160)));
     // A long answer shows its first lines and "Show more", so one card
     // doesn't push the other threads far down the gutter.
     const long = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER && !this.more.has(`${c.id}-${i}`);
@@ -2157,18 +2194,23 @@ export default class Margin extends View {
     const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(13)
       .child(div().flex_none().text_size(12).text_color(t.dim).child("You picked"))
       .child(div().flex_1().min_w(0).whitespace_normal().text_color(ink).child(m.text));
-    // Your words stay plain text, unless they hold a web address: then
-    // Markdown draws them as typed, with the address a link.
-    const linked = (m) => !fromAgent(m) && linkedText(m.text);
+    // Any message can be selected in: Reply (or r) then quotes the selection.
+    const selectable = (key, md) => TextView.markdown(key, md).selectable(true).raw_html(false)
+      .on_selection_change((s, cx) => this.quoteSelect(c, key, md, s, cx));
+    // Your words are drawn as typed (an address is a link); a quote you
+    // replied to sits above them, small, grey and slanted, without its "> ".
+    const typed = (m, i) => v_flex().gap(4).children(quoteParts(m.text).map((p, k) => p.quote
+      ? div().text_size(13).italic().text_color(t.dim).whitespace_normal().child(p.text)
+      : div().when(!active, (el) => el.opacity(0.62)).child(selectable(`msg-${c.id}-${i}-${k}`, asTyped(p.text)))));
     const msg = (m, i) => m.picked ? pick(m, i) : i < c.thread.length - 2 && !this.expanded.has(c.id) ? old(m, i) : v_flex().gap(2).pt(i ? 8 : 0)
       .child(div().text_size(12).text_color(t.dim).child(authorOf(m)))
       .child(div().text_size(14).line_height(1.5).text_color(ink).whitespace_normal()
         .when(long(m, i), (el) => el.max_h(LONG_HEIGHT).overflow_hidden())
         // Markdown draws in the theme's foreground whatever colour it is given, so at rest it fades instead.
-        .when((fromAgent(m) || Boolean(linked(m))) && !active, (el) => el.opacity(0.62))
-        .child(!fromAgent(m) ? (linked(m) ? TextView.markdown(`msg-${c.id}-${i}`, linked(m)).selectable(true).raw_html(false) : m.text) : m.text.length <= LONG_ANSWER ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false)
+        .when(fromAgent(m) && !active, (el) => el.opacity(0.62))
+        .child(!fromAgent(m) ? typed(m, i) : m.text.length <= LONG_ANSWER ? selectable(`msg-${c.id}-${i}`, m.text)
           : div().id(`full-${c.id}-${i}`).flex_none().on_size_change((size, _cx) => { this.full[`${c.id}-${i}`] = size.height / herdrZoom(); })
-            .child(TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false))))
+            .child(selectable(`msg-${c.id}-${i}`, m.text))))
       .when(Boolean(m.images?.length), (el) => el.child(div().pt(4).child(this.thumbs(`${c.id}-${i}`, m.images, t))))
       .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
       .when(Boolean(m.edits), (el) => el.child(div().id(`chg-${c.id}-${i}`).pt(3).text_size(12).text_color(t.dim)
@@ -2178,7 +2220,7 @@ export default class Margin extends View {
     return v_flex().id(`card-${c.id}`).py(3)
       .when(c.status === "resolved", (el) => el.opacity(0.6))
       .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      // No stop on mouse down here: it would keep a drag from selecting words in a message.
       .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().text_size(12).text_color(t.dim).child(badge).child("Point on the image")))
       .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(13).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
       .children(c.thread.map((m, i) => (i === this.editingAt(c.id) ? null : msg(m, i))).filter(Boolean))
@@ -2190,15 +2232,17 @@ export default class Margin extends View {
       .when(replying, (el) => el.child(v_flex().pt(8).gap(6)
         .when(this.attach.reply.length > 0, (r) => r.child(this.thumbs("reply", this.attach.reply, t, (i) => this.attach.reply.splice(i, 1))))
         .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.surface).text_size(14).text_color(tintsOf(t).text))
-        .child(h_flex().gap(12).text_size(13).child(div().flex_1())
+        .child(h_flex().gap(12).text_size(13)
+          .when(quoted, (r) => r.child(link(`r-quote-${c.id}`, "Quote selection", () => this.insertQuote())))
+          .child(div().flex_1())
           .when(c.status === "draft", (r) => r
             .child(link(`r-cancel-${c.id}`, "Cancel", () => { this.replyTo = null; this.editMsg = null; this.reply.set_value(""); this.attach.reply = []; this.handle.focus(); }))
             .child(link(`r-keep-${c.id}`, this.editingAt(c.id) !== null ? "Save" : "Add", (cx) => this.submitReply(cx), t.muted))
             .child(link(`r-now-${c.id}`, "Send now", (cx) => this.submitReply(cx, true), tintsOf(t).text)))
           .when(c.status !== "draft", (r) => r.child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.muted))))))
-      .when(!replying, (el) => el.child(h_flex().pt(6).gap(12).text_size(13).when(!active, (r) => r.opacity(0))
+      .when(!replying, (el) => el.child(h_flex().pt(6).gap(12).text_size(13).when(!active && !quoted, (r) => r.opacity(0))
         .when(c.status === "draft", (r) => r.child(link(`edit-${c.id}`, "Edit", () => this.startEdit(c.id))))
-        .when(c.status !== "resolved" && !waiting, (r) => r.child(link(`reply-${c.id}`, "Reply", () => this.startReply(c.id))))
+        .when(c.status !== "resolved" && !waiting, (r) => r.child(link(`reply-${c.id}`, quoted ? "Reply to selection" : "Reply", () => this.startReply(c.id))))
         // A draft was never sent: Discard throws it away.
         .child(c.status === "draft" ? link(`res-${c.id}`, "Discard", (cx) => this.discard(c.id, cx))
           : link(`res-${c.id}`, c.status === "resolved" ? "Reopen" : "Resolve", (cx) => this.resolve(c.id, c.status !== "resolved", cx)))
