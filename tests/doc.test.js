@@ -1,7 +1,7 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "../mods/margin/doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines } from "../mods/margin/protocol.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest } from "../mods/margin/doc.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, queueReply, resend, setResolved } from "../mods/margin/protocol.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -90,6 +90,37 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 {
   const a = channelOf("/h/data/m/run", "/w/my notes.md"), b = channelOf("/h/data/m/run", "/x/my notes.md");
   eq("channel: named for the document, unique per path", [a.startsWith("/h/data/m/run/my_notes.md-"), a !== b, a === channelOf("/h/data/m/run", "/w/my notes.md")], [true, true, true]);
+}
+
+// what the mod does to the threads
+{
+  const d = parse("");
+  const ask = (c) => ({ kind: "comment", id: c.id });
+  const id = addComment(d, { quote: "q", start: 0, end: 1, point: { x: 0.12345, y: 0.5 } }, "why?", ask, 7);
+  const c = d.comments[0];
+  eq("add: next id, queued with its ask, point rounded", [id, c.status, c.ask, c.point, nextId(d)], ["c1", "queued", { kind: "comment", id: "c1" }, { x: 0.123, y: 0.5 }, "c2"]);
+  eq("reply: refused while queued (it would replace that ask), sent or resolved",
+    ["queued", "sent", "resolved"].map((st) => { c.status = st; return queueReply(d, "c1", "more", ask); }), [false, false, false]);
+  Object.assign(c, { status: "interrupted", asked: { id: "c1" }, turn: "t1", error: "x" });
+  delete c.ask;
+  eq("reply: forgets the old turn, so its late end can't land", [queueReply(d, "c1", "more", ask), c.status, c.turn, c.asked, c.thread.length], [true, "queued", undefined, undefined, 2]);
+  Object.assign(c, { status: "error", asked: { id: "c1" }, turn: "t2" });
+  delete c.ask;
+  eq("resend: queues what was asked, without its turn", [resend(d, "c1"), c.status, c.ask, c.turn], [true, "queued", { id: "c1" }, undefined]);
+  eq("resend: only an ended turn", resend(d, "c1"), false);
+  c.status = "sent"; c.turn = "t3";
+  eq("resolve: stops the turn answering it", setResolved(d, "c1", true), "t3");
+  Object.assign(c, { status: "interrupted" });
+  setResolved(d, "c1", true);
+  eq("reopen: brings back interrupted (and so Resend)", [setResolved(d, "c1", false), c.status], [null, "interrupted"]);
+  eq("parse: unreadable shapes are null, like margin.py", ["[]", '{"comments": 3}', '{"comments": [1]}', "{}"].map((r) => parse(r)?.comments ?? null), [null, null, null, []]);
+}
+// following a rewrite
+{
+  const src = "sits here. A long way off. The cat sits on the mat.";
+  const c = { quote: "lies", start: 40, end: 44, follow: ["sits"] };
+  anchor(src, c);
+  eq("follow: the occurrence nearest the old place", [c.start, nearest(src, "sits", 0)], [src.lastIndexOf("sits"), 0]);
 }
 
 // the contract with the driver (tests/fixtures/contract.json; test_contract.py reads the same file)

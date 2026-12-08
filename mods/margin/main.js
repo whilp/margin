@@ -8,8 +8,8 @@ import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "./doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines } from "./protocol.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest } from "./doc.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, queueReply, resend, setResolved } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
@@ -207,9 +207,13 @@ export default class Margin extends View {
 
   watch(cx) {
     cx.spawn(async (cx) => {
+      // The next watch is armed before the files are read, so a change
+      // that lands while we read is never missed.
+      const arm = () => watchFolder(this.dir).catch(() => null);
+      let next = arm();
       for (;;) {
-        let paths;
-        try { paths = await watchFolder(this.dir); } catch { paths = null; }
+        let paths = await next;
+        next = arm();
         if (paths === null) { await new Promise((r) => cx.timer.after(2000, r)); paths = [this.file, this.side]; }
         // The watch reports real paths: on macOS /tmp/x comes back as
         // /private/tmp/x. A path that ends with ours is ours.
@@ -228,33 +232,37 @@ export default class Margin extends View {
     cx.spawn(async (cx) => {
       const path = `${this.channel}/state.json`;
       for (;;) {
+        const next = watchFolder(this.channel).then(() => true, () => false);   // armed before the read
         const raw = await readTextFile(path).catch(() => null);
         if (raw !== this.drvRaw) {
           try { this.drv = raw ? JSON.parse(raw) : null; this.drvRaw = raw; } catch { /* mid-write: the next change has it */ }
           const open = new Set(this.perms().map((p) => p.id));
           for (const id of [...this.answered]) if (!open.has(id)) this.answered.delete(id);
+          for (const m of [this.seenAt, this.picks, this.multiDone]) for (const id of Object.keys(m)) if (!open.has(id)) delete m[id];
           const fresh = this.perms().some((p) => !this.seenAt[p.id]);
           for (const p of this.perms()) this.seenAt[p.id] ??= Date.now();
           if (fresh) this.showAsking();
           cx.notify();
         }
-        let ok = true;
-        try { await watchFolder(this.channel); } catch { ok = false; }
-        if (!ok) await new Promise((r) => cx.timer.after(1500, r));
+        if (!await next) await new Promise((r) => cx.timer.after(1500, r));
       }
     });
   }
 
-  // Read-modify-write on the threads file, retried if the driver or agent wrote in between.
-  async mutate(fn) {
-    for (let i = 0; i < 4; i++) {
-      const raw = await readTextFile(this.side);
+  // Read-modify-write on the threads file, retried (with a pause, while
+  // the driver or agent writes) if it changed in between. FN may return
+  // false to change nothing. True once the change is in the file.
+  async mutate(fn, cx) {
+    for (let i = 0; i < 8; i++) {
+      if (i) await new Promise((r) => cx.timer.after(25 * i, r));
+      const raw = await readTextFile(this.side).catch(() => null);
       const data = parse(raw);
       if (!data) { this.readThreads(raw); return false; }
       this.adopt(data);
-      fn(data);
+      if (fn(data) === false) return true;
       if (this.src !== null) for (const c of data.comments) { anchor(this.src, c); delete c.detached; }
       const text = JSON.stringify(data, null, 2) + "\n";
+      if (text === raw) { this.data = data; this.reanchor(); return true; }
       try {
         await writeTextFile(this.side, text, raw);
         this.sideRaw = text; this.data = data; this.reanchor();
@@ -303,7 +311,7 @@ export default class Margin extends View {
   // driver has said, the backend this tab asks for (claude by default).
   agentName() {
     if (this.drv?.backend) this.lastName = this.drv.backend;
-    const asked = props()?.backend ?? "claude";
+    const asked = props()?.backend || "claude";
     return this.lastName ?? asked[0].toUpperCase() + asked.slice(1);
   }
 
@@ -481,7 +489,7 @@ export default class Margin extends View {
     if (this.drv?.pid && Date.now() - (this.pidCheckedAt ?? 0) > 2500) this.checkDriver(cl, cx);
     if (this.ownPane && !cl && !this.drv) this.ownPane = null;   // its pane closed before the driver said anything
     if (this.editing && this.dirty && !this.saving && !this.conflict && Date.now() - this.editedAt > 700) this.save(cx);
-    if (this.persistAnchors) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}); cx.notify(); }); }
+    if (this.persistAnchors) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}, cx); cx.notify(); }); }
   }
 
   // The tab goes by the document's name, not the agent's (Herdr names an
@@ -554,17 +562,14 @@ export default class Margin extends View {
     this.draft.set_value("");
     this.handle.focus();
     cx.spawn(async (cx) => {
-      await this.mutate((d) => {
-        const n = 1 + Math.max(0, ...d.comments.map((c) => parseInt(c.id.slice(1), 10) || 0));
-        // The new thread is the one you're working with: it sits beside its
-        // passage and the others fold, so it never lands below the fold.
-        this.open = `c${n}`; this.replyTo = null;
-        const c = { id: `c${n}`, quote: sel.quote, start: sel.start, end: sel.end, status: "queued", created: Date.now(),
-          thread: [{ who: "you", text, at: Date.now() }] };
-        if (sel.point) c.point = { x: Math.round(sel.point.x * 1000) / 1000, y: Math.round(sel.point.y * 1000) / 1000 };
-        c.ask = this.message(c, text, false);
-        d.comments.push(c);
-      });
+      let id = null;
+      const ok = await this.mutate((d) => { id = addComment(d, sel, text, (c) => this.message(c, text, false)); }, cx);
+      // The new thread is the one you're working with: it sits beside its
+      // passage and the others fold, so it never lands below the fold.
+      if (ok) { this.open = id; this.replyTo = null; }
+      else if (!this.sel && !this.replyTo) {   // not saved: the words come back
+        this.sel = sel; this.composing = true; this.draft.set_value(text); this.draft.focus();
+      }
       cx.notify();
     });
     cx.notify();
@@ -578,18 +583,11 @@ export default class Margin extends View {
     this.handle.focus();
     cx.spawn(async (cx) => {
       let kept = false;
-      await this.mutate((d) => {
-        kept = false;    // a retry runs this again on fresh data
-        const c = d.comments.find((x) => x.id === id);
-        // The agent took it (or it was resolved) since the box opened:
-        // queuing now would lose this reply when the answer lands.
-        if (!c || c.status === "sent" || c.status === "resolved") return;
-        c.thread.push({ who: "you", text, at: Date.now() });
-        c.status = "queued";
-        c.ask = this.message(c, text, true);
-        kept = true;
-      });
-      if (!kept && this.data.comments.some((x) => x.id === id)) {
+      // A retry runs this again on fresh data. The thread may have changed
+      // since the box opened (the agent took it, it was resolved): then
+      // queueReply refuses, and the words come back.
+      const ok = await this.mutate((d) => { kept = queueReply(d, id, text, (c) => this.message(c, text, true)); return kept; }, cx);
+      if (!(ok && kept) && this.data.comments.some((x) => x.id === id)) {
         this.replyTo = id; this.reply.set_value(text);   // give the words back
       }
       cx.notify();
@@ -598,16 +596,7 @@ export default class Margin extends View {
 
   // Puts an interrupted or failed message back in the queue.
   resend(id, cx) {
-    cx.spawn(async (cx) => {
-      await this.mutate((d) => {
-        const c = d.comments.find((x) => x.id === id);
-        // Only a turn that ended without an answer; a sent one is still running.
-        if (c?.asked && !c.ask && (c.status === "interrupted" || c.status === "error")) {
-          c.ask = c.asked; c.status = "queued"; delete c.error; delete c.changed;
-        }
-      });
-      cx.notify();
-    });
+    cx.spawn(async (cx) => { await this.mutate((d) => resend(d, id), cx); cx.notify(); });
   }
 
   startReply(id) {
@@ -618,11 +607,12 @@ export default class Margin extends View {
   }
 
   resolve(id, resolved, cx) {
-    // Resolving the thread the agent is answering stops it too: its card is gone.
-    const c = this.data.comments.find((x) => x.id === id), d = this.driver();
-    if (resolved && c?.status === "sent" && d?.comment === id) this.tell({ type: "interrupt", turn: c.turn });
+    // Resolving the thread the agent is answering stops it too: its card is
+    // gone. Decided on the file as written, so a comment the driver just
+    // took is stopped too; the driver ignores a stop for a turn that ended.
     cx.spawn(async (cx) => {
-      await this.mutate((d) => { const c = d.comments.find((x) => x.id === id); if (c) { c.status = resolved ? "resolved" : "answered"; delete c.ask; } });
+      let stop = null;
+      if (await this.mutate((d) => { stop = setResolved(d, id, resolved); }, cx) && stop) this.tell({ type: "interrupt", turn: stop });
       cx.notify();
     });
   }
@@ -1190,7 +1180,7 @@ export default class Margin extends View {
       for (const c of live) {
         if (c.id !== this.hover || !c.follow) continue;
         for (const f of c.follow) {
-          const at = this.src.indexOf(f);
+          const at = nearest(this.src, f, c.start);
           const s = Math.max(at, b.start), e = Math.min(at + f.length, b.end);
           if (at >= 0 && e > s) text = text.highlight_range(s - b.start, e - b.start, tintsOf(t).changed);
         }
@@ -1326,7 +1316,8 @@ export default class Margin extends View {
       return { text: d?.state === "working" ? "Queued" : `Sending to ${n}…`, color: t.dim };
     }
     if (c.status === "sent") {
-      if (!d) return { text: "The terminal below stopped before answering", color: t.dim, action: resend };
+      // A new driver asks the agent whether that turn finished, and answers or offers Resend.
+      if (!d) return { text: "The terminal below stopped before answering", color: t.dim, action: ["Start", (cx) => this.startAgent(cx)] };
       if (mine && this.perms().length) return { text: `${n} needs you`, color: t.blocked };
       if (mine) return { text: d.activity ? `${d.activity}…` : `${n} is working…`, color: t.working, spin: true, action: ["Stop", () => this.tell({ type: "interrupt", turn: c.turn })] };
       return { text: `Sent to ${n}`, color: t.dim };

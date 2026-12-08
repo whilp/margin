@@ -8,10 +8,78 @@ export const sidecarOf = (file) => file.replace(/([^/]+)$/, ".$1.comments.json")
 
 // The threads file; null when it is there but unreadable, so nothing
 // overwrites threads someone could still recover.
+// The same rule as margin.py's parse: an object whose comments (missing:
+// none yet) are objects with ids.
 export const parse = (raw) => {
   if (!raw?.trim()) return { version: 1, comments: [] };
-  try { const d = JSON.parse(raw); return Array.isArray(d.comments) ? { version: 1, ...d } : null; } catch { return null; }
+  let d;
+  try { d = JSON.parse(raw); } catch { return null; }
+  if (!d || typeof d !== "object" || Array.isArray(d)) return null;
+  d.comments ??= [];
+  if (!Array.isArray(d.comments) || !d.comments.every((c) => c && typeof c === "object" && typeof c.id === "string")) return null;
+  return { version: 1, ...d };
 };
+
+// ------------------------------------------------------------ what the mod
+// does to the threads (data from parse), each a pure change made inside one
+// read-modify-write. Who may move a comment from which status is in
+// PROTOCOL.md: the mod queues, resends, resolves and reopens; the driver
+// takes queued ones and ends them.
+
+// The next free comment id: c<n>, one past the highest.
+export const nextId = (data) => `c${1 + Math.max(0, ...data.comments.map((c) => parseInt(c.id.slice(1), 10) || 0))}`;
+
+// A comment queues ASK: an earlier turn's id and words go, so a late end of
+// that turn can't land on it.
+function queue(c, ask) {
+  c.ask = ask; c.status = "queued";
+  for (const k of ["turn", "asked", "sent", "error", "changed"]) delete c[k];
+}
+
+// A new thread on SEL ({quote, start, end, point?}); ASK(c) makes its ask. Returns its id.
+export function addComment(data, sel, text, ask, now = Date.now()) {
+  const c = { id: nextId(data), quote: sel.quote, start: sel.start, end: sel.end, created: now,
+    thread: [{ who: "you", text, at: now }] };
+  if (sel.point) c.point = { x: Math.round(sel.point.x * 1000) / 1000, y: Math.round(sel.point.y * 1000) / 1000 };
+  queue(c, ask(c));
+  data.comments.push(c);
+  return c.id;
+}
+
+// A reply, queued; false when the thread can't take one now: the agent is
+// on it (sent), it already waits (queued: this would replace that ask), or
+// it is resolved.
+export function queueReply(data, id, text, ask, now = Date.now()) {
+  const c = data.comments.find((x) => x.id === id);
+  if (!c || ["sent", "queued", "resolved"].includes(c.status)) return false;
+  c.thread.push({ who: "you", text, at: now });
+  queue(c, ask(c));
+  return true;
+}
+
+// An interrupted or failed message, queued again.
+export function resend(data, id) {
+  const c = data.comments.find((x) => x.id === id);
+  if (!c?.asked || c.ask || (c.status !== "interrupted" && c.status !== "error")) return false;
+  queue(c, c.asked);
+  return true;
+}
+
+// Resolves or reopens a thread. Returns the turn to stop: the agent's turn
+// on it, when it is being answered. Reopening brings back an interrupted or
+// failed status (and its Resend).
+export function setResolved(data, id, resolved) {
+  const c = data.comments.find((x) => x.id === id);
+  if (!c) return null;
+  const stop = resolved && c.status === "sent" ? c.turn : null;
+  if (resolved) {
+    if (c.status === "interrupted" || c.status === "error") c.was = c.status;
+    c.status = "resolved"; delete c.ask;
+  } else if (c.status === "resolved") {
+    c.status = c.was ?? "answered"; delete c.was;
+  }
+  return stop;
+}
 
 // The driver's channel (state.json out, inbox/ in): one folder per document
 // under the mod's data folder, named for the document and a hash of its path.

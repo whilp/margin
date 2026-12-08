@@ -46,13 +46,16 @@ A comment:
     `changed` counts edits that landed first. The mod offers Resend,
     which copies `asked` back to `ask` and sets `queued`.
   - `resolved`: closed. A turn that ends after this leaves it resolved.
+    `was` keeps an `interrupted` or `error` status it had, for a reopen.
 - `follow`: the new text of each edit the turn made to the document, so
   the mod can move the thread to the rewritten passage.
 
 Who writes what:
 
-- The mod adds comments and replies (status `queued`, with `ask`),
-  resolves and reopens, resends, and moves anchors.
+- The mod adds comments and replies (status `queued`, with `ask`; a
+  queued comment drops any earlier `turn`, `asked` and `error`), resolves
+  and reopens, resends, and moves anchors. These changes are pure functions
+  in `protocol.js`, tested in `tests/doc.test.js`.
 - The driver moves `queued` to `sent` and writes the turn's end.
 - The agent, through `margin.py`, starts threads (`answered`, its own
   message first), replies and resolves.

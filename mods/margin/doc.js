@@ -88,20 +88,25 @@ export const lineOf = (src, at) => src.slice(0, at).split("\n").length;
 export const oneLine = (s, n) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
 // Keeps each comment on its passage as the text moves: the exact quote
 // nearest its last place, or detached when the quote is gone.
+// Where TEXT occurs in SRC nearest to AT, or -1.
+export function nearest(src, text, at) {
+  let best = -1;
+  for (let i = text ? src.indexOf(text) : -1; i >= 0; i = src.indexOf(text, i + 1))
+    if (best < 0 || Math.abs(i - at) < Math.abs(best - at)) best = i;
+  return best;
+}
+
 export function anchor(src, c) {
   if (src.slice(c.start, c.end) === c.quote) { c.detached = false; return; }
-  let best = -1;
-  for (let i = src.indexOf(c.quote); i >= 0 && c.quote; i = src.indexOf(c.quote, i + 1))
-    if (best < 0 || Math.abs(i - c.start) < Math.abs(best - c.start)) best = i;
-  if (best < 0) {
-    // The passage was rewritten: follow the text Claude put there, if known.
-    for (const f of c.follow ?? []) {
-      const i = f ? src.indexOf(f) : -1;
-      if (i >= 0) { c.start = i; c.end = i + f.length; c.quote = f; c.detached = false; return; }
-    }
-    c.detached = true; c.start = Math.min(c.start, src.length); c.end = c.start; return;
+  const best = nearest(src, c.quote, c.start);
+  if (best >= 0) { c.start = best; c.end = best + c.quote.length; c.detached = false; return; }
+  // The passage was rewritten: follow the text the agent put there, if
+  // known, where it lands nearest the old place (a short phrase can recur).
+  for (const f of c.follow ?? []) {
+    const i = nearest(src, f, c.start);
+    if (i >= 0) { c.start = i; c.end = i + f.length; c.quote = f; c.detached = false; return; }
   }
-  c.start = best; c.end = best + c.quote.length; c.detached = false;
+  c.detached = true; c.start = Math.min(c.start, src.length); c.end = c.start;
 }
 
 // When a passage is rewritten in place (Claude acting on its comment),
