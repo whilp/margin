@@ -22,7 +22,7 @@ const LONG_ANSWER = 600;   // characters: an answer longer than this folds behin
 const LONG_HEIGHT = 160;   // how much of a folded answer shows (about eight lines)
 
 // Pierre dark, protanopia/deuteranopia: tints the theme has no names for.
-const DARK = { mark: "#19283c", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad", text: "#d4d4d4",
+const DARK = { mark: "#141e2b", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad", text: "#d4d4d4",
   syntax: { heading: "#fafafa", strong: "#fafafa", emphasis: "#d4d4d4", code: "#97c4ff", quote: "#737373",
     list: "#69b1ff", link: "#68cdf2", keyword: "#b969f3", string: "#97c4ff", function: "#68cdf2" } };
 
@@ -1404,6 +1404,8 @@ export default class Margin extends View {
       .child(div().text_size(12).text_color(t.dim).child(authorOf(m)))
       .child(div().text_size(14).line_height(1.5).text_color(ink).whitespace_normal()
         .when(long(m, i), (el) => el.max_h(LONG_HEIGHT).overflow_hidden())
+        // Markdown draws in the theme's foreground whatever colour it is given, so at rest it fades instead.
+        .when(fromAgent(m) && !active, (el) => el.opacity(0.62))
         .child(fromAgent(m) ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))
       .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
       .when(Boolean(m.edits), (el) => el.child(div().pt(3).text_size(12).text_color(t.dim).child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
