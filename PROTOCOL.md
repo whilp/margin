@@ -31,7 +31,8 @@ A comment:
 - `point`: `{x, y}`, fractions of an image's size, for a comment on a
   point in an image.
 - `created`: milliseconds since the epoch.
-- `thread`: the messages, oldest first. Each has `who` (`you` or
+- `thread`: the messages, oldest first (both readers treat a missing
+  one as empty). Each has `who` (`you` or
   `agent`), `text`, `at` (ms), and for the agent `agent` (its name) and
   `edits` (passages it changed). A `you` message from another person (a
   backend may bring in threads people wrote elsewhere) has `name`, their
@@ -61,8 +62,9 @@ A comment:
 Who writes what:
 
 - The mod adds comments and replies (status `queued`, with `ask`; a
-  queued comment drops any earlier `turn`, `asked` and `error`), resolves
-  and reopens, resends, and moves anchors. These changes are pure functions
+  queued comment drops any earlier `turn`, `asked`, `sent`, `error` and
+  `changed`), resolves and reopens, resends, and moves anchors. A `draft`
+  takes no reply and is never resolved: it is sent or discarded. These changes are pure functions
   in `protocol.js`, tested in `tests/doc.test.js`.
 - The driver moves `queued` to `sent` and writes the turn's end.
 - The agent, through `margin.py`, starts threads (`answered`, its own

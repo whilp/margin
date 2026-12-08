@@ -123,6 +123,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("parse: empty is a fresh file", parse(""), { version: 1, comments: [] });
   eq("parse: unreadable is null", parse("{oops"), null);
   eq("parse: keeps fields", parse('{"session":"s","comments":[]}').session, "s");
+  eq("parse: a comment without a thread gets an empty one", parse('{"comments":[{"id":"c1"}]}').comments[0].thread, []);
 }
 // anchors
 {
@@ -192,6 +193,12 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   Object.assign(c, { status: "interrupted" });
   setResolved(d, "c1", true);
   eq("reopen: brings back interrupted (and so Resend)", [setResolved(d, "c1", false), c.status], [null, "interrupted"]);
+  {
+    const dd = parse("");
+    addComment(dd, { quote: "q", start: 0, end: 1 }, "later", null, 1);
+    const draft = dd.comments[0];
+    eq("draft: no reply and no resolve, it stays a draft", [queueReply(dd, draft.id, "more", ask), setResolved(dd, draft.id, true), draft.status, draft.thread.length], [false, null, "draft", 1]);
+  }
   const own = { id: "c9", status: "answered", thread: [{ who: "agent", agent: "Claude", text: "Still true?" }] };
   const e = { comments: [own, { id: "c8", status: "answered", thread: [{ who: "you", text: "hi" }] }] };
   eq("unread: only threads the agent started, until opened", [unread(own), unread(e.comments[1]), markSeen(e, "c9"), unread(own), markSeen(e, "c9")], [true, false, true, false, false]);

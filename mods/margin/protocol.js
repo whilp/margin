@@ -17,6 +17,8 @@ export const parse = (raw) => {
   if (!d || typeof d !== "object" || Array.isArray(d)) return null;
   d.comments ??= [];
   if (!Array.isArray(d.comments) || !d.comments.every((c) => c && typeof c === "object" && typeof c.id === "string")) return null;
+  // A comment from a hand edit or another tool may lack a thread: no messages, never a crash in render.
+  for (const c of d.comments) if (!Array.isArray(c.thread)) c.thread = [];
   return { version: 1, ...d };
 };
 
@@ -75,11 +77,11 @@ export function dropDraft(data, id) {
 }
 
 // A reply, queued; false when the thread can't take one now: the agent is
-// on it (sent), it already waits (queued: this would replace that ask), or
-// it is resolved.
+// on it (sent), it already waits (queued: this would replace that ask), it
+// is resolved, or it is a draft (never sent: the agent has no thread yet).
 export function queueReply(data, id, text, ask, now = Date.now(), images = []) {
   const c = data.comments.find((x) => x.id === id);
-  if (!c || ["sent", "queued", "resolved"].includes(c.status)) return false;
+  if (!c || ["sent", "queued", "resolved", "draft"].includes(c.status)) return false;
   c.thread.push(yours(text, now, images));
   queue(c, ask(c));
   return true;
@@ -95,10 +97,10 @@ export function resend(data, id) {
 
 // Resolves or reopens a thread. Returns the turn to stop: the agent's turn
 // on it, when it is being answered. Reopening brings back an interrupted or
-// failed status (and its Resend).
+// failed status (and its Resend). A draft is discarded, never resolved.
 export function setResolved(data, id, resolved) {
   const c = data.comments.find((x) => x.id === id);
-  if (!c) return null;
+  if (!c || c.status === "draft") return null;
   const stop = resolved && c.status === "sent" ? c.turn : null;
   if (resolved) {
     if (c.status === "interrupted" || c.status === "error") c.was = c.status;
