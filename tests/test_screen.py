@@ -141,6 +141,13 @@ class Decoder(unittest.TestCase):
         self.assertEqual(k.feed("\x1b[<64;10;5M\x1b[<0;3;4M"), [("mouse", (64, 9, 4, True)), ("mouse", (0, 2, 3, True))])
         self.assertEqual(k.feed("\x1bb\x1b[13;2u\x1b[99;5u"), [("key", "alt-b"), ("key", "shift-enter"), ("key", "ctrl-c")])
 
+    def test_esc_before_an_arrow_is_alt_not_a_real_esc(self):
+        k = Keys()
+        self.assertEqual(k.feed("\x1b\x1b[A\x1b\x1bOB"), [("key", "alt-up"), ("key", "alt-down")])
+        self.assertEqual(k.feed("\x1b\x1b["), [])                       # the rest is still coming
+        self.assertEqual(k.feed("D"), [("key", "alt-left")])
+        self.assertEqual(screen.keys("\x1b\x1b"), [("key", "escape"), ("key", "escape")])
+
     def test_x10_mouse_bytes_are_not_typed(self):
         self.assertEqual(screen.keys("\x1b[M !!x"), [("text", "x")])
         k = Keys()

@@ -158,11 +158,12 @@ def elapsed(s):
 
 
 def clean(x):
-    """X from outside (an agent's event: strings, lists, dicts) with no
-    escapes or control characters but tabs and newlines in any string, so
-    nothing it carries can drive the terminal."""
+    """X from outside (an agent's event: strings, lists, dicts) made safe
+    to draw, in every string: no escapes or control characters but
+    newlines, \r\n and \r as \n, tabs as spaces (cells() counts a tab as
+    nothing). Nothing it carries can drive the terminal."""
     if isinstance(x, str):
-        return CONTROL.sub("", x.replace("\r\n", "\n"))
+        return CONTROL.sub("", x.replace("\r\n", "\n").replace("\r", "\n")).expandtabs(4)
     if isinstance(x, dict):
         return {k: clean(v) for k, v in x.items()}
     if isinstance(x, (list, tuple)):
@@ -171,10 +172,8 @@ def clean(x):
 
 
 def plain(s):
-    """Text from outside (the agent, a tool's output) made safe to draw:
-    no escapes or control characters, tabs as spaces, \r\n as \n."""
-    s = str(s).replace("\r\n", "\n").replace("\r", "\n")
-    return CONTROL.sub("", s).expandtabs(4)
+    """Text from outside (the agent, a tool's output) made safe to draw: clean()."""
+    return clean(str(s))
 
 
 # ------------------------------------------------------------------ markdown
@@ -622,6 +621,19 @@ class Keys:
                 if s.startswith(PASTE_START):
                     self.paste, s = "", s[len(PASTE_START):]
                     continue
+                if s[1:2] == ESC and s[2:3] in ("[", "O"):
+                    # Esc, then a key's sequence: how some terminals send
+                    # alt (option as meta) with an arrow. One alt- key, never
+                    # a real Esc (that would stop the turn or deny a request).
+                    inner = CSI.match(s, 1) if s[2] == "[" else None
+                    seq = inner.group(0) if inner else s[1:4] if s[2] == "O" and len(s) >= 4 else None
+                    name = seq and (KEYS.get(seq) or (_csi_u(seq) if inner else None))
+                    if name:
+                        out.append(("key", name if name.startswith("alt-") else "alt-" + name))
+                        s = s[1 + len(seq):]
+                        continue
+                    if not seq and not final:
+                        break                             # the rest is still coming
                 m = CSI.match(s)
                 if m and m.group(0) == "\x1b[M":
                     if len(s) < 6 and not final:
@@ -936,7 +948,7 @@ class Tool(Block):
                 limit = None if chat.verbose or self.folded is False else 16
                 out += [f"     {r}" for r in diff(self.edit["pairs"], w, limit, self.edit.get("whole"))]
             return out
-        body = [l for l in lines]
+        body = list(lines)
         while body and not body[0].strip():
             body.pop(0)
         if not body:
@@ -1107,7 +1119,6 @@ class Chat:
         if self.thought is None:
             self.add(Thinking(""))
             self.thought = self.blocks[-1]
-            self.thought.took = None
         t, self.thought = self.thought, None
         t.finish(plain(text))
 
