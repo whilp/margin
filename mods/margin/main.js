@@ -1,0 +1,920 @@
+// Margin: a Markdown document with comments in the right gutter, paired with
+// the Claude Code terminal below it. Select rendered text to comment; the
+// comment goes to Claude, which edits the file and answers in the margin.
+import { View, div } from "gpui-kit";
+import { randomUUID } from "crypto";
+import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, InputState, Input, ScrollHandle } from "gpui-base";
+import {
+  props, panes, focused, run, hc, exec, readTextFile, writeTextFile, watchFolder,
+  theme, settings, appHome, checking, nextCommand, pickFiles,
+} from "herdr";
+
+const CLAUDE = new Set(["claude-code", "claude"]);
+const GUTTER = 300;
+const MEASURE = 720;
+
+// Pierre dark, protanopia/deuteranopia: tints the theme has no names for.
+const TINT = { mark: "#19283c", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26" };
+
+// ---------------------------------------------------------------- markdown
+
+// Top-level blocks, so each one gets its own row and the gutter can sit
+// beside the passage a comment is on. Fences never split; a list stays whole.
+function splitBlocks(src) {
+  const chunks = [];
+  let start = -1, end = 0, fence = null, off = 0;
+  for (const line of src.split("\n")) {
+    const lineEnd = off + line.length;
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      end = lineEnd;
+    } else if (line.trim() === "") {
+      if (start >= 0) chunks.push({ start, end }), (start = -1);
+    } else {
+      if (start < 0) start = off;
+      if (f) fence = f[1];
+      end = lineEnd;
+    }
+    off = lineEnd + 1;
+  }
+  if (start >= 0) chunks.push({ start, end });
+  const LIST = /^\s*([-*+]|\d+[.)])\s/;
+  const out = [];
+  for (const c of chunks) {
+    const first = src.slice(c.start, src.indexOf("\n", c.start) < 0 ? c.end : Math.min(c.end, src.indexOf("\n", c.start)));
+    const prev = out[out.length - 1];
+    if (prev && LIST.test(src.slice(prev.start, prev.end)) && (LIST.test(first) || /^( {2,}|\t)/.test(first))) prev.end = c.end;
+    else out.push({ ...c });
+  }
+  return out.map((b) => ({ ...b, text: src.slice(b.start, b.end) }));
+}
+
+// Keyboard selection moves by sentence and grows by word, in source
+// offsets, skipping Markdown markers so a sentence starts at its first word.
+function sentences(b) {
+  const out = [];
+  let off = b.start;
+  for (const line of b.text.split("\n")) {
+    const lead = /^\s*(?:[-*+]\s+|\d+[.)]\s+|#{1,6}\s+|>\s*|\[[ xX]\]\s+)*/.exec(line)[0].length;
+    const re = /[^.!?]+(?:[.!?]+["'”’)\]*_]*|$)/g;
+    const body = line.slice(lead);
+    for (let m; (m = re.exec(body)) && m[0];) {
+      const t = m[0], l = t.length - t.trimStart().length, r = t.length - t.trimEnd().length;
+      if (t.trim()) out.push({ start: off + lead + m.index + l, end: off + lead + m.index + t.length - r });
+    }
+    off += line.length + 1;
+  }
+  return out;
+}
+function words(b) {
+  const out = [];
+  for (const m of b.text.matchAll(/[\p{L}\p{N}][^\s]*/gu)) out.push({ start: b.start + m.index, end: b.start + m.index + m[0].replace(/[*_`]+$/, "").length });
+  return out;
+}
+
+const lineOf = (src, at) => src.slice(0, at).split("\n").length;
+const oneLine = (s, n) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
+const sidecarOf = (file) => file.replace(/([^/]+)$/, ".$1.comments.json");
+const parse = (raw) => { try { const d = JSON.parse(raw); return { version: 1, comments: [], ...d }; } catch { return { version: 1, comments: [] }; } };
+
+// Keeps each comment on its passage as the text moves: the exact quote
+// nearest its last place, or detached when the quote is gone.
+function anchor(src, c) {
+  if (src.slice(c.start, c.end) === c.quote) { c.detached = false; return; }
+  let best = -1;
+  for (let i = src.indexOf(c.quote); i >= 0 && c.quote; i = src.indexOf(c.quote, i + 1))
+    if (best < 0 || Math.abs(i - c.start) < Math.abs(best - c.start)) best = i;
+  if (best < 0) {
+    // The passage was rewritten: follow the text Claude put there, if known.
+    for (const f of c.follow ?? []) {
+      const i = f ? src.indexOf(f) : -1;
+      if (i >= 0) { c.start = i; c.end = i + f.length; c.quote = f; c.detached = false; return; }
+    }
+    c.detached = true; c.start = Math.min(c.start, src.length); c.end = c.start; return;
+  }
+  c.start = best; c.end = best + c.quote.length; c.detached = false;
+}
+
+function claudePrompt(file, script) {
+  return [
+    `You are paired with a Markdown document the person has open in Herdr's margin view: ${file}`,
+    `They read it rendered and comment on passages they select. A comment reaches you as:`,
+    `[margin <doc> <id> · line <n>] on "<selected passage>": <their comment>`,
+    `Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document with your edit tools.`,
+    `Your final message in the turn is shown to them in the margin next to the passage, so end with a short answer addressed to them: one to three sentences on what you changed or what you think. Light Markdown is fine.`,
+    `To start a thread of your own on a passage: python3 ${script} comment ${file} "exact passage" "your note"`,
+  ].join("\n");
+}
+
+// The answer to one margin message: the text Claude ended its turn with,
+// and the new text of each edit it made to the document on the way.
+function turnAnswer(entries, asked, file) {
+  const prompt = (e) => e.type === "user" && !e.isSidechain && (typeof e.message?.content === "string"
+    ? e.message.content : (e.message?.content ?? []).filter((b) => b.type === "text").map((b) => b.text).join(""));
+  let at = -1;
+  for (let i = entries.length - 1; i >= 0 && at < 0; i--) { const p = prompt(entries[i]); if (p && p.includes(asked.slice(0, 80))) at = i; }
+  if (at < 0) return null;
+  let text = [], edits = [], ended = false;
+  for (let i = at + 1; i < entries.length; i++) {
+    const e = entries[i];
+    if (prompt(e)) { ended = true; break; }
+    if (e.type === "system" && !e.isSidechain) ended = true;
+    if (e.type !== "assistant" || e.isSidechain) continue;
+    for (const b of e.message?.content ?? []) {
+      if (b.type === "text" && b.text.trim()) text.push(b.text.trim());
+      if (b.type === "tool_use") {
+        text = [];
+        const inp = b.input ?? {};
+        if (inp.file_path === file) {
+          if (typeof inp.new_string === "string") edits.push(inp.new_string.trim());
+          for (const m of inp.edits ?? []) if (typeof m.new_string === "string") edits.push(m.new_string.trim());
+        }
+      }
+    }
+  }
+  if (!text.length) return null;
+  return { text: text.join("\n\n"), edits: edits.filter((x) => x.length > 2), ended };
+}
+
+// One key, one verb. Movement is j/k and the arrows; selection grows from a
+// sentence; c comments; / finds and selects; ] and [ walk the threads.
+const KEYS = {
+  "j": (v) => v.go(v.cursor + 1), "down": (v) => v.go(v.cursor + 1),
+  "k": (v) => v.go(v.cursor - 1), "up": (v) => v.go(v.cursor - 1),
+  "space": (v) => v.page(1), "pagedown": (v) => v.page(1), "ctrl-d": (v) => v.page(1),
+  "shift-space": (v) => v.page(-1), "pageup": (v) => v.page(-1), "ctrl-u": (v) => v.page(-1),
+  "g": (v) => v.go(0, "top"), "home": (v) => v.go(0, "top"),
+  "shift-g": (v) => v.go(v.blocks.length - 1), "end": (v) => v.go(v.blocks.length - 1),
+  "v": (v) => v.sentence(0),
+  "l": (v) => v.sentence(1), "right": (v) => v.sentence(1),
+  "h": (v) => v.sentence(-1), "left": (v) => v.sentence(-1),
+  "shift-l": (v) => v.grow(1), "shift-right": (v) => v.grow(1),
+  "shift-h": (v) => v.grow(-1), "shift-left": (v) => v.grow(-1),
+  "alt-shift-left": (v) => v.growStart(-1), "alt-shift-right": (v) => v.growStart(1),
+  "shift-v": (v) => { const b = v.blocks[v.cursor]; const s = sentences(b); v.setSel(s[0]?.start ?? b.start, s.at(-1)?.end ?? b.end); },
+  "c": (v) => v.compose(), "enter": (v) => v.compose(),
+  "/": (v) => v.startFind(), "ctrl-f": (v) => v.startFind(),
+  "n": (v) => v.findFrom((v.sel?.start ?? 0) + 1, 1), "shift-n": (v) => v.findFrom((v.sel?.start ?? 1) - 1, -1),
+  "]": (v) => v.thread(1), "[": (v) => v.thread(-1),
+  "o": (v) => { const c = v.current(); if (c) v.open = v.open === c.id ? null : c.id; },
+  "r": (v) => { const c = v.current(); if (c && c.status !== "resolved") { v.open = c.id; v.replyTo = c.id; v.sel = null; v.composing = false; v.reply.focus(); } },
+  "x": (v, cx) => { const c = v.current(); if (c) v.resolve(c.id, c.status !== "resolved", cx); },
+  "e": (v, cx) => v.edit(true, cx),
+  "t": (v) => v.toggleTerminal(),
+  "?": (v) => { v.help = !v.help; }, "shift-/": (v) => { v.help = !v.help; },
+};
+
+const HELP = [
+  ["j k  ↑ ↓", "move"], ["space  ⇧space", "page"], ["g  G", "top, end"],
+  ["v  h l  ← →", "select a sentence"], ["⇧← ⇧→", "shrink, grow by word"], ["⇧v", "select the block"],
+  ["/  n  N", "find, next, previous"], ["c  ⏎", "comment"], ["]  [", "next, previous thread"],
+  ["r  x  o", "reply, resolve, fold"], ["e", "edit source"], ["t  ctrl-`", "terminal"], ["esc", "cancel"],
+];
+
+// ---------------------------------------------------------------- view
+
+export default class Margin extends View {
+  init(_props, cx) {
+    this.file = props()?.file ?? null;
+    this.src = null;
+    this.blocks = [];
+    this.data = { version: 1, comments: [] };
+    this.sel = null;               // { start, end, quote } awaiting a comment
+    this.replyTo = null;           // thread id with an open reply box
+    this.hover = null;
+    this.editing = false;
+    this.showResolved = false;
+    this.bh = []; this.ch = {};
+    this.cursor = 0;               // the block the keyboard is on
+    this.composing = false;        // the composer is open on this.sel
+    this.findQ = ""; this.finding = false; this.help = false;
+    this.typing = new Set();       // text fields holding the keyboard
+    this.scroll = ScrollHandle.new();
+    this.find = InputState.new({ placeholder: "Find in document" });
+    this.find.on("change", (_e, cx) => { this.findQ = this.find.value(); this.findFrom(this.findAnchor ?? 0, 1, cx); });
+    this.find.on("submit", (_e, cx) => this.endFind(true, cx));
+    this.banner = null;
+    this.sending = false;
+    this.handle = cx.focus_handle();
+    this.draft = TextareaState.new({ placeholder: "Comment…" });
+    this.draft.set_auto_grow(1, 8);
+    this.draft.on("submit", (e, cx) => { if (!e.shift) this.submitComment(cx); });
+
+    this.reply = TextareaState.new({ placeholder: "Reply…" });
+    this.reply.set_auto_grow(1, 6);
+    this.reply.on("submit", (e, cx) => { if (!e.shift) this.submitReply(cx); });
+    for (const [name, field] of [["draft", this.draft], ["reply", this.reply], ["find", this.find]]) {
+      field.on("focus", () => this.typing.add(name));
+      field.on("blur", () => this.typing.delete(name));
+    }
+    if (!this.file) return;
+    this.side = sidecarOf(this.file);
+    this.dir = this.file.replace(/\/[^/]*$/, "") || "/";
+    this.name = this.file.split("/").pop();
+    this.script = `${appHome()}/mods/margin/margin.py`;
+    this.load(cx);
+    if (checking()) return;
+    this.watch(cx);
+    cx.timer.every(600, (cx) => this.tick(cx));
+    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); this.command(c, cx); cx.notify(); } });
+  }
+
+  // ------------------------------------------------------------ files
+
+  load(cx) {
+    cx.spawn(async (cx) => {
+      const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]);
+      this.setSource(src, cx);
+      this.sideRaw = raw;
+      this.data = parse(raw ?? "");
+      this.reanchor();
+      cx.notify();
+    });
+  }
+
+  setSource(src, cx) {
+    if (src === null) { this.missing = true; return; }
+    this.missing = false;
+    if (src === this.src) return;
+    const prev = this.src;
+    this.src = src;
+    this.blocks = splitBlocks(src);
+    if (prev !== null && this.remap(prev, src)) this.persistAnchors = true;
+    this.reanchor();
+    if (this.editing && this.editor && !this.dirty && this.editor.value() !== src) this.editor.set_value(src);
+  }
+
+  // When a passage is rewritten in place (Claude acting on its comment),
+  // follow it to the new text instead of detaching the thread.
+  remap(prev, next) {
+    let p = 0; const max = Math.min(prev.length, next.length);
+    while (p < max && prev[p] === next[p]) p++;
+    let q = 0;
+    while (q < max - p && prev[prev.length - 1 - q] === next[next.length - 1 - q]) q++;
+    const oldEnd = prev.length - q, newEnd = next.length - q, delta = next.length - prev.length;
+    let moved = false;
+    for (const c of this.data.comments) {
+      if (next.slice(c.start, c.end) === c.quote) continue;
+      if (c.end <= p) continue;
+      if (c.start >= oldEnd) { c.start += delta; c.end += delta; moved = true; continue; }
+      const start = Math.min(c.start, p), end = c.end >= oldEnd ? c.end + delta : newEnd;
+      if (end <= start || end - start > c.quote.length * 3 + 240) continue;
+      c.start = start; c.end = end; c.quote = next.slice(start, end); moved = true;
+    }
+    return moved;
+  }
+
+  // Keeps anchors this view followed through a rewrite when the threads
+  // file is read again before they were saved.
+  adopt(data) {
+    for (const c of data.comments) {
+      const m = this.data.comments.find((x) => x.id === c.id);
+      if (m && m.quote !== c.quote && this.src?.slice(m.start, m.end) === m.quote) { c.quote = m.quote; c.start = m.start; c.end = m.end; }
+    }
+    return data;
+  }
+
+  reanchor() { if (this.src !== null) for (const c of this.data.comments) anchor(this.src, c); }
+
+  watch(cx) {
+    cx.spawn(async (cx) => {
+      for (;;) {
+        let paths;
+        try { paths = await watchFolder(this.dir); } catch { paths = null; }
+        if (paths === null) { await new Promise((r) => cx.timer.after(2000, r)); paths = [this.file, this.side]; }
+        if (!paths.some((p) => p === this.file || p === this.side || p === this.dir)) continue;
+        const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]);
+        this.setSource(src, cx);
+        if (raw !== this.sideRaw) { this.sideRaw = raw; this.data = this.adopt(parse(raw ?? "")); this.reanchor(); }
+        cx.notify();
+      }
+    });
+  }
+
+  // Read-modify-write on the threads file, retried if Claude wrote in between.
+  async mutate(fn) {
+    for (let i = 0; i < 4; i++) {
+      const raw = await readTextFile(this.side);
+      const data = parse(raw ?? "");
+      this.adopt(data);
+      fn(data);
+      if (this.src !== null) for (const c of data.comments) { anchor(this.src, c); delete c.detached; }
+      const text = JSON.stringify(data, null, 2) + "\n";
+      try {
+        await writeTextFile(this.side, text, raw);
+        this.sideRaw = text; this.data = data; this.reanchor();
+        return true;
+      } catch { /* changed underneath: go again */ }
+    }
+    this.banner = "Couldn't save the comment thread; try again.";
+    return false;
+  }
+
+  // ------------------------------------------------------------ pairing
+
+  self() {
+    const ps = panes();
+    const mine = ps.filter((p) => p.mod === "margin");
+    const known = mine.find((p) => p.pane === this.pane);
+    if (known) return known;
+    const f = focused();
+    const hit = mine.find((p) => p.pane === f?.pane) ?? (mine.length === 1 ? mine[0] : null);
+    if (hit) this.pane = hit.pane;
+    return hit ?? null;
+  }
+
+  claude() {
+    const me = this.self();
+    if (!me) return null;
+    return panes().find((p) => p.tab === me.tab && p.terminal && (CLAUDE.has(p.app) || p.program?.key === "claude")) ?? null;
+  }
+
+  startClaude() {
+    const me = this.self();
+    if (!me) return;
+    // pane.split has no folder: start Claude beside the document.
+    // A known session resumes, so the conversation survives restarts; a new
+    // one gets an id we choose, which names its transcript.
+    const resume = this.data.session && this.transcriptPath;
+    const session = resume ? this.data.session : randomUUID();
+    const argv = ["sh", "-c", 'cd "$0" && exec claude "$@"', this.dir, "-n", `margin: ${this.name}`,
+      ...(resume ? ["--resume", session] : ["--session-id", session]),
+      "--append-system-prompt", claudePrompt(this.file, this.script),
+      "--allowedTools", `Bash(python3 ${this.script}:*)`];
+    run("pane.split", { pane: me.pane, direction: "down", argv });
+    this.startedAt = Date.now();
+    if (!resume) { this.transcriptPath = null; this.mutate((d) => { d.session = session; }); }
+  }
+
+  toggleTerminal() {
+    const me = this.self(), cl = this.claude();
+    if (!me) return;
+    if (!cl) { this.startClaude(); return; }
+    if (me.zoomed) { run("pane.zoom", { pane: me.pane }); this.fitTerminal(me); run("pane.focus", { pane: cl.pane }); }
+    else { run("pane.zoom", { pane: me.pane }); run("pane.focus", { pane: me.pane }); }
+  }
+
+  // A fresh split is half and half; the first time it opens, give the
+  // document about two thirds.
+  fitTerminal(me) {
+    if (this.fitted || !this.height) return;
+    this.fitted = true;
+    run("pane.resize", { pane: me.pane, direction: "down", px: Math.round(this.height * 0.15) });
+  }
+
+  openTerminal() {
+    const me = this.self(), cl = this.claude();
+    if (!me || !cl) return;
+    if (me.zoomed) { run("pane.zoom", { pane: me.pane }); this.fitTerminal(me); }
+    run("pane.focus", { pane: cl.pane });
+  }
+
+  // Runs every 600 ms: pairs the pane, keeps the terminal tucked away at
+  // first, and delivers queued comments once Claude can take them.
+  tick(cx) {
+    const me = this.self();
+    if (!me) return;
+    const cl = this.claude();
+    if (me.focused && !this.wasFocused && !this.editing && !this.typing.size) this.handle.focus();
+    this.wasFocused = me.focused;
+    const others = panes().filter((p) => p.tab === me.tab && p.pane !== me.pane);
+    if (!cl && !others.length && !this.autostarted) { this.autostarted = true; this.startClaude(); }
+    if (cl && this.startedAt && !this.tucked) {
+      this.tucked = true;
+      if (!me.zoomed && cl.status !== "blocked") run("pane.zoom", { pane: me.pane });
+    }
+    if (cl && !this.sending && cl.status && cl.status !== "blocked") this.flush(cl, cx);
+    // A turn ended: take Claude's answer from its transcript.
+    const settled = cl && (cl.status === "idle" || cl.status === "done");
+    if (settled && !this.harvesting && this.data.comments.some((c) => c.status === "sent" && c.asked)
+      && Date.now() - (this.harvestedAt ?? 0) > 1200) this.harvest(cx);
+    if (this.editing && this.dirty && Date.now() - this.editedAt > 700) this.save(cx);
+    if (this.persistAnchors && !this.sending) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}); cx.notify(); }); }
+  }
+
+  flush(cl, cx) {
+    const next = this.data.comments.find((c) => c.pending);
+    if (!next) return;
+    this.sending = true;
+    cx.spawn(async (cx) => {
+      const msg = next.pending;
+      const r = await hc(["send", cl.terminal, msg]).catch(() => ({ code: 1 }));
+      if (r.code === 0) await this.mutate((d) => { const c = d.comments.find((x) => x.id === next.id); if (c) { c.asked = msg; delete c.pending; c.status = "sent"; c.sent = Date.now(); } });
+      this.sending = false;
+      cx.notify();
+    });
+  }
+
+  // Claude Code records every turn in a JSONL transcript. The session id we
+  // gave it names the file; for a Claude we didn't start, find the file
+  // holding our message.
+  async locate(marker) {
+    if (this.transcriptPath) return this.transcriptPath;
+    const script = this.data.session
+      ? 'ls -t "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | head -1'
+      : 'grep -lF -- "$2" "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | xargs -r ls -t | head -1';
+    const r = await exec("sh", ["-c", script, "margin", this.data.session ?? "", marker]).catch(() => null);
+    const path = r?.stdout.trim();
+    if (path) this.transcriptPath = path;
+    return path || null;
+  }
+
+  harvest(cx) {
+    this.harvesting = true;
+    cx.spawn(async (cx) => {
+      try {
+        const open = this.data.comments.filter((c) => c.status === "sent" && c.asked);
+        const path = await this.locate(open[0].asked);
+        const raw = path ? await readTextFile(path) : null;
+        if (!raw) return;
+        const entries = raw.split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+        const answers = new Map();
+        for (const c of open) { const a = turnAnswer(entries, c.asked, this.file); if (a) answers.set(c.id, a); }
+        if (!answers.size) return;
+        await this.mutate((d) => {
+          for (const c of d.comments) {
+            const a = answers.get(c.id);
+            if (!a || c.status !== "sent") continue;
+            const already = c.thread.some((m) => m.who === "claude" && m.at >= (c.sent ?? 0));
+            if (!already) c.thread.push({ who: "claude", text: a.text, at: Date.now(), ...(a.edits.length ? { edits: a.edits.length } : {}) });
+            if (a.edits.length) c.follow = a.edits;
+            c.status = "answered";
+          }
+        });
+      } finally {
+        this.harvesting = false; this.harvestedAt = Date.now(); cx.notify();
+      }
+    });
+  }
+
+  message(c, text, isReply) {
+    const at = `[margin ${this.name} ${c.id} · line ${lineOf(this.src ?? "", c.start)}]`;
+    const said = oneLine(text, 2000);
+    return isReply ? `${at} reply: ${said}` : `${at} on "${oneLine(c.quote, 400)}": ${said}`;
+  }
+
+  // ------------------------------------------------------------ actions
+
+  select(block, s, cx) {
+    if (!s?.range) return;
+    const start = block.start + s.range.start, end = block.start + s.range.end;
+    const quote = this.src.slice(start, end);
+    if (!quote.trim()) return;
+    this.sel = { start, end, quote };
+    this.cursor = this.blocks.indexOf(block);
+    this.replyTo = null;
+    this.composing = true;
+    this.draft.focus();
+    cx.notify();
+  }
+
+  submitComment(cx) {
+    const text = this.draft.value().trim();
+    if (!text || !this.sel) return;
+    const sel = this.sel;
+    this.sel = null; this.composing = false;
+    this.draft.set_value("");
+    this.handle.focus();
+    cx.spawn(async (cx) => {
+      await this.mutate((d) => {
+        const n = 1 + Math.max(0, ...d.comments.map((c) => parseInt(c.id.slice(1), 10) || 0));
+        const c = { id: `c${n}`, quote: sel.quote, start: sel.start, end: sel.end, status: "queued", created: Date.now(),
+          thread: [{ who: "you", text, at: Date.now() }] };
+        c.pending = this.message(c, text, false);
+        d.comments.push(c);
+      });
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  submitReply(cx) {
+    const text = this.reply.value().trim(), id = this.replyTo;
+    if (!text || !id) return;
+    this.replyTo = null;
+    this.reply.set_value("");
+    this.handle.focus();
+    cx.spawn(async (cx) => {
+      await this.mutate((d) => {
+        const c = d.comments.find((x) => x.id === id);
+        if (!c) return;
+        c.thread.push({ who: "you", text, at: Date.now() });
+        c.status = "queued";
+        c.pending = this.message(c, text, true);
+      });
+      cx.notify();
+    });
+  }
+
+  resolve(id, resolved, cx) {
+    cx.spawn(async (cx) => {
+      await this.mutate((d) => { const c = d.comments.find((x) => x.id === id); if (c) { c.status = resolved ? "resolved" : "answered"; delete c.pending; } });
+      cx.notify();
+    });
+  }
+
+  cancel(cx) {
+    if (this.finding) { this.endFind(false, cx); return true; }
+    if (this.help) { this.help = false; cx.notify(); return true; }
+    if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.draft.set_value(""); this.reply.set_value(""); this.handle.focus(); cx.notify(); return true; }
+    return false;
+  }
+
+  // ------------------------------------------------------------ editing
+
+  edit(on, cx) {
+    if (on === this.editing || this.src === null) return;
+    if (on) {
+      const t = theme();
+      this.editor = EditorState.new({ language: "markdown", value: this.src, line_numbers: false, folding: false, soft_wrap: true,
+        syntax: { heading: "#fafafa", strong: "#fafafa", emphasis: "#d4d4d4", code: "#97c4ff", quote: "#737373",
+          list: "#69b1ff", link: "#68cdf2", keyword: "#b969f3", string: "#97c4ff", comment: t.dim, function: "#68cdf2" } });
+      this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.src; this.editedAt = Date.now(); cx.notify(); });
+      this.editing = true;
+      this.sel = null; this.replyTo = null;
+      this.editor.focus();
+    } else {
+      this.save(cx, () => { this.editor?.release(); this.editor = null; this.editing = false; this.handle.focus(); });
+    }
+    cx.notify();
+  }
+
+  save(cx, then) {
+    if (!this.editor) { then?.(); return; }
+    const text = this.editor.value(), was = this.src;
+    if (text === was) { this.dirty = false; then?.(); cx.notify(); return; }
+    this.saving = true;
+    cx.spawn(async (cx) => {
+      try {
+        await writeTextFile(this.file, text, was);
+        this.dirty = this.editor ? this.editor.value() !== text : false;
+        this.setSource(text, cx);
+        this.banner = null;
+        then?.();
+      } catch {
+        this.banner = "The file changed on disk while you were editing.";
+      }
+      this.saving = false;
+      cx.notify();
+    });
+  }
+
+  discardEdits(cx) {
+    cx.spawn(async (cx) => {
+      const src = await readTextFile(this.file);
+      this.src = null; this.setSource(src, cx);
+      this.editor?.set_value(this.src ?? ""); this.dirty = false; this.banner = null;
+      cx.notify();
+    });
+  }
+
+  command(c, cx) {
+    if (c === "focus") this.handle.focus();
+    else if (c === "edit") this.edit(!this.editing, cx);
+    else if (c === "save") this.save(cx);
+    else if (c === "terminal") this.toggleTerminal();
+    else if (c === "resolved") this.showResolved = !this.showResolved;
+  }
+
+  key(e, cx) {
+    const k = e.keystroke;
+    if (k === "escape") { if (this.cancel(cx)) return cx.stop_propagation(); if (this.editing) { this.edit(false, cx); cx.stop_propagation(); } return; }
+    if (k === "ctrl-e" || k === "cmd-e") { this.edit(!this.editing, cx); return cx.stop_propagation(); }
+    if (k === "ctrl-s" || k === "cmd-s") { this.save(cx); return cx.stop_propagation(); }
+    if (this.editing || this.typing.size || !this.blocks.length) return;
+    const act = KEYS[k];
+    if (!act) return;
+    this.kb = true;
+    act(this, cx);
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  // ------------------------------------------------------------ keyboard
+
+  go(i, how) {
+    this.cursor = Math.max(0, Math.min(this.blocks.length - 1, i));
+    if (how === "top") {
+      // Bring the block to the top: reveal the last block that still fits
+      // on screen below it.
+      const vh = this.scroll.viewport_size().height, tops = this.tops();
+      let j = this.cursor;
+      while (j + 1 < this.blocks.length && tops[j + 1] + (this.bh[j + 1] ?? 0) <= tops[this.cursor] + vh - 24) j++;
+      const above = tops[this.cursor] < Math.abs(this.scroll.offset().y);
+      this.scroll.scroll_to_item(above ? this.cursor : j);
+    } else this.scroll.scroll_to_item(this.cursor);
+  }
+
+  tops() { const out = []; let y = 18; for (let i = 0; i < this.blocks.length; i++) { out.push(y); y += this.bh[i] ?? 0; } return out; }
+
+  page(dir) {
+    const vh = this.scroll.viewport_size().height, y = this.scroll.offset().y, tops = this.tops();
+    const target = Math.abs(y) + dir * (vh - 60);
+    let i = tops.findIndex((t) => t >= target);
+    if (i < 0) i = this.blocks.length - 1;
+    if (dir < 0) i = Math.max(0, i);
+    this.go(i, "top");
+  }
+
+  setSel(start, end) {
+    this.sel = { start, end, quote: this.src.slice(start, end) };
+    this.composing = false;
+    const i = this.blocks.findIndex((b) => start < b.end + 1);
+    if (i >= 0 && i !== this.cursor) this.go(i);
+  }
+
+  allSentences() { return this.blocks.flatMap(sentences); }
+
+  sentence(dir) {
+    const all = this.allSentences();
+    if (!all.length) return;
+    if (!this.sel) { const s = sentences(this.blocks[this.cursor])[0] ?? all.find((x) => x.start >= this.blocks[this.cursor].start) ?? all[0]; return this.setSel(s.start, s.end); }
+    const s = dir > 0 ? all.find((x) => x.start >= this.sel.end) : [...all].reverse().find((x) => x.end <= this.sel.start);
+    if (s) this.setSel(s.start, s.end);
+  }
+
+  grow(dir) {
+    if (!this.sel) return this.sentence(1);
+    const all = this.blocks.flatMap(words);
+    if (dir > 0) { const w = all.find((x) => x.end > this.sel.end); if (w) this.setSel(this.sel.start, w.end); }
+    else { const w = [...all].reverse().find((x) => x.end < this.sel.end && x.end > this.sel.start); if (w) this.setSel(this.sel.start, w.end); }
+  }
+
+  growStart(dir) {
+    if (!this.sel) return this.sentence(1);
+    const all = this.blocks.flatMap(words);
+    if (dir < 0) { const w = [...all].reverse().find((x) => x.start < this.sel.start); if (w) this.setSel(w.start, this.sel.end); }
+    else { const w = all.find((x) => x.start > this.sel.start && x.start < this.sel.end); if (w) this.setSel(w.start, this.sel.end); }
+  }
+
+  compose() {
+    if (!this.sel) { const b = this.blocks[this.cursor]; const s = sentences(b); this.setSel(s[0]?.start ?? b.start, s.at(-1)?.end ?? b.end); }
+    this.composing = true; this.replyTo = null;
+    this.draft.focus();
+  }
+
+  threadsAt(i) {
+    const b = this.blocks[i];
+    return this.data.comments.filter((c) => (this.showResolved || c.status !== "resolved") && c.start < b.end + 1 && (c.end > b.start || (c.detached && c.start >= b.start)));
+  }
+
+  thread(dir) {
+    const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved").sort((p, q) => p.start - q.start);
+    if (!live.length) return;
+    const here = this.blocks[this.cursor].start, cur = live.findIndex((c) => c.id === this.open);
+    let next;
+    if (cur >= 0) next = live[(cur + dir + live.length) % live.length];
+    else next = dir > 0 ? (live.find((c) => c.start >= here) ?? live[0]) : ([...live].reverse().find((c) => c.start < here) ?? live.at(-1));
+    this.open = next.id; this.hover = next.id;
+    const i = this.blocks.findIndex((b) => next.start < b.end + 1);
+    this.go(i < 0 ? this.blocks.length - 1 : i);
+  }
+
+  current() { return this.data.comments.find((c) => c.id === this.open) ?? this.threadsAt(this.cursor)[0] ?? null; }
+
+  startFind() {
+    this.finding = true; this.findAnchor = this.blocks[this.cursor]?.start ?? 0;
+    this.find.set_value(this.findQ); this.find.focus();
+  }
+
+  findFrom(from, dir, cx) {
+    const q = this.findQ, src = this.src ?? "";
+    if (!q) { cx?.notify(); return; }
+    const lower = src.toLowerCase(), needle = q.toLowerCase();
+    let at = dir > 0 ? lower.indexOf(needle, from) : lower.lastIndexOf(needle, Math.max(0, from));
+    if (at < 0) at = dir > 0 ? lower.indexOf(needle) : lower.lastIndexOf(needle);
+    this.findMiss = at < 0;
+    if (at >= 0) this.setSel(at, at + q.length);
+    cx?.notify();
+  }
+
+  endFind(keep, cx) {
+    this.finding = false; this.find.blur(); this.handle.focus();
+    if (!keep) { this.sel = null; }
+    cx.notify();
+  }
+
+  async openPicked(cx) {
+    const files = await pickFiles({ prompt: "Open a Markdown document" });
+    if (!files?.length) return;
+    const me = this.self();
+    run("layout.switch", { name: "margin" });
+    run("tab.new", { mod: "margin", props: { file: files[0] } });
+    if (me) run("pane.close", { pane: me.pane });
+  }
+
+  // ------------------------------------------------------------ render
+
+  render(cx) {
+    const t = theme();
+    const root = v_flex().id("margin").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
+      .size_full().min_h(0).bg(t.background).text_color(t.foreground)
+      .on_size_change((size, _cx) => { const z = Number(settings()?.zoom ?? 1) || 1; if (this.self()?.zoomed) this.height = size.height / z; })
+      .on_mouse_down("left", (_e, _cx) => { if (!this.editing && !this.sel && !this.replyTo) this.handle.focus(); });
+    if (!this.file) return root.items_center().justify_center().gap(10)
+      .child(div().text_size(15).text_color(t.muted).child("Margin"))
+      .child(div().id("pick").px(14).py(7).rounded(7).border_1().border_color(t.input).text_size(13).cursor_pointer()
+        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => cx.spawn(async (cx) => this.openPicked(cx))).child("Open a Markdown file…"));
+    if (this.missing) return root.items_center().justify_center().child(div().text_size(13).text_color(t.dim).child(`${this.file} isn't there any more.`));
+    if (this.src === null) return root;
+    return root.relative().child(this.bar(t)).when(Boolean(this.banner), (el) => el.child(this.bannerRow(t)))
+      .child(this.editing ? this.editorView(t) : this.docView(t))
+      .when(this.finding, (el) => el.child(this.findBar(t)))
+      .when(this.help && !this.editing, (el) => el.child(this.helpCard(t)));
+  }
+
+  findBar(t) {
+    return h_flex().absolute().bottom(18).left(0).right(0).justify_center()
+      .child(h_flex().w(420).px(12).py(7).gap(10).items_center().rounded(8).bg(t.popover).border_1().border_color(this.findMiss && this.findQ ? t.blocked : t.input)
+        .child(div().text_size(12).text_color(t.dim).child("/"))
+        .child(Input.new(this.find).flex_1().text_size(13).text_color(t.foreground))
+        .child(div().text_size(11).text_color(t.dim).child(this.findMiss && this.findQ ? "no match" : "⏎ select · esc")));
+  }
+
+  helpCard(t) {
+    return v_flex().absolute().bottom(18).right(20).w(300).p(14).gap(5).rounded(10).bg(t.popover).border_1().border_color(t.border).text_size(12)
+      .children(HELP.map(([k, what]) => h_flex().gap(10).child(div().w(120).flex_none().text_color(t.foreground).font_family("JetBrains Mono").text_size(11.5).child(k)).child(div().text_color(t.muted).child(what))));
+  }
+
+  bar(t) {
+    const cl = this.claude(), me = this.self();
+    const st = cl?.status ?? null;
+    const state = !cl ? ["Claude isn't running", t.dim]
+      : st === "working" ? ["Claude is working", t.working]
+      : st === "blocked" ? ["Claude needs you", t.blocked]
+      : st === "done" ? ["Claude is done", t.done]
+      : ["Claude is ready", t.idle];
+    const open = this.data.comments.filter((c) => c.status !== "resolved").length;
+    const btn = (id, label, on) => div().id(id).px(8).py(3).rounded(5).cursor_pointer().text_color(t.dim)
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
+    return h_flex().h(34).flex_none().px(20).gap(6).items_center().text_size(12)
+      .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.name + (this.dirty ? " ·" : "")))
+      .child(h_flex().id("claude-state").gap(7).items_center().px(8).py(3).rounded(5).cursor_pointer()
+        .hover((s) => s.bg(t.hover)).on_click(() => cl ? this.toggleTerminal() : this.startClaude())
+        .child(div().size(7).rounded(4).bg(state[1]).when(st === "working", (d) => d.loop("opacity", { from: 0.35, to: 1, period: 1100 })))
+        .child(div().text_color(st === "blocked" ? t.blocked : t.muted).child(state[0])))
+      .when(open > 0, (el) => el.child(div().px(6).text_color(t.dim).child(`${open} open`)))
+      .child(btn("edit", this.editing ? "Done" : "Edit", (cx) => this.edit(!this.editing, cx)))
+      .child(btn("term", me?.zoomed === false && cl ? "Hide terminal" : "Terminal", () => this.toggleTerminal()))
+      .child(btn("keys", "?", () => { this.help = !this.help; }));
+  }
+
+  bannerRow(t) {
+    return h_flex().flex_none().mx(20).mb(6).px(12).py(7).gap(10).rounded(6).bg(t.raised).text_size(12.5).items_center()
+      .child(div().flex_1().text_color(t.blocked).child(this.banner))
+      .when(this.editing, (el) => el.child(div().id("discard").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.discardEdits(cx)).child("Reload from disk")))
+      .child(div().id("dismiss").cursor_pointer().text_color(t.dim).on_click((_e, cx) => { this.banner = null; cx.notify(); }).child("×"));
+  }
+
+  editorView(t) {
+    // Same columns as the rendered view, so the text stays where it was.
+    return h_flex().flex_1().min_h(0).justify_center().px(28).pt(14)
+      .child(h_flex().flex_1().max_w(MEASURE + GUTTER + 36).h_full().gap(36)
+        .child(div().flex_1().min_w(0).max_w(MEASURE).h_full()
+          .child(Editor.new(this.editor).font_family("JetBrains Mono").text_size(13.5).size_full()))
+        .child(div().w(GUTTER).flex_none()));
+  }
+
+  docView(t) {
+    const zoom = Number(settings()?.zoom ?? 1) || 1;
+    const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
+    const resolved = this.data.comments.filter((c) => c.status === "resolved").length;
+    const blockAt = (pos) => { const i = this.blocks.findIndex((b) => pos < b.end + 1); return i < 0 ? this.blocks.length - 1 : i; };
+    const rows = this.blocks.map((b, i) => {
+      let text = TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
+        .on_selection_change((s, cx) => this.select(b, s, cx));
+      for (const c of live) {
+        if (c.detached) continue;
+        const s = Math.max(c.start, b.start), e = Math.min(c.end, b.end);
+        if (e > s) text = text.highlight_range(s - b.start, e - b.start, c.id === this.hover || c.id === this.replyTo ? TINT.markHot : TINT.mark);
+      }
+      for (const c of live) {
+        if (c.id !== this.hover || !c.follow) continue;
+        for (const f of c.follow) {
+          const at = this.src.indexOf(f);
+          const s = Math.max(at, b.start), e = Math.min(at + f.length, b.end);
+          if (at >= 0 && e > s) text = text.highlight_range(s - b.start, e - b.start, TINT.changed);
+        }
+      }
+      if (this.sel) {
+        const s = Math.max(this.sel.start, b.start), e = Math.min(this.sel.end, b.end);
+        if (e > s) text = text.highlight_range(s - b.start, e - b.start, TINT.pending);
+      }
+      return div().id(`bw-${i}`).w_full().py(5).line_height(1.65)
+        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(text);
+    });
+    // The gutter: each card beside its passage, pushed down past the one above.
+    const tops = []; let y = 0;
+    for (let i = 0; i < this.blocks.length; i++) { tops.push(y + 18); y += this.bh[i] ?? 0; }
+    y += 18;
+    const items = live.map((c) => ({ key: c.id, at: c.start, block: blockAt(c.start), el: () => this.card(c, t) }));
+    if (this.sel && this.composing) items.push({ key: "composer", at: this.sel.start, block: blockAt(this.sel.start), el: () => this.composer(t), first: true });
+    items.sort((p, q) => p.block - q.block || (q.first ? 1 : 0) - (p.first ? 1 : 0) || p.at - q.at);
+    // The card you're working with sits exactly beside its passage; the
+    // ones below it move down and the ones above it move up to make room.
+    const h = (it) => (this.ch[it.key] ?? 80) + 10;
+    const pos = items.map((it) => tops[it.block] ?? 0);
+    let focus = items.findIndex((it) => it.key === "composer");
+    if (focus < 0) focus = items.findIndex((it) => it.key === this.replyTo || it.key === this.open);
+    if (focus < 0) focus = 0;
+    for (let i = focus + 1; i < items.length; i++) pos[i] = Math.max(pos[i], pos[i - 1] + h(items[i - 1]));
+    for (let i = focus - 1; i >= 0; i--) pos[i] = Math.min(pos[i], pos[i + 1] - h(items[i]));
+    if (items.length) pos[0] = Math.max(0, pos[0]);
+    for (let i = 1; i < items.length; i++) pos[i] = Math.max(pos[i], pos[i - 1] + h(items[i - 1]));
+    let bottom = items.length ? pos.at(-1) + h(items.at(-1)) : 0;
+    const cards = items.map((it, i) => {
+      const top = pos[i];
+      return div().id(`slot-${it.key}`).absolute().top(top).left(0).w(GUTTER)
+        .on_size_change((size, cx) => this.measure(this.ch, it.key, size.height / zoom, cx)).child(it.el());
+    });
+    const W = this.docW ?? 1000, contentW = Math.min(W - 56, MEASURE + GUTTER + 36);
+    const gutterX = (W - contentW) / 2 + contentW - GUTTER;
+    const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(28)
+      .child(h_flex().flex_1().max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
+    const docRows = rows.map((r, i) => row(`row-${i}`, div().flex_1().min_w(0).max_w(MEASURE).ml(-14).pl(12).border_l(2)
+      .border_color(this.kb && i === this.cursor && !this.editing ? "#1f3e5e" : "#00000000").child(r))
+      .when(i === 0, (el) => el.pt(18)));
+    return div().id("doc").relative().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
+      .text_size(15).text_color("#d4d4d4")
+      .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.docW ?? 0) - w) > 0.5) { this.docW = w; cx.notify(); } })
+      .children(docRows)
+      .child(row("tail", div().flex_1().max_w(MEASURE).pb(160)
+        .when(resolved > 0, (el) => el.child(div().id("resolved").pt(28).text_size(12).text_color(t.dim).cursor_pointer()
+          .hover((s) => s.text_color(t.muted)).on_click((_e, cx) => { this.showResolved = !this.showResolved; cx.notify(); })
+          .child(this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`)))))
+      .child(div().absolute().top(0).left(gutterX).w(GUTTER).h(Math.max(y, bottom)).children(cards));
+  }
+
+  measure(map, key, h, cx) {
+    if (Math.abs((map[key] ?? -1) - h) > 0.5) { map[key] = h; cx.notify(); }
+  }
+
+  composer(t) {
+    return v_flex().id("composer").gap(6).p(10).rounded(8).bg(t.popover).border_1().border_color(t.accent)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .child(Textarea.new(this.draft).w_full().text_size(13).text_color(t.foreground).bg(t.popover))
+      .child(h_flex().gap(10).text_size(11).text_color(t.dim)
+        .child(div().flex_1().child("⏎ send · ⇧⏎ newline · esc"))
+        .child(div().id("c-send").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.submitComment(cx)).child("Comment")));
+  }
+
+  // Settled threads fold to one line so the gutter stays near its passages;
+  // the newest answer and anything waiting stay open.
+  folded(c) {
+    if (this.open === c.id || this.replyTo === c.id) return false;
+    if (c.status === "queued" || c.status === "sent") return false;
+    if ((this.sel && this.composing) || this.replyTo || this.open) return true;
+    const newest = this.data.comments.filter((x) => x.status === "answered").sort((p, q) => (q.thread.at(-1)?.at ?? 0) - (p.thread.at(-1)?.at ?? 0))[0];
+    return newest?.id !== c.id || c.status === "resolved";
+  }
+
+  card(c, t) {
+    if (this.folded(c)) {
+      const last = c.thread[c.thread.length - 1];
+      return h_flex().id(`card-${c.id}`).px(10).py(7).gap(8).rounded(8).items_center().cursor_pointer()
+        .bg(c.id === this.hover ? t.raised : t.surface).border_l(2).border_color(last?.who === "claude" ? t.done : t.input)
+        .when(c.status === "resolved", (el) => el.opacity(0.6))
+        .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
+        .child(div().flex_none().text_size(11).text_color(last?.who === "claude" ? t.accent : t.dim).child(last?.who === "claude" ? "Claude" : "You"))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(oneLine(last?.text ?? "", 140)))
+        .when(c.thread.length > 2, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(String(c.thread.length))));
+    }
+    const cl = this.claude();
+    const replying = this.replyTo === c.id;
+    const last = c.thread[c.thread.length - 1];
+    const waiting = c.status === "queued" || c.status === "sent";
+    const footer = c.status === "queued" ? [cl ? (cl.status === "blocked" ? "Waiting · Claude needs you" : "Sending to Claude…") : "Waiting for Claude to start", cl?.status === "blocked" ? t.blocked : t.dim]
+      : c.status === "sent" ? (cl?.status === "blocked" ? ["Claude needs you", t.blocked] : cl?.status === "working" ? ["Claude is working…", t.working] : ["Sent to Claude", t.dim])
+      : c.detached ? ["The passage was rewritten", t.dim]
+      : null;
+    const msg = (m, i) => v_flex().gap(2).pt(i ? 8 : 0)
+      .child(div().text_size(11).text_color(m.who === "claude" ? t.accent : t.dim).child(m.who === "claude" ? "Claude" : "You"))
+      .child(div().text_size(13).line_height(1.5).text_color(c.status === "resolved" ? t.muted : t.foreground).whitespace_normal()
+        .child(m.who === "claude" ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))
+      .when(Boolean(m.edits), (el) => el.child(div().pt(3).text_size(11).text_color(t.dim).child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
+    const link = (id, label, on, color) => div().id(id).cursor_pointer().text_color(color ?? t.dim).hover((s) => s.text_color(t.foreground))
+      .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
+    return v_flex().id(`card-${c.id}`).p(10).rounded(8).bg(c.id === this.hover || replying ? t.raised : t.surface)
+      .border_l(2).border_color(waiting ? t.working : last?.who === "claude" ? t.done : t.input)
+      .when(c.status === "resolved", (el) => el.opacity(0.6))
+      .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(12).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
+      .children(c.thread.map(msg))
+      .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().text_size(11.5).text_color(footer[1])
+        .when(footer[1] === t.working, (r) => r.child(div().frames(["◐", "◓", "◑", "◒"], 160)))
+        .child(div().child(footer[0]))
+        .when(footer[1] === t.blocked, (r) => r.child(link(`open-${c.id}`, "Open terminal", () => this.openTerminal(), t.accent)))))
+      .when(replying, (el) => el.child(v_flex().pt(8).gap(6)
+        .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.background).text_size(13).text_color(t.foreground))
+        .child(h_flex().gap(10).text_size(11).text_color(t.dim).child(div().flex_1().child("⏎ send · esc"))
+          .child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.accent)))))
+      .when(!replying && !waiting, (el) => el.child(h_flex().pt(8).gap(12).text_size(11.5)
+        .when(c.status !== "resolved", (r) => r.child(link(`reply-${c.id}`, "Reply", () => { this.replyTo = c.id; this.sel = null; this.reply.focus(); })))
+        .child(link(`res-${c.id}`, c.status === "resolved" ? "Reopen" : "Resolve", (cx) => this.resolve(c.id, c.status !== "resolved", cx)))
+        .when(this.open === c.id, (r) => r.child(div().flex_1()).child(link(`fold-${c.id}`, "Fold", () => { this.open = null; })))));
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "id": "root",
+  "type": "column",
+  "title": "Margin",
+  "preview": "layouts/margin.svg",
+  "theme": "pierre-dark-colorblind",
+  "background": "canvas",
+  "ui_font": "Geist",
+  "font": "JetBrains Mono",
+  "font_size": 13,
+  "terminal_padding": [10, 18],
+  "children": [
+    {
+      "id": "main",
+      "type": "block",
+      "background": "#1d1d1d",
+      "content": {
+        "tab": "active",
+        "pane": {
+          "gap": 1,
+          "background": "background",
+          "veil": 0.25,
+          "lone": false
+        }
+      }
+    }
+  ]
+}

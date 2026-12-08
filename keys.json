@@ -1,0 +1,4 @@
+{
+  "layout:margin": { "ctrl-`": "margin.terminal" },
+  "mod:margin": { "ctrl-e": "margin.edit", "ctrl-s": "margin.save" }
+}
