@@ -1502,7 +1502,7 @@ export default class Margin extends View {
     const inFolds = live.filter((c) => by[this.blockAt(c.start)] >= 0);
     for (const h of new Set(inFolds.map((c) => by[this.blockAt(c.start)]))) {
       const n = inFolds.filter((c) => by[this.blockAt(c.start)] === h).length;
-      items.push({ key: `fold-${h}`, at: this.blocks[h].start, block: h, dy: h ? 18 : 0, el: () => div().id(`foldn-${h}`).py(3).text_size(14).text_color(t.muted).cursor_pointer()
+      items.push({ key: `fold-${h}`, at: this.blocks[h].start, block: h, dy: h ? 32 : 4, el: () => div().id(`foldn-${h}`).py(3).text_size(14).text_color(t.muted).cursor_pointer()
         .hover((s) => s.text_color(t.foreground)).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.fold(h, "open"); cx.notify(); }).child(String(n)) });
     }
     if (this.sel && this.composing) items.push({ key: "composer", at: this.sel.start, block: this.blockAt(this.sel.start), el: () => this.composer(t), first: true });
