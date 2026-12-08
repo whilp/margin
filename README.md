@@ -10,8 +10,10 @@ its own.
 This design drives Claude **headlessly**: a small Python driver runs in the
 pane below the document and owns one `claude -p` process speaking
 stream-json. Every answer, edit and error belongs to exactly the comment that
-caused it, because the driver started that turn; nothing is typed into a TUI
-and no transcript is parsed.
+caused it: each message carries a turn id, Claude echoes it when it takes the
+message into a turn, and the turn's result names the ids it answered. A turn
+Claude starts on its own (a background task finishing) shows in the pane
+only. Nothing is typed into a TUI.
 
 ## Install
 
@@ -21,7 +23,8 @@ and no transcript is parsed.
 
 It installs everything under the name `margin-headless`, beside any other
 Margin: `mods/margin-headless` (`main.js`, `doc.js`, `protocol.js`,
-`driver.py`, `backend_claude.py`, `screen.py`, `margin.py`, `mod.json`),
+`driver.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
+`margin.py`, `mod.json`),
 `layouts/margin-headless.json`, `themes/pierre-dark-colorblind.json`, and its
 keys merged into `keys.json` (it never replaces a key you already use).
 
@@ -49,7 +52,7 @@ tucks it away; `t` shows it.
 | `]` `[` | next, previous thread: opens it beside its passage |
 | `r` `x` `o` | reply, resolve, fold the thread here |
 | `⇧r` | resend a message that was interrupted or failed |
-| `y` `a` `d` | allow, always allow (this session), deny what Claude asks to do |
+| `y` `a` `d` | allow, always allow (this session), deny the first thing Claude asks to do (a question needs a click on its answer) |
 | `e` (ctrl-e) | edit the Markdown source; saves as you type; `esc` returns |
 | `t` (ctrl-`) | show or hide Claude's terminal |
 | `⇧t` (F2) | hand the conversation to Claude Code's own TUI in that terminal |
@@ -78,9 +81,14 @@ status line while it works (`esc` interrupts), and an input line:
 - Lines starting with `/` go to Claude Code: `/model`, `/compact`, `/cost`,
   `/effort` and the rest that work headlessly. The driver's own: `/tui`,
   `/help`, `/exit`.
-- When Claude asks permission, the pane asks (`y` yes, `a` yes and don't ask
-  again this session, `n` no) and the margin shows a **Claude needs you**
-  card with Allow / Always / Deny. Whichever answers first wins.
+- When Claude asks permission, the pane lists the choices and the margin
+  shows a **Claude needs you** card for each request waiting (Allow /
+  Always / Deny, or the answers to a question). Whichever answers first
+  wins. Several requests can wait at once; the pane takes them oldest first.
+- Typing never answers a request by accident. The prompt takes the keyboard
+  only when your draft is empty (otherwise `tab` moves to it and back), it
+  ignores keys for its first 0.4 s, and it answers only to `↑` `↓` then `⏎`,
+  or a choice's number. Letters do nothing; `esc` says no.
 - **F2** or `/tui` (or `⇧t` in the document) stops the headless process and
   runs `claude --resume` on the same session in the pane, for anything only
   the TUI does (`/login`, `/rewind`, plan mode). Exit it and the driver takes
@@ -98,55 +106,94 @@ settings, no folder-trust prompt (headless runs skip it). Your settings,
 permission rules and hooks still apply. If `claude` isn't on PATH or isn't
 logged in, the pane and the margin say so; F2 opens the TUI for `/login`.
 
+### Permission mode
+
+How often Claude asks before acting is its permission mode: `manual` (asks
+for edits and commands), `acceptEdits` (edits without asking), `auto`
+(Claude's classifier decides), `plan`. Margin picks it in this order:
+
+1. `/mode <mode>` typed in the pane: changes the running session at once and
+   is kept for this document (`mode` in its channel folder).
+2. The tab's `permission_mode` prop
+   (`{"mod":"margin-headless","props":{"file":…,"permission_mode":"auto"}}`),
+   or `MARGIN_PERMISSION_MODE` in the driver's environment.
+3. Otherwise Margin passes nothing and Claude applies your own
+   `permissions.defaultMode` from `~/.claude/settings.json`. (Headless Claude
+   ignores a project's `.claude/settings.json` mode in an untrusted folder.)
+
+`/mode` alone shows the current mode; the pane's footer shows it when it
+isn't `manual`. "Always" on a card adds Claude's own suggested rule for the
+session (for an edit, usually `acceptEdits`).
+
 ## How it fits together
 
 - **`.<name>.comments.json`**, beside the document, is the queue and the
-  record. The mod adds a comment with `pending` (the message for Claude) and
-  status `queued`. The driver takes the oldest, marks it `sent`, runs the
-  turn, and writes back the final message (`answered`, with `edits` and
-  `follow`: the new text of each successful edit to the document), or
-  `interrupted` / `error`. Both write it compare-and-swap, and an unreadable
-  file is never overwritten. It also keeps the session id, so the
-  conversation resumes after restarts.
+  record. The mod adds a comment with status `queued` and an `ask`: the
+  comment as data (`kind` comment or reply, `doc`, `id`, `line`, `quote`,
+  `text`, and `image` with its path, size and point). The driver takes the
+  oldest, marks it `sent` with a fresh `turn` id (and sends nothing if that
+  write fails), and the backend words the ask for its agent. The turn that
+  names that id writes back the final message (`answered`, with `edits`
+  and `follow`: the new text of each successful edit to the document), or
+  `interrupted` / `error`; a thread resolved meanwhile stays resolved.
+  Agent messages say `who: "agent"` and the agent's name (`who: "claude"`
+  from older threads still reads as Claude). Every writer compares before
+  it replaces, the Python writers (the driver and `margin.py`) also take
+  turns on a lock file beside it, and an unreadable file is never
+  overwritten. It also keeps the session id, so the conversation resumes
+  after restarts.
 - **The channel**, `~/.config/herdr-app/data/margin-headless/run/<doc>-<hash>/`:
-  the driver writes `state.json` (what it's doing, the permission it waits
-  on, model, cost); the mod drops `inbox/*.json` there (permission answers,
+  the driver writes `state.json` (what it's doing, its pane's terminal id,
+  every permission request waiting, mode, model, cost); the mod drops
+  `inbox/*.json` there (permission answers with any question answers,
   interrupt, hand-off, retry). The mod watches both folders, so nothing
   polls fast.
 - **The document** is the artifact both sides read and write; edits from
   either side show live. `e` saves as you type against the text you started
   from; if Claude changed the file underneath, Margin asks: keep yours or
   take theirs.
+- **The pane** is found by the terminal id the driver writes (Herdr's
+  `HC_TERMINAL_ID`), so Margin never mistakes another Claude in the tab for
+  its own. Close the pane and Margin is stopped: the driver clears its state
+  and status on the way out, and nothing starts again until you press `t`.
 - **Crashes**: a driver killed outright leaves a shell behind; the mod
   closes it and starts a new driver, which ends any agent process left
-  over and marks the comment it was answering `interrupted` (Resend).
+  over. For each comment still `sent`, it asks the backend whether that
+  turn finished (Claude: the session transcript) and writes the answer it
+  finds, or marks it `interrupted` (Resend).
 
 ### Other agents
 
 The driver talks to the agent through a small backend interface (documented
-at the top of `driver.py`): `start(session)`, `send(text)`, `interrupt()`,
-`answer(request, decision)`, `read()` returning neutral events (`text`,
-`tool` with any edit's `path` and `pairs`, `tool_done`, `permission`,
-`turn_end` with a reason, `exit`, …), `stop()` and `tui(session)`.
-Everything Claude-specific (flags, stream-json, the control protocol,
-`app=claude-code`, where sessions live) is in `backend_claude.py`. The mod
-and the threads file don't name an agent (`who: "claude"` in threads is kept
-for compatibility and means the agent).
+at the top of `driver.py`): `start(session)`, `send({turn, text | ask})`,
+`interrupt()`, `answer(request, decision, message, answers)`, `read()`
+returning neutral events (`turn_start` / `turn_end` with turn ids, `text`,
+`tool` with any edit's `path` and `pairs`, `tool_done`, `permission` with a
+`preview` and any `questions`, `exit`, …), `stop()` and `tui(session)`;
+optionally `set_mode`, `recall`. Everything Claude-specific (flags,
+stream-json, the control protocol, how a comment is worded, the system
+prompt, `app=claude-code`, where sessions live) is in `backend_claude.py`.
+`backend_codex.py` sketches Codex's app-server on the same interface; it is
+not wired in or tested against Codex. A remote agent (a web or gRPC
+service) would be one more file of the same shape. The mod's `backend`
+prop picks one.
 
 ## Code
 
 - `mods/margin-headless/doc.js`: the text model, pure: blocks, sentences,
   words, images, jump labels, and where each comment sits as the text moves.
 - `mods/margin-headless/protocol.js`: the threads file, the channel folder,
-  the message format and the system prompt.
+  the shape of an ask, who wrote a message.
 - `mods/margin-headless/main.js`: the view, keys, starting the driver,
   the permission card.
 - `mods/margin-headless/driver.py`: the pane: the threads pump, turn-to-comment
   mapping, the inbox and state, Herdr status, the hand-off.
 - `mods/margin-headless/backend_claude.py`: Claude Code over stream-json.
+- `mods/margin-headless/backend_codex.py`: a sketch of Codex's app-server
+  (not wired in).
 - `mods/margin-headless/screen.py`: terminal drawing, Markdown and diffs,
   the input line.
-- `mods/margin-headless/margin.py`: image copies, and the commands Claude
+- `mods/margin-headless/margin.py`: image copies, and the commands the agent
   uses to start, reply to and resolve threads.
 - `tests/run.sh`: python tests (driver against a recorded Claude stream,
   margin.py) and the JS modules in headless Chrome.

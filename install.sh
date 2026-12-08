@@ -1,7 +1,8 @@
 #!/bin/sh
-# Installs Margin (headless) beside any other Margin: the mod, its layout,
-# the Pierre dark colorblind theme and its keys, all under the name
-# margin-headless, into the Herdr app's home. Run again to update.
+# Installs Margin into the Herdr app's home: the mod (with its driver and
+# agent backends), its layout, the Pierre dark colorblind theme and its keys,
+# all under the name margin-headless, so it never touches another mod.
+# Run again to update; your own keys always win.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
