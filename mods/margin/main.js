@@ -1171,6 +1171,7 @@ export default class Margin extends View {
   docView(t) {
     const zoom = Number(settings()?.zoom ?? 1) || 1;
     const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
+    const tinted = live.filter((c) => c.id === this.hover || c.id === this.replyTo || !this.folded(c));
     const rows = this.blocks.map((b, i) => {
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
