@@ -663,7 +663,7 @@ export default class Margin extends View {
       const src = await readTextFile(this.file);
       this.dirty = false; this.banner = null; this.conflict = false;
       this.src = null; this.setSource(src, cx);
-      this.base = this.src; this.editor?.set_value(this.src ?? "");
+      this.base = this.src; this.editor?.set_value(this.src ?? ""); this.editor?.focus();
       cx.notify();
     });
   }
@@ -1027,7 +1027,7 @@ export default class Margin extends View {
       .child(div().flex_1().text_color(t.blocked).child(this.banner))
       .when(this.editing && Boolean(this.conflict), (el) => el
         .child(div().id("discard").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.discardEdits(cx)).child("Take theirs"))
-        .child(div().id("keep").cursor_pointer().text_color(t.accent).on_click((_e, cx) => { this.base = this.src; this.conflict = false; this.banner = null; this.save(cx); }).child("Keep mine")))
+        .child(div().id("keep").cursor_pointer().text_color(t.accent).on_click((_e, cx) => { this.base = this.src; this.conflict = false; this.banner = null; this.editor?.focus(); this.save(cx); }).child("Keep mine")))
       .child(div().id("dismiss").cursor_pointer().text_color(t.dim).on_click((_e, cx) => { this.banner = null; cx.notify(); }).child("×"));
   }
 
