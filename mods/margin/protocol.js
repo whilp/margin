@@ -114,12 +114,15 @@ export function dropDraft(data, id) {
   return true;
 }
 
+// Thread C can take a reply now (see queueReply).
+export const canReply = (c) => Boolean(c) && !["sent", "queued", "resolved", "draft"].includes(c.status);
+
 // A reply, queued; false when the thread can't take one now: the agent is
 // on it (sent), it already waits (queued: this would replace that ask), it
 // is resolved, or it is a draft (never sent: the agent has no thread yet).
 export function queueReply(data, id, text, ask, now = Date.now(), images = []) {
   const c = data.comments.find((x) => x.id === id);
-  if (!c || ["sent", "queued", "resolved", "draft"].includes(c.status)) return false;
+  if (!canReply(c)) return false;
   c.thread.push(yours(text, now, images));
   queue(c, ask(c));
   return true;

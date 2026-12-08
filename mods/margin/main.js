@@ -9,7 +9,7 @@ import {
   theme, settings, appHome, checking, nextCommand, pickFiles, shared, setShared,
 } from "herdr";
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows as tableRowSpans, readline, READLINE_KEYS, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "./doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, queueReply, canReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
 // A message's own words for a one-line preview: a quote it replies to is left out.
 const ownWords = (m) => { if (!m) return ""; if (fromAgent(m)) return m.text ?? ""; const own = quoteParts(m.text).filter((p) => !p.quote).map((p) => p.text).join(" "); return own || (m.text ?? ""); };
 
@@ -307,6 +307,13 @@ export default class Margin extends View {
     let tables = 0;
     for (const b of this.blocks) if ((b.table = tableOf(b.text))) b.tix = tables++;
     if (prev !== null && remap(prev, src, this.data.comments)) this.persistAnchors = true;
+    if (prev !== null && this.sel) {
+      // The selection follows its text like a thread; labels and the grow stack were for the old text.
+      const s = { start: this.sel.start, end: this.sel.end, quote: this.sel.quote ?? prev.slice(this.sel.start, this.sel.end) };
+      remap(prev, src, [s]); anchor(src, s);
+      this.sel = { ...this.sel, start: s.start, end: s.end, quote: s.quote };
+    }
+    this.hints = null; this.grown = [];
     this.reanchor();
     if (this.editing && this.editor) {
       // Someone else (usually the agent) changed the file under the editor.
@@ -348,9 +355,12 @@ export default class Margin extends View {
         // The watch reports real paths: on macOS /tmp/x comes back as
         // /private/tmp/x. A path that ends with ours is ours.
         if (!paths?.some((p) => [this.file, this.side, this.dir].some((f) => p === f || p.endsWith(f)))) continue;
+        const wrote = this.writes;
         const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]).catch(() => [this.src, this.sideRaw]);
         this.setSource(src, cx);
-        if (raw !== this.sideRaw) this.readThreads(raw);
+        // Our own write landed while we read: what we read is older than
+        // what we hold (its own watch event reads again).
+        if (raw !== this.sideRaw && wrote === this.writes) this.readThreads(raw);
         cx.notify();
       }
     });
@@ -391,12 +401,13 @@ export default class Margin extends View {
       const data = parse(raw);
       if (!data) { this.readThreads(raw); return false; }
       this.adopt(data);
-      if (fn(data) === false) return true;
+      if (fn(data) === false) { this.sideRaw = raw; this.data = data; this.reanchor(); return true; }   // nothing to write
       if (this.src !== null) for (const c of data.comments) { anchor(this.src, c); delete c.detached; }
       const text = JSON.stringify(data, null, 2) + "\n";
       if (text === raw) { this.data = data; this.reanchor(); return true; }
       try {
         await writeTextFile(this.side, text, raw);
+        this.writes = (this.writes ?? 0) + 1;
         this.sideRaw = text; this.data = data; this.reanchor();
         return true;
       } catch { /* changed underneath: go again */ }
@@ -817,7 +828,7 @@ export default class Margin extends View {
 
   startReply(id) {
     const c = this.data.comments.find((x) => x.id === id);
-    if (!c || ["resolved", "queued", "sent"].includes(c.status)) return;
+    if (!canReply(c)) return;
     // Words selected in this thread open the reply quoted, the caret after the quote.
     const quote = this.quoteSel?.id === id ? quoteOf(this.quoteSel.text) : "";
     this.quoteSel = null;
@@ -1245,7 +1256,7 @@ export default class Margin extends View {
   }
 
   word(dir) {
-    const all = this.blocks.flatMap(words);
+    const all = this.allWords();
     if (!all.length) return;
     let w;
     if (!this.sel) { const b = this.blocks[this.cursor]; w = all.find((x) => x.start >= b.start) ?? all.at(-1); }
@@ -1272,11 +1283,13 @@ export default class Margin extends View {
     const prev = this.grown?.pop();
     if (prev) return this.setSel(prev.start, prev.end, true);
     if (!this.sel) return;
-    const w = this.blocks.flatMap(words).find((x) => x.start >= this.sel.start && x.end <= this.sel.end);
+    const w = this.allWords().find((x) => x.start >= this.sel.start && x.end <= this.sel.end);
     if (w && (w.start !== this.sel.start || w.end !== this.sel.end)) this.setSel(w.start, w.end);
   }
 
-  allSentences() { return this.blocks.flatMap(sentences); }
+  // Every word and sentence, worked out once per version of the text (blocks are new on each change).
+  allSentences() { return this.blocks.flatMap((b) => (b.sentences ??= sentences(b))); }
+  allWords() { return this.blocks.flatMap((b) => (b.words ??= words(b))); }
 
   sentence(dir) {
     const all = this.allSentences();
@@ -1288,14 +1301,14 @@ export default class Margin extends View {
 
   grow(dir) {
     if (!this.sel) return this.sentence(1);
-    const all = this.blocks.flatMap(words);
+    const all = this.allWords();
     if (dir > 0) { const w = all.find((x) => x.end > this.sel.end); if (w) this.setSel(this.sel.start, w.end); }
     else { const w = [...all].reverse().find((x) => x.end < this.sel.end && x.end > this.sel.start); if (w) this.setSel(this.sel.start, w.end); }
   }
 
   growStart(dir) {
     if (!this.sel) return this.sentence(1);
-    const all = this.blocks.flatMap(words);
+    const all = this.allWords();
     if (dir < 0) { const w = [...all].reverse().find((x) => x.start < this.sel.start); if (w) this.setSel(w.start, this.sel.end); }
     else { const w = all.find((x) => x.start > this.sel.start && x.start < this.sel.end); if (w) this.setSel(w.start, this.sel.end); }
   }
@@ -2291,7 +2304,6 @@ export default class Margin extends View {
     }
     const replying = this.replyTo === c.id;
     const quoted = this.quoteSel?.id === c.id;
-    const waiting = c.status === "queued" || c.status === "sent";
     const asks = this.askingThread()?.id === c.id && !this.editing;
     // A note at rest is grey beside the text; the one you're on reads at body colour.
     const active = c.id === this.hover || replying || asks || this.open === c.id || (this.kb && this.current()?.id === c.id);
@@ -2370,7 +2382,7 @@ export default class Margin extends View {
           .when(c.status !== "draft", (r) => r.child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.muted))))))
       .when(!replying, (el) => el.child(h_flex().pt(6).gap(12).text_size(13).when(!active && !quoted, (r) => r.opacity(0))
         .when(c.status === "draft", (r) => r.child(link(`edit-${c.id}`, "Edit", () => this.startEdit(c.id))))
-        .when(c.status !== "resolved" && !waiting, (r) => r.child(link(`reply-${c.id}`, quoted ? "Reply to selection" : "Reply", () => this.startReply(c.id))))
+        .when(canReply(c), (r) => r.child(link(`reply-${c.id}`, quoted ? "Reply to selection" : "Reply", () => this.startReply(c.id))))
         // A draft was never sent: Discard throws it away.
         .child(c.status === "draft" ? link(`res-${c.id}`, "Discard", (cx) => this.discard(c.id, cx))
           : link(`res-${c.id}`, c.status === "resolved" ? "Reopen" : "Resolve", (cx) => this.resolve(c.id, c.status !== "resolved", cx)))
