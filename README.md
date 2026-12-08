@@ -26,7 +26,7 @@ Claude is the default agent. The tab's `backend` prop picks another:
 ```
 
 It installs everything under the name `margin`, beside any other
-Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js`, `doc.js`, `protocol.js`,
+Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js`, `doc.js`, `view.js`, `protocol.js`,
 `driver.py`, `threads.py`, `pane.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
 `margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
 `layouts/margin.json` and `margin.svg`, `themes/pierre-dark-colorblind.json`
@@ -247,8 +247,12 @@ in one file; `tests/test_remote.py` runs it against a fake agent.
   words, images, jump labels, and where each comment sits as the text moves.
 - `mods/margin/protocol.js`: the threads file, the channel folder,
   the shape of an ask, who wrote a message.
-- `mods/margin/main.js`: the view, keys, starting the driver,
-  the permission card.
+- `mods/margin/view.js`: what the view works out before it draws, pure:
+  the page's columns and colours, where gutter cards go, table layout,
+  tint ranges, jump-label overlays, a thread's footer and folding, and
+  answering a question. Tested in `tests/doc.test.js` with the other two.
+- `mods/margin/main.js`: drawing, keys, files and Herdr: starting the
+  driver, the permission card.
 - `mods/margin/driver.py`: the main loop: the agent's events (cleaned of
   escapes) and turn-to-comment mapping, the inbox and `state.json`, Herdr
   status, the lock, crash recovery (and Retry after its own crash), the

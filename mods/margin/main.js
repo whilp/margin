@@ -9,31 +9,15 @@ import {
   theme, settings, appHome, checking, nextCommand, pickFiles, shared, setShared,
 } from "herdr";
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows as tableRowSpans, readline, READLINE_KEYS, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "./doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, queueReply, canReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
-// A message's own words for a one-line preview: a quote it replies to is left out.
-const ownWords = (m) => { if (!m) return ""; if (fromAgent(m)) return m.text ?? ""; const own = quoteParts(m.text).filter((p) => !p.quote).map((p) => p.text).join(" "); return own || (m.text ?? ""); };
-
+import { GUTTER, MEASURE, TOP, LEADING, BLOCK_PAD, blockPadTop, columns, bgOf, tintsOf, rgb, mix, focusIndex, stackCards, blockTops, rowTop, landOn,
+  TABLE_TEXT, TABLE_ROW, TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, segToSrc, tintRanges, snapWords, hintOverlay, ownWords,
+  threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey } from "./view.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, canReply, resend, setResolved, unread, markSeen } from "./protocol.js";
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
 const MOD = "margin";
-const GUTTER = 320;
 // Prints the file a path names, if one is there ("~/" is the home folder).
 const SH_FILE = 'case $1 in "~/"*) set -- "$HOME/${1#"~/"}";; esac; test -f "$1" && printf %s "$1"';
-const MEASURE = 640;   // about 70 characters of 17px IBM Plex Sans
-// Room to breathe: the document's side and top padding, the gap between
-// the text and the gutter, and the text's leading.
-const PAD = 48, TOP = 36, GAP = 48, LEADING = 1.65;
-// In a narrow pane the padding tightens and the gutter gives up room before
-// the text does: the text keeps at least 60% (or MIN_TEXT) of the width.
-const MIN_TEXT = 460;
-function columns(docW) {
-  const W = docW ?? 1000, tight = W < 900;
-  const pad = tight ? 20 : PAD, gap = tight ? 24 : GAP, inner = W - 2 * pad - gap;
-  const gutter = Math.min(GUTTER, Math.max(inner - MIN_TEXT, Math.round(inner * 0.4)));
-  return { pad, gap, gutter, text: Math.min(MEASURE, inner - gutter) };
-}
-// Margin's own background, darker than most themes', in every layout.
-const BG = "#121212";
 // Margin's own fonts (in fonts/), in every layout: the main layout's are Geist
 // and the person's terminal font. Sans for the text, Mono for code and keys.
 const SANS = "IBM Plex Sans";
@@ -54,40 +38,8 @@ function ringPath(step) {
 }
 // Herdr's zoom: sizes from on_size_change are zoomed, Margin's own are not.
 const herdrZoom = () => Number(settings()?.zoom ?? 1) || 1;
-// Tables: 15px text, 10px between columns; CHAR_W guesses a cell's width
-// until the hidden copy has measured it.
-const TABLE_TEXT = 15, CHAR_W = 8.8, CELL_PAD = 10;
 const LONG_ANSWER = 600;   // characters: an answer longer than this folds behind "Show more"
 const LONG_HEIGHT = 160;   // how much of a folded answer shows (about eight lines)
-
-// Pierre dark, protanopia/deuteranopia: tints the theme has no names for.
-const DARK = { mark: "#141e2b", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad", text: "#e0e0e0",
-  syntax: { heading: "#fafafa", strong: "#fafafa", emphasis: "#d4d4d4", code: "#97c4ff", quote: "#737373",
-    list: "#69b1ff", link: "#68cdf2", keyword: "#b969f3", string: "#97c4ff", function: "#68cdf2" } };
-
-const rgb = (c) => { const m = /^#([0-9a-f]{6})/i.exec(c ?? ""); return m ? [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) : null; };
-const hex = (v) => "#" + v.map((x) => Math.round(x).toString(16).padStart(2, "0")).join("");
-const mix = (a, b, f) => hex(a.map((x, i) => x + (b[i] - x) * f));
-
-// A theme with a light background: Margin draws on it, not on its own dark BG.
-function isLight(t) { const bg = rgb(t.background); return Boolean(bg) && bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114 > 140; }
-const bgOf = (t) => isLight(t) ? hex(rgb(t.background)) : BG;
-
-// The tints for theme T: Pierre's own on a dark background, else mixed
-// from the theme's accent into its background so dark text stays readable.
-let tintsFor = null, tints = DARK;
-function tintsOf(t) {
-  if (tintsFor === t.background + t.accent) return tints;
-  tintsFor = t.background + t.accent;
-  const bg = rgb(t.background), ac = rgb(t.accent);
-  tints = !isLight(t) || !ac ? DARK : {
-    mark: mix(bg, ac, 0.13), markHot: mix(bg, ac, 0.26), pending: hex(ac) + "55", changed: hex(ac) + "30", hint: mix(bg, ac, 0.4),
-    text: t.foreground,
-    syntax: { heading: t.foreground, strong: t.foreground, emphasis: t.foreground, code: t.ansi4, quote: t.muted,
-      list: t.accent, link: t.ansi6, keyword: t.ansi5, string: t.ansi4, function: t.ansi6 },
-  };
-  return tints;
-}
 
 // One key, one verb. Movement is j/k and the arrows; selection grows from a
 // sentence; c comments; / finds and selects; ] and [ walk the threads.
@@ -523,15 +475,8 @@ export default class Margin extends View {
   // the request goes once every question has an answer.
   // A multi-choice question is answered once its Done is pressed.
   pickAnswer(p, q, label) {
-    const got = this.picks[p.id] ??= {};
-    if (q.multi) {
-      const cur = new Set(got[q.question] ?? []);
-      if (cur.has(label)) cur.delete(label); else cur.add(label);
-      got[q.question] = [...cur];
-      return;
-    }
-    got[q.question] = label;
-    this.sendIfAnswered(p);
+    pick(this.picks[p.id] ??= {}, q, label);
+    if (!q.multi) this.sendIfAnswered(p);
   }
 
   finishMulti(p, q) {
@@ -542,10 +487,7 @@ export default class Margin extends View {
   }
 
   // The question the number keys answer: the first one still open.
-  openQuestion(p) {
-    const got = this.picks[p.id] ?? {}, done = this.multiDone[p.id];
-    return (p.questions ?? []).find((q) => (q.multi ? !done?.has(q.question) : got[q.question] === undefined)) ?? null;
-  }
+  openQuestion(p) { return openQuestion(p.questions, this.picks[p.id], this.multiDone[p.id]); }
 
   // A question that takes the person's own words: they go back like a label.
   typeAnswer(p, q) {
@@ -560,10 +502,8 @@ export default class Margin extends View {
     const p = f && this.perms().find((x) => x.id === f.id), q = p?.questions?.find((x) => x.question === f.question);
     if (!text || !q) return;
     this.otherFor = null; this.other.set_value(""); this.handle.focus();
-    if (q.multi) {               // one more pick; Done still sends
-      const got = this.picks[p.id] ??= {};
-      got[q.question] = [...new Set([...(got[q.question] ?? []), text])];
-    } else this.pickAnswer(p, q, text);
+    pickTyped(this.picks[p.id] ??= {}, q, text);   // on a multi-choice question one more pick; Done still sends
+    if (!q.multi) this.sendIfAnswered(p);
   }
 
   sendIfAnswered(p) { if (!this.openQuestion(p)) this.permit(p, "allow", this.picks[p.id] ?? {}); }
@@ -576,10 +516,10 @@ export default class Margin extends View {
     if (!p?.questions?.length || Date.now() - (this.seenAt[p.id] ?? Date.now()) < 400) return;
     const q = this.openQuestion(p);
     if (!q) return;
-    const other = q.other ? q.options.length + 1 : 0, done = q.multi ? q.options.length + 1 + (q.other ? 1 : 0) : 0;
-    if (n <= q.options.length) this.pickAnswer(p, q, q.options[n - 1].label);
-    else if (n === other) this.typeAnswer(p, q);
-    else if (n === done) this.finishMulti(p, q);
+    const k = numberKey(q, n);
+    if (k?.pick !== undefined) this.pickAnswer(p, q, k.pick);
+    else if (k?.type) this.typeAnswer(p, q);
+    else if (k?.done) this.finishMulti(p, q);
   }
 
   toggleTerminal(cx) {
@@ -743,10 +683,7 @@ export default class Margin extends View {
     if (!s?.range) return;
     // A drag that starts or ends inside a word takes the whole word. (A
     // table's cells pass ranges already offset into the block.)
-    let start = block.start + s.range.start, end = block.start + s.range.end;
-    const w = /[\p{L}\p{N}'’_-]/u;
-    while (start > block.start && w.test(this.src[start - 1]) && w.test(this.src[start])) start--;
-    while (end < block.end && w.test(this.src[end]) && w.test(this.src[end - 1])) end++;
+    const [start, end] = snapWords(this.src, block.start + s.range.start, block.start + s.range.end, block.start, block.end);
     const quote = this.src.slice(start, end);
     if (!quote.trim()) return;
     this.sel = { start, end, quote };
@@ -855,10 +792,9 @@ export default class Margin extends View {
     let text = s?.text?.trim();
     // A drag that starts or ends inside a word takes the whole word, as in the document.
     if (text && s.range) {
-      const w = /[\p{L}\p{N}'’_-]/u;
-      let a = s.range.start, b = s.range.end;
-      while (a > 0 && w.test(md[a - 1]) && w.test(md[a])) text = md[--a] + text;
-      while (b < md.length && w.test(md[b]) && w.test(md[b - 1])) text += md[b++];
+      // The drag's text is trimmed; the word snap adds only what lies beyond its ends.
+      const [a, b] = snapWords(md, s.range.start, s.range.end);
+      text = md.slice(a, s.range.start) + text + md.slice(s.range.end, b);
     }
     if (text && !["resolved", "queued", "sent"].includes(c.status)) this.quoteSel = { id: c.id, key, text };
     else if (this.quoteSel?.key === key) this.quoteSel = null;
@@ -1062,14 +998,8 @@ export default class Margin extends View {
   // ------------------------------------------------------------ keyboard
 
   go(i, how) {
-    const dir = i < this.cursor ? -1 : 1;
-    i = Math.max(0, Math.min(this.blocks.length - 1, i));
-    // Folded blocks are passed over: on in the direction of travel, else back.
     const hid = this.foldInfo().by;
-    let j = i; while (hid[j] >= 0 && j + dir >= 0 && j + dir < this.blocks.length) j += dir;
-    if (hid[j] >= 0) { j = i; while (hid[j] >= 0 && j - dir >= 0 && j - dir < this.blocks.length) j -= dir; }
-    if (hid[j] >= 0) j = hid[j];
-    this.cursor = j;
+    this.cursor = landOn(i, this.cursor, hid, this.blocks.length);    // folded blocks are passed over
     if (how === "top") {
       // Bring the block to the top: reveal the last block that still fits
       // on screen below it.
@@ -1172,7 +1102,7 @@ export default class Margin extends View {
     this.setFolds(next);
   }
 
-  tops() { const by = this.foldInfo().by, out = []; let y = TOP; for (let i = 0; i < this.blocks.length; i++) { out.push(y); y += this.hgt(i, by); } return out; }
+  tops() { const by = this.foldInfo().by; return blockTops(this.blocks.map((_b, i) => this.hgt(i, by))); }
 
   // A block's room: its measured height, or none while a fold hides it (the
   // height is kept, so opening the fold knows where everything goes).
@@ -1823,24 +1753,22 @@ export default class Margin extends View {
   tableRow(b, i, tbl, t, tinted, live, wide) {
     const zoom = herdrZoom();
     const all = [tbl.head, ...tbl.rows];
-    const plain = (x) => x.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, (m, l) => l ?? "");
     // What depends only on the table's text is kept on it (b.table lives as long as its block's text).
-    const numeric = (tbl.numeric ??= tbl.head.map((_, j) => tbl.rows.length > 0 && tbl.rows.every((r) => /^[-+~≈]?[$€£]?[\d.,]+\s?[%kKMBx]?$|^$/.test(r[j].text.trim()))));
-    const align = tbl.align.map((a, j) => a !== "left" ? a : numeric[j] ? "right" : "left");
+    const align = tableAlign(tbl);
     // Each cell's width on one line, measured by a hidden copy of the table.
     // (A TextView fills its parent, so the copy holds plain text.)
     this.tw ??= {};
     // A width depends only on the text and its weight, so it survives edits elsewhere.
     const key = (r, j) => `${r === 0 ? "h" : "b"}|${all[r][j].text}`;
-    const cw = (r, j) => (this.tw[key(r, j)] ?? plain(all[r][j].text).length * CHAR_W) + 2;
+    const cw = (r, j) => (this.tw[key(r, j)] ?? plainCell(all[r][j].text).length * CHAR_W) + 2;
     // Once every cell is measured the copy goes (it cost a layout every frame), and the widths are kept.
     const measured = (tbl.measured ||= all.every((row, r) => row.every((_, j) => this.tw[key(r, j)] !== undefined)));
-    const w = (measured && tbl.w) || tbl.head.map((_, j) => Math.max(...all.map((_, r) => cw(r, j))) + 2 * CELL_PAD);
+    const w = (measured && tbl.w) || columnWidths(tbl, cw);
     if (measured) tbl.w = w;
     const probe = measured ? null : v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).children(all.flatMap((row, r) => row.map((c, j) =>
       h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1).font_weight(600))
         .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
-        .child(plain(c.text) || " "))));
+        .child(plainCell(c.text) || " "))));
     // With no card beside it, a table may run on across the gutter.
     const W = this.docW ?? 1000, g = columns(this.docW), content = Math.min(W - 2 * g.pad, MEASURE + g.gutter + g.gap);
     const avail = wide ? content : this.docW ? g.text : MEASURE;
@@ -1864,22 +1792,10 @@ export default class Margin extends View {
     // (~0.3 ms each, on screen or not), so N columns replace N × rows of
     // them. SEGS maps the column's Markdown back to the file, so
     // selections, comments and tints still land on the cell.
-    const ROW = Math.round(TABLE_TEXT * 1.4) + 10;
-    const columnMd = (j) => {
-      let md = "";
-      const segs = [];
-      for (const row of tbl.rows) {
-        const c = row[j];
-        if (md) md += "\\\n";
-        md += cellPrefix(c.text);       // a cell that would start a list, heading or quote stays text
-        segs.push({ md: md.length, src: c.start, len: c.text.length });
-        md += c.text || "\u00a0";
-      }
-      return { md, segs };
-    };
+    const ROW = TABLE_ROW;
     const column = (j) => {
-      const { md, segs } = ((tbl.cols ??= [])[j] ??= columnMd(j));
-      const toSrc = (o) => { let g = segs[0]; for (const x of segs) if (x.md <= o) g = x; return g.src + Math.max(0, Math.min(o - g.md, g.len)); };
+      const { md, segs } = ((tbl.cols ??= [])[j] ??= columnMarkdown(tbl, j, cellPrefix));
+      const toSrc = (o) => segToSrc(segs, o);
       let tv = TextView.markdown(`tcol-${i}-${j}`, md).selectable(true).raw_html(false)
         .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: toSrc(s.range.start), end: toSrc(s.range.end) } }, cx));
       for (const g of segs) {
@@ -1920,7 +1836,7 @@ export default class Margin extends View {
         .when(x > 0, (el) => el.child(fade("left")))
         .when(more, (el) => el.child(fade("right")));
     }
-    return div().id(`bw-${i}`).relative().w_full().py(10).text_size(TABLE_TEXT).line_height(1.4)
+    return div().id(`bw-${i}`).relative().w_full().py(TABLE_PAD_Y).text_size(TABLE_TEXT).line_height(1.4)
       .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).when(Boolean(probe), (el) => el.child(probe)).child(body);
   }
 
@@ -1961,8 +1877,7 @@ export default class Margin extends View {
     for (const c of tinted) for (let k = Math.max(0, at.get(c.id)), e = this.blockAt(c.end); k <= e; k++) tintsAt[k].push(c);
     const hotChanged = live.filter((c) => c.id === this.hoverChanged && c.follow);
     const win = (this.win = this.window());
-    const hs = this.blocks.map((_b, i) => this.hgt(i, by)), tops = [];
-    for (let i = 0, top = TOP; i < hs.length; top += hs[i++]) tops.push(top);
+    const hs = this.blocks.map((_b, i) => this.hgt(i, by)), tops = blockTops(hs);
     const pin = new Set([this.cursor]);
     if (this.sel) for (let k = this.blockAt(this.sel.start), e = this.blockAt(this.sel.end); k <= e; k++) pin.add(k);
     // A jump (G, n, a thread) lands around the keyboard's block before the
@@ -1985,17 +1900,8 @@ export default class Margin extends View {
     // The card you're working with sits exactly beside its passage; the
     // ones below it move down and the ones above it move up to make room.
     const h = (it) => (this.ch[it.key] ?? 80) + 16;
-    const pos = items.map((it) => (tops[it.block] ?? 0) + (it.dy ?? 0) + this.rowTop(it.block, it.at));
-    let focus = items.findIndex((it) => it.key === "composer");
-    if (focus < 0 && this.replyTo) focus = items.findIndex((it) => it.key === this.replyTo);
-    const asking = this.askingThread()?.id;
-    if (focus < 0 && asking) focus = items.findIndex((it) => it.key === asking);
-    if (focus < 0) focus = items.findIndex((it) => it.key === this.open);
-    if (focus < 0) focus = 0;
-    for (let i = focus + 1; i < items.length; i++) pos[i] = Math.max(pos[i], pos[i - 1] + h(items[i - 1]));
-    for (let i = focus - 1; i >= 0; i--) pos[i] = Math.min(pos[i], pos[i + 1] - h(items[i]));
-    if (items.length) pos[0] = Math.max(0, pos[0]);
-    for (let i = 1; i < items.length; i++) pos[i] = Math.max(pos[i], pos[i - 1] + h(items[i - 1]));
+    const focus = Math.max(0, focusIndex(items, { composing: this.sel && this.composing, replyTo: this.replyTo, asking: this.askingThread()?.id, open: this.open }));
+    const pos = stackCards(items.map((it) => (tops[it.block] ?? 0) + (it.dy ?? 0) + this.rowTop(it.block, it.at)), items.map(h), focus);
     let bottom = items.length ? pos.at(-1) + h(items.at(-1)) : 0;
     this.cardTop = Object.fromEntries(items.map((it, i) => [it.key, pos[i]]));
     this.revealCard(items[focus], pos[focus], h, tops);
@@ -2015,12 +1921,12 @@ export default class Margin extends View {
       const labelled = this.hints?.phase === "label" && this.hints.list.some((w) => w.start >= b.start && w.start <= b.end);
       if (b.table && !labelled) return this.tableRow(b, i, b.table, t, tintsAt[i], hotChanged, !pos.some((p, k) => p < tops[i] + hs[i] && p + h(items[k]) > tops[i]));
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
-      if (hinted) return div().id(`bw-${i}`).w_full().py(9).line_height(LEADING)
+      if (hinted) return div().id(`bw-${i}`).w_full().py(BLOCK_PAD).line_height(LEADING)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
       const text = this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
         .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, hotChanged, tintsAt[i]);
       // A heading sits closer to the text it leads than to the text above it.
-      return div().id(`bw-${i}`).w_full().pt(i && headingLevel(b.text) ? 32 : 9).pb(9).line_height(LEADING)
+      return div().id(`bw-${i}`).w_full().pt(blockPadTop(i, headingLevel(b.text))).pb(BLOCK_PAD).line_height(LEADING)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(text);
     });
     const cards = items.map((it, i) => {
@@ -2059,18 +1965,8 @@ export default class Margin extends View {
   // passages" (a big edit would otherwise light up the whole document),
   // and the selection.
   paint(text, from, to, t, live, tinted) {
-    // A range never covers source that isn't drawn (a link's "](target)"):
-    // a tint that ended there broke the view.
-    const hidden = [...this.src.slice(from, to).matchAll(/\]\([^)]*\)/g)].map((m) => [from + m.index, from + m.index + m[0].length]);
-    const lit = (s, e, color) => {
-      s = Math.max(s, from); e = Math.min(e, to);
-      for (const [hs, he] of hidden) {
-        if (he <= s || hs >= e) continue;
-        if (hs > s) text = text.highlight_range(s - from, hs - from, color);
-        s = Math.max(s, he);
-      }
-      if (e > s) text = text.highlight_range(s - from, e - from, color);
-    };
+    // A range never covers source that isn't drawn (tintRanges).
+    const lit = (s, e, color) => { for (const [a, b] of tintRanges(this.src, from, to, s, e)) text = text.highlight_range(a, b, color); };
     for (const c of this.hints ? [] : tinted) {
       if (!c.detached) lit(c.start, c.end, c.id === this.hover || c.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
     }
@@ -2084,18 +1980,7 @@ export default class Margin extends View {
 
   // Where the passage at source offset AT sits below its block's top: in a
   // table, the top of its row (rows are measured in tableRow), else 0.
-  rowTop(block, at) {
-    const b = this.blocks[block], hs = this.rh[block];
-    if (!b?.table || !hs) return 0;
-    const all = [b.table.head, ...b.table.rows];
-    let y = 10;               // the table's own top padding (tableRow)
-    for (let r = 0; r < all.length; r++) {
-      const last = all[r].filter((c) => c.end > c.start).at(-1);
-      if (last && at <= b.start + last.end) return y;
-      y += hs[r] ?? 0;
-    }
-    return 10;
-  }
+  rowTop(block, at) { const b = this.blocks[block]; return rowTop(b?.table, b?.start, this.rh[block], at); }
 
   // The pointer on heading I (or off it). Scrolling slides headings under a
   // still pointer, and each one would cost two whole frames, so the # marks
@@ -2118,7 +2003,8 @@ export default class Margin extends View {
     const seen = shut || this.hoverHead === i || (this.kb && this.cursor === i);
     // 72px wide, reaching to 2px short of the text (pr keeps the marks where
     // they were), and the heading's full height plus its padding below.
-    return h_flex().id(`fold-${i}`).absolute().left(12 - 2 - 72).top(i ? 32 : 9).w(72).pr(8).pb(9).h(Math.max(20, (this.bh[i] ?? 40) - (i ? 41 : 18)) + 9)
+    const top = blockPadTop(i, true);     // lined up with the heading's own padding (docView)
+    return h_flex().id(`fold-${i}`).absolute().left(12 - 2 - 72).top(top).w(72).pr(BLOCK_PAD - 1).pb(BLOCK_PAD).h(Math.max(20, (this.bh[i] ?? 40) - top - BLOCK_PAD) + BLOCK_PAD)
       .items_center().justify_end().cursor_pointer().on_hover((h, cx) => this.hoverHeading(i, h, cx, "mark")).font_family(MONO).text_size(14).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
       .when(!seen, (el) => el.opacity(0))
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cursor = i; this.fold(i, "toggle"); cx.notify(); })
@@ -2151,21 +2037,10 @@ export default class Margin extends View {
   // A block with jump labels written over the first letters of its words,
   // like the label was painted on; any selection being extended stays lit.
   hintedBlock(b, t) {
-    const h = this.hints, here = h.list.filter((w) => w.start >= b.start && w.end <= b.end && w.label.startsWith(h.typed));
-    if (!here.length) return null;
-    let out = "", last = b.start, shift = [];
-    const marks = [];
-    for (const w of here) {
-      out += this.src.slice(last, w.start);
-      const tag = w.label.slice(h.typed.length).toUpperCase(), word = this.src.slice(w.start, w.end);
-      marks.push([out.length, out.length + tag.length]);
-      out += tag + word.slice(tag.length);
-      shift.push([w.end, out.length - (w.end - b.start)]);
-      last = w.end;
-    }
-    out += this.src.slice(last, b.end);
-    const at = (pos) => { let d = 0; for (const [p, x] of shift) if (pos >= p) d = x; return pos - b.start + d; };
-    let text = TextView.markdown(`hint-${b.start}`, out).raw_html(false);
+    const h = this.hints, o = hintOverlay(this.src, b.start, b.end, h.list, h.typed);
+    if (!o) return null;
+    const { marks, at } = o;
+    let text = TextView.markdown(`hint-${b.start}`, o.text).raw_html(false);
     if (this.sel && h.mode === "extend") {
       const s = Math.max(this.sel.start, b.start), e = Math.min(this.sel.end, b.end);
       if (e > s) text = text.highlight_range(at(s), at(e), tintsOf(t).pending);
@@ -2243,45 +2118,24 @@ export default class Margin extends View {
           .on_click((_e, cx) => this.submitComment(cx, true)).child("Send now")));
   }
 
-  // What a thread is waiting on, and the one thing to do about it.
+  // What a thread is waiting on, and the one thing to do about it
+  // (view.js threadFooter), with its colour and its action to run.
   footer(c, t) {
-    const d = this.driver(), n = this.agentName(), mine = d?.comment === c.id || Boolean(d?.comments?.includes(c.id));
-    const resend = ["Resend", (cx) => this.resend(c.id, cx)];
-    if (c.status === "draft") return { text: "Draft · not sent", color: t.dim, action: ["Send", (cx) => this.sendDrafts(cx, c.id)] };
-    if (c.status === "queued") {
-      if (!this.agentPane()) return { text: `Waiting for ${n} to start`, color: t.dim, action: ["Start", (cx) => this.startAgent(cx)] };
-      if (d?.state === "down") return { text: d.error || `${n} can’t start`, color: t.blocked, action: ["Retry", () => this.tell({ type: "retry" })] };
-      if (d?.state === "tui") return { text: `Waiting · ${n}'s own screen is open below`, color: t.dim, action: ["Open", () => this.openTerminal()] };
-      if (this.perms().length) return { text: `Waiting · ${n} needs you`, color: t.blocked };
-      return { text: d?.state === "working" ? "Queued" : `Sending to ${n}…`, color: t.dim };
-    }
-    if (c.status === "sent") {
-      // A new driver asks the agent whether that turn finished, and answers or offers Resend.
-      if (!d) return { text: "The terminal below stopped before answering", color: t.dim, action: ["Start", (cx) => this.startAgent(cx)] };
-      if (mine && this.perms().length) return { text: `${n} needs you`, color: t.blocked };
-      // A batch is one turn: Stop stops it for every thread in it.
-      const many = batchOf(this.data, c).length, stop = many > 1 ? `Stop all ${many}` : "Stop";
-      if (mine) return { text: d.activity ? `${d.activity}…` : `${n} is working…`, color: t.working, spin: true, action: [stop, () => this.tell({ type: "interrupt", turn: c.turn })] };
-      return { text: `Sent to ${n}`, color: t.dim };
-    }
-    const changed = c.changed ? ` · changed ${c.changed === 1 ? "1 passage" : `${c.changed} passages`}` : "";
-    if (c.status === "interrupted") return { text: `Interrupted before answering${changed}`, color: t.dim, action: resend };
-    if (c.status === "error") return { text: (c.error || `${n} couldn’t answer`) + changed, color: t.blocked, action: resend };
-    if (c.detached) return { text: "The passage was rewritten", color: t.dim };
-    // A thread someone started elsewhere (a remote agent's own app) that no agent has answered.
-    if (unanswered(c)) return { text: "Not answered yet", color: t.dim, action: ["Reply", () => this.startReply(c.id)] };
-    return null;
+    const f = threadFooter(c, { driver: this.driver(), agent: this.agentName(), pane: Boolean(this.agentPane()), asking: this.perms().length > 0, data: this.data });
+    if (!f) return null;
+    const verbs = {
+      send: (cx) => this.sendDrafts(cx, c.id), start: (cx) => this.startAgent(cx), retry: () => this.tell({ type: "retry" }),
+      open: () => this.openTerminal(), stop: () => this.tell({ type: "interrupt", turn: c.turn }),
+      resend: (cx) => this.resend(c.id, cx), reply: () => this.startReply(c.id),
+    };
+    return { ...f, color: t[f.tone], action: f.action && [f.action[0], verbs[f.action[1]]] };
   }
 
-  // Settled threads fold to one line so the gutter stays near its passages;
-  // the newest answer and anything waiting stay open.
+  // Settled threads fold to one line (view.js isFolded). The newest answer
+  // is worked out once a frame (docView clears it), not once a card.
   folded(c) {
-    if (this.open === c.id || this.replyTo === c.id) return false;
-    if (["draft", "queued", "sent", "interrupted", "error"].includes(c.status) || unanswered(c)) return false;
-    if ((this.sel && this.composing) || this.replyTo || this.open) return true;
-    // Worked out once a frame (docView clears it), not once a card.
-    this._newest ??= this.data.comments.filter((x) => x.status === "answered").sort((p, q) => (q.thread.at(-1)?.at ?? 0) - (p.thread.at(-1)?.at ?? 0))[0] ?? null;
-    return this._newest?.id !== c.id || c.status === "resolved";
+    if (this._newest === undefined) this._newest = newestAnswered(this.data.comments);
+    return isFolded(c, { open: this.open, replyTo: this.replyTo, composing: Boolean(this.sel && this.composing) }, this._newest);
   }
 
   // The number on a thread's pin, matching the image's pins.

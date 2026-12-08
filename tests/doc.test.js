@@ -2,6 +2,8 @@
 // is the fallback); they import nothing from Herdr.
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, linkedText, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
+import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, segToSrc, plainCell, tintRanges, snapWords, hintOverlay, ownWords,
+  threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -310,6 +312,100 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("ctrl-p, ctrl-n keep the column", [readline("ctrl-p", t, 15, 15), readline("ctrl-n", t, 3, 3), readline("ctrl-n", t, 15, 15)], [{ to: 3 }, { to: 15 }, { to: t.length }]);
   eq("ctrl-d, ctrl-h delete without killing", [readline("ctrl-d", t, 0, 0), readline("ctrl-h", t, 0, 0)], [{ del: [0, 1] }, { del: [0, 0] }]);
   eq("other keys are left alone", readline("x", t, 0, 0), null);
+}
+
+// view.js: the page
+{
+  eq("columns: a wide pane keeps the measure and the full gutter", columns(1400), { pad: 48, gap: 48, gutter: 320, text: 640 });
+  const n = columns(700);
+  eq("columns: a narrow pane tightens, and the text keeps 60%", [n.pad, n.gap, n.text >= 0.6 * (700 - 40 - 24) - 1, n.gutter + n.text], [20, 24, true, 700 - 40 - 24]);
+  eq("colours: a dark theme gets Margin's own", [bgOf({ background: "#1e1e1e" }), tintsOf({ background: "#1e1e1e", accent: "#0088ff" }) === DARK], ["#121212", true]);
+  const light = tintsOf({ background: "#ffffff", accent: "#0000ff", foreground: "#111111" });
+  eq("colours: a light theme draws on its own background, tints mixed from its accent", [bgOf({ background: "#FFFFFF" }), light.text, light.mark], ["#ffffff", "#111111", "#dedeff"]);
+  eq("block padding: a heading after the first gets more above", [blockPadTop(0, 1), blockPadTop(3, 0), blockPadTop(3, 2)], [9, 9, 32]);
+}
+
+// view.js: the gutter
+{
+  const items = [{ key: "c1" }, { key: "composer" }, { key: "c2" }, { key: "c3" }];
+  eq("focus: the comment being written first", focusIndex(items, { composing: true, replyTo: "c2", open: "c3" }), 1);
+  eq("focus: then a reply, a question, the open thread", [focusIndex(items, { replyTo: "c2", open: "c3" }), focusIndex(items, { asking: "c3", open: "c1" }), focusIndex(items, { open: "c3" })], [2, 3, 3]);
+  eq("focus: else the first, -1 with none", [focusIndex(items, { open: "gone" }), focusIndex([], {})], [0, -1]);
+  eq("stack: cards that fit stay beside their passages", stackCards([0, 100, 300], [50, 50, 50], 0), [0, 100, 300]);
+  eq("stack: the ones below move down", stackCards([0, 10, 20], [50, 50, 50], 0), [0, 50, 100]);
+  eq("stack: the focus stays put and the ones above move up", stackCards([100, 110, 120], [50, 50, 50], 2), [20, 70, 120]);
+  eq("stack: never above the top", stackCards([10, 20, 30], [50, 50, 50], 2), [0, 50, 100]);
+  eq("block tops", blockTops([10, 20, 30], 36), [36, 46, 66]);
+  const tbl = tableOf("| a | b |\n|---|---|\n| x | y |\n| z | w |");
+  eq("rowTop: the top of the passage's row", [rowTop(tbl, 100, [30, 25, 25], 100), rowTop(tbl, 100, [30, 25, 25], 125), rowTop(tbl, 100, [30, 25, 25], 133)], [10, 40, 65]);
+  eq("rowTop: 0 for a block that isn't a measured table", [rowTop(null, 0, [1], 0), rowTop(tbl, 0, undefined, 0)], [0, 0]);
+  const hid = [-1, -1, 1, 1, -1];     // blocks 2 and 3 folded under heading 1
+  eq("landOn: passes folded blocks in the direction of travel", [landOn(2, 1, hid, 5), landOn(3, 4, hid, 5)], [4, 1]);
+  eq("landOn: else back, else the heading", [landOn(9, 0, [-1, -1, 1, 1], 4), landOn(1, 0, [-1, 0, 0], 3)], [1, 0]);
+}
+
+// view.js: tables
+{
+  const tbl = tableOf("| n | name | c |\n|---|---|:-:|\n| 1.5 | *a* | x |\n| 20 | [b](u) | y |");
+  eq("table: a column of numbers aligns right; the delimiter row wins", tableAlign(tbl), ["right", "left", "center"]);
+  eq("table: cells measured as drawn", ["*a* `c`", "[b](u)", "snake"].map(plainCell), ["a c", "b", "snake"]);
+  eq("table: widths from the widest cell plus padding", columnWidths(tbl, (r, j) => [[1, 4, 1], [3, 1, 1], [2, 1, 1]][r][j] * 10), [50, 60, 30]);
+  const { md, segs } = columnMarkdown(tbl, 1, (t) => (t.startsWith("*") ? "" : ""));
+  eq("table: a column is one Markdown text, a cell a line", md, "*a*\\\n[b](u)");
+  eq("table: offsets in it map back to the block", [segToSrc(segs, 1), segToSrc(segs, md.indexOf("b"))], [tbl.rows[0][1].start + 1, tbl.rows[1][1].start + 1]);
+}
+
+// view.js: text
+{
+  const src = "See [the docs](http://x) now.";
+  eq("tints never cover a link's hidden target", tintRanges(src, 0, src.length, 0, src.length), [[0, 13], [24, 29]]);
+  eq("tints are clipped to the view", tintRanges(src, 4, 14, 0, 100), [[0, 10]]);
+  eq("word snap: a drag inside words takes them whole", snapWords("hello world", 2, 8), [0, 11]);
+  eq("word snap: not past the limits", snapWords("hello world", 2, 8, 1, 9), [1, 9]);
+  const o = hintOverlay("one two three", 0, 13, [{ start: 4, end: 7, label: "fj" }, { start: 8, end: 13, label: "fk" }], "f");
+  eq("labels painted over words", [o.text, o.marks, o.at(8), o.at(13)], ["one Jwo Khree", [[4, 5], [8, 9]], 8, 13]);
+  eq("labels: none here", hintOverlay("one", 0, 3, [{ start: 4, end: 7, label: "f" }], ""), null);
+  eq("own words leave out the quote replied to", [ownWords({ who: "you", text: "> quoted\n\nmine" }), ownWords({ who: "agent", text: "> all" }), ownWords(null)], ["mine", "> all", ""]);
+}
+
+// view.js: threads
+{
+  const at = (over = {}) => ({ driver: { state: "working", comment: "c1", comments: ["c1"] }, agent: "Claude", pane: true, asking: false, data: { comments: [] }, ...over });
+  const f = (c, over) => { const x = threadFooter(c, at(over)); return x && [x.text, x.tone, x.action?.[1] ?? null]; };
+  eq("footer: a draft", f({ status: "draft" }), ["Draft · not sent", "dim", "send"]);
+  eq("footer: queued with no agent, down, in its own screen, asking", [f({ status: "queued" }, { pane: false }), f({ status: "queued" }, { driver: { state: "down", error: "no key" } }),
+    f({ status: "queued" }, { driver: { state: "tui" } }), f({ status: "queued" }, { asking: true })],
+    [["Waiting for Claude to start", "dim", "start"], ["no key", "blocked", "retry"], ["Waiting · Claude's own screen is open below", "dim", "open"], ["Waiting · Claude needs you", "blocked", null]]);
+  const c1 = { id: "c1", status: "sent", turn: "T" };
+  eq("footer: sent and being worked on, a batch stops together", [f(c1), threadFooter(c1, at({ data: { comments: [c1, { id: "c2", status: "sent", turn: "T" }] } })).action[0]],
+    [["Claude is working…", "working", "stop"], "Stop all 2"]);
+  eq("footer: sent, the terminal gone, someone else's turn", [f(c1, { driver: null }), f({ id: "c9", status: "sent" })],
+    [["The terminal below stopped before answering", "dim", "start"], ["Sent to Claude", "dim", null]]);
+  eq("footer: ended early offers Resend", [f({ status: "interrupted", changed: 2 }), f({ status: "error" })],
+    [["Interrupted before answering · changed 2 passages", "dim", "resend"], ["Claude couldn’t answer", "blocked", "resend"]]);
+  eq("footer: a thread nobody answered, a settled one", [f({ status: "answered", thread: [{ who: "you", text: "?" }] }), f({ status: "answered", thread: [{ who: "agent", text: "." }] })],
+    [["Not answered yet", "dim", "reply"], null]);
+  const a = { id: "a", status: "answered", thread: [{ who: "agent", at: 5 }] }, b = { id: "b", status: "answered", thread: [{ who: "agent", at: 9 }] };
+  const newest = newestAnswered([a, b, { id: "r", status: "resolved", thread: [{ at: 99 }] }]);
+  eq("fold: only the newest answer stays open", [newest.id, isFolded(a, {}, newest), isFolded(b, {}, newest)], ["b", true, false]);
+  eq("fold: anything waiting, open, or being replied to stays open", [isFolded({ id: "q", status: "queued" }, { open: "x" }, newest), isFolded(a, { open: "a" }, newest), isFolded(a, { replyTo: "a" }, newest)], [false, false, false]);
+  eq("fold: while you write, every settled thread folds", isFolded(b, { composing: true }, newest), true);
+}
+
+// view.js: answering a question
+{
+  const qs = [{ question: "One?", options: [{ label: "A" }, { label: "B" }], other: true }, { question: "Many?", multi: true, options: [{ label: "X" }, { label: "Y" }] }];
+  const got = {}, done = new Set();
+  eq("questions: the first open one", openQuestion(qs, got, done).question, "One?");
+  pick(got, qs[0], "B");
+  eq("questions: answered, the next", openQuestion(qs, got, done).question, "Many?");
+  pick(got, qs[1], "X"); pick(got, qs[1], "Y"); pick(got, qs[1], "X");
+  pickTyped(got, qs[1], "Z"); pickTyped(got, qs[1], "Z");
+  eq("questions: multi-choice toggles; typed words add once", got, { "One?": "B", "Many?": ["Y", "Z"] });
+  done.add("Many?");
+  eq("questions: Done closes the last", openQuestion(qs, got, done), null);
+  eq("number keys: options, then your own words, then Done", [numberKey(qs[0], 2), numberKey(qs[0], 3), numberKey(qs[0], 4), numberKey(qs[1], 3), numberKey(qs[1], 0)],
+    [{ pick: "B" }, { type: true }, null, { done: true }, null]);
 }
 
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
