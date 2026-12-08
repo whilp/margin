@@ -16,6 +16,8 @@ import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, 
 const MOD = "margin";
 const GUTTER = 300;
 const MEASURE = 720;
+const LONG_ANSWER = 600;   // characters: an answer longer than this folds behind "Show more"
+const LONG_HEIGHT = 160;   // how much of a folded answer shows (about eight lines)
 
 // Pierre dark, protanopia/deuteranopia: tints the theme has no names for.
 const DARK = { mark: "#19283c", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad", text: "#d4d4d4",
@@ -112,7 +114,7 @@ export default class Margin extends View {
     this.hover = null;
     this.editing = false;
     this.showResolved = false;
-    this.bh = []; this.ch = {}; this.expanded = new Set();
+    this.bh = []; this.ch = {}; this.expanded = new Set(); this.more = new Set();
     this.images = new Map();       // absolute path -> { file, w, h } copied where Herdr can draw it
     this.cursor = 0;               // the block the keyboard is on
     this.composing = false;        // the composer is open on this.sel
@@ -1053,7 +1055,7 @@ export default class Margin extends View {
   bar(t) {
     const cl = this.agentPane(), me = this.self();
     const state = this.agentState(t);
-    const open = this.data.comments.filter((c) => c.status !== "resolved").length;
+    const open = this.data.comments.filter((c) => c.status !== "resolved").length, resolved = this.data.comments.length - open;
     const btn = (id, label, on) => div().id(id).px(8).py(3).rounded(5).cursor_pointer().text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
     return h_flex().h(34).flex_none().px(20).gap(6).items_center().text_size(12)
@@ -1063,6 +1065,8 @@ export default class Margin extends View {
         .child(div().size(7).rounded(4).bg(state.color).when(state.key === "working", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1100 })))
         .child(div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text)))
       .when(open > 0, (el) => el.child(div().px(6).text_color(t.dim).child(`${open} open`)))
+      .when(resolved > 0, (el) => el.child(btn("resolved", this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`,
+        () => { this.showResolved = !this.showResolved; })))
       .child(btn("edit", this.editing ? "Done" : "Edit", (cx) => this.edit(!this.editing, cx)))
       .child(btn("term", me?.zoomed === false && cl ? "Hide terminal" : "Terminal", (cx) => this.toggleTerminal(cx)))
       .child(btn("keys", "?", () => { this.help = !this.help; }));
@@ -1130,9 +1134,10 @@ export default class Margin extends View {
         .child(div().size(7).rounded(4).bg(t.blocked))
         .child(div().flex_1().text_size(12).text_color(t.blocked).child(`${n} needs you`)))
       .when(!asking, (el) => el.child(div().text_size(13).text_color(t.foreground).child(`Allow ${p.title}?`)))
-      .when(lines.length > 0, (el) => el.child(div().max_h(160).overflow_hidden().px(8).py(6).rounded(6).bg(t.background)
-        .font_family("JetBrains Mono").text_size(11.5).text_color(t.muted).whitespace_normal()
-        .children(lines.map((l) => div()
+      // Pre-formatted: long lines scroll sideways rather than wrap and lose their indentation.
+      .when(lines.length > 0, (el) => el.child(div().id(`perm-pre-${p.id}`).max_h(160).overflow_scrollbar().px(8).py(6).rounded(6).bg(t.background)
+        .font_family("JetBrains Mono").text_size(11.5).text_color(t.muted).whitespace_nowrap()
+        .children(lines.map((l) => div().flex_none()
           .text_color(l.startsWith("- ") ? t.ansi1 : l.startsWith("+ ") ? t.ansi2 : t.muted).child(l || " ")))))
       .child(sent ? div().text_size(12).text_color(t.dim).child("Sent…")
         : asking
@@ -1166,8 +1171,6 @@ export default class Margin extends View {
   docView(t) {
     const zoom = Number(settings()?.zoom ?? 1) || 1;
     const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
-    const resolved = this.data.comments.filter((c) => c.status === "resolved").length;
-    const tinted = live.filter((c) => c.id === this.hover || c.id === this.replyTo || !this.folded(c));
     const rows = this.blocks.map((b, i) => {
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
@@ -1243,10 +1246,7 @@ export default class Margin extends View {
       .text_size(15).text_color(tintsOf(t).text)
       .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.docW ?? 0) - w) > 0.5) { this.docW = w; cx.notify(); } })
       .children(docRows)
-      .child(row("tail", div().flex_1().max_w(MEASURE).pb(Math.max(160, bottom - y + 40))
-        .when(resolved > 0, (el) => el.child(div().id("resolved").pt(28).text_size(12).text_color(t.dim).cursor_pointer()
-          .hover((s) => s.text_color(t.muted)).on_click((_e, cx) => { this.showResolved = !this.showResolved; cx.notify(); })
-          .child(this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`)))))
+      .child(row("tail", div().flex_1().max_w(MEASURE).pb(Math.max(160, bottom - y + 40))))
       .child(div().absolute().top(0).left(gutterX).w(GUTTER).h(Math.max(y, bottom)).children(cards));
   }
 
@@ -1374,12 +1374,19 @@ export default class Margin extends View {
     const waiting = c.status === "queued" || c.status === "sent";
     const asks = this.askingThread()?.id === c.id && !this.editing;
     const footer = asks ? null : this.footer(c, t);
+    const link = (id, label, on, color) => div().id(id).cursor_pointer().text_color(color ?? t.dim).hover((s) => s.text_color(t.foreground))
+      .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
     // Earlier turns shrink to one line so the latest exchange is what you
     // read; click one to read it whole.
     const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(12)
       .on_click((_e, cx) => { this.expanded.add(c.id); cx.notify(); })
       .child(div().flex_none().text_size(11).text_color(fromAgent(m) ? t.accent : t.dim).child(authorOf(m)))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(m.text.replace(/[*_`#>]/g, ""), 160)));
+    // A long answer shows its first lines and "Show more", so one card
+    // doesn't push the other threads far down the gutter.
+    const long = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER && !this.more.has(`${c.id}-${i}`);
+    const more = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER ? link(`more-${c.id}-${i}`, long(m, i) ? "Show more" : "Show less", () => {
+      const k = `${c.id}-${i}`; if (this.more.has(k)) this.more.delete(k); else this.more.add(k); }, t.accent) : null;
     // Your answer to the agent's question: one quiet line in the thread.
     const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(12)
       .child(div().flex_none().text_size(11).text_color(t.dim).child("You picked"))
@@ -1387,10 +1394,10 @@ export default class Margin extends View {
     const msg = (m, i) => m.picked ? pick(m, i) : i < c.thread.length - 2 && !this.expanded.has(c.id) ? old(m, i) : v_flex().gap(2).pt(i ? 8 : 0)
       .child(div().text_size(11).text_color(fromAgent(m) ? t.accent : t.dim).child(authorOf(m)))
       .child(div().text_size(13).line_height(1.5).text_color(c.status === "resolved" ? t.muted : t.foreground).whitespace_normal()
+        .when(long(m, i), (el) => el.max_h(LONG_HEIGHT).overflow_hidden())
         .child(fromAgent(m) ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))
+      .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(11.5).child(more(m, i))))
       .when(Boolean(m.edits), (el) => el.child(div().pt(3).text_size(11).text_color(t.dim).child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
-    const link = (id, label, on, color) => div().id(id).cursor_pointer().text_color(color ?? t.dim).hover((s) => s.text_color(t.foreground))
-      .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
     return v_flex().id(`card-${c.id}`).p(10).rounded(8).bg(c.id === this.hover || replying ? t.raised : t.surface)
       .border_l(2).border_color(asks ? t.blocked : waiting ? t.working : fromAgent(last) ? t.done : t.input)
       .when(c.status === "resolved", (el) => el.opacity(0.6))
