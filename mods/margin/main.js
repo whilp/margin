@@ -1824,7 +1824,8 @@ export default class Margin extends View {
     const zoom = herdrZoom();
     const all = [tbl.head, ...tbl.rows];
     const plain = (x) => x.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, (m, l) => l ?? "");
-    const numeric = tbl.head.map((_, j) => tbl.rows.length > 0 && tbl.rows.every((r) => /^[-+~≈]?[$€£]?[\d.,]+\s?[%kKMBx]?$|^$/.test(r[j].text.trim())));
+    // What depends only on the table's text is kept on it (b.table lives as long as its block's text).
+    const numeric = (tbl.numeric ??= tbl.head.map((_, j) => tbl.rows.length > 0 && tbl.rows.every((r) => /^[-+~≈]?[$€£]?[\d.,]+\s?[%kKMBx]?$|^$/.test(r[j].text.trim()))));
     const align = tbl.align.map((a, j) => a !== "left" ? a : numeric[j] ? "right" : "left");
     // Each cell's width on one line, measured by a hidden copy of the table.
     // (A TextView fills its parent, so the copy holds plain text.)
@@ -1832,9 +1833,10 @@ export default class Margin extends View {
     // A width depends only on the text and its weight, so it survives edits elsewhere.
     const key = (r, j) => `${r === 0 ? "h" : "b"}|${all[r][j].text}`;
     const cw = (r, j) => (this.tw[key(r, j)] ?? plain(all[r][j].text).length * CHAR_W) + 2;
-    const w = tbl.head.map((_, j) => Math.max(...all.map((_, r) => cw(r, j))) + 2 * CELL_PAD);
-    // Once every cell is measured the copy goes: it cost a layout every frame.
-    const measured = all.every((row, r) => row.every((_, j) => this.tw[key(r, j)] !== undefined));
+    // Once every cell is measured the copy goes (it cost a layout every frame), and the widths are kept.
+    const measured = (tbl.measured ||= all.every((row, r) => row.every((_, j) => this.tw[key(r, j)] !== undefined)));
+    const w = (measured && tbl.w) || tbl.head.map((_, j) => Math.max(...all.map((_, r) => cw(r, j))) + 2 * CELL_PAD);
+    if (measured) tbl.w = w;
     const probe = measured ? null : v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).children(all.flatMap((row, r) => row.map((c, j) =>
       h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1).font_weight(600))
         .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
@@ -1863,7 +1865,7 @@ export default class Margin extends View {
     // them. SEGS maps the column's Markdown back to the file, so
     // selections, comments and tints still land on the cell.
     const ROW = Math.round(TABLE_TEXT * 1.4) + 10;
-    const column = (j) => {
+    const columnMd = (j) => {
       let md = "";
       const segs = [];
       for (const row of tbl.rows) {
@@ -1873,6 +1875,10 @@ export default class Margin extends View {
         segs.push({ md: md.length, src: c.start, len: c.text.length });
         md += c.text || "\u00a0";
       }
+      return { md, segs };
+    };
+    const column = (j) => {
+      const { md, segs } = ((tbl.cols ??= [])[j] ??= columnMd(j));
       const toSrc = (o) => { let g = segs[0]; for (const x of segs) if (x.md <= o) g = x; return g.src + Math.max(0, Math.min(o - g.md, g.len)); };
       let tv = TextView.markdown(`tcol-${i}-${j}`, md).selectable(true).raw_html(false)
         .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: toSrc(s.range.start), end: toSrc(s.range.end) } }, cx));
