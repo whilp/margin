@@ -236,7 +236,7 @@ class Driver(Pane):
             self.chat.you(ev["text"], ev.get("head"), quote)
         elif k == "tool":
             edit = ev.get("edit")
-            if t and raw_edit:
+            if t and raw_edit and not ev.get("outside"):    # outside: not this turn's change
                 t["tools"][ev["id"]] = raw_edit
             if t:
                 t["activity"] = f"Preparing {ev['title']}" if ev.get("input_size") is not None else f"Running {ev['title']}"

@@ -885,6 +885,16 @@ class Mapping(unittest.TestCase):
         self.assertEqual(self.d.perms["r1"]["title"], "Bash(rm)")
         self.assertEqual(self.d.turn["tools"]["t1"]["pairs"][0][1], "the\x1b]52;c;aGk=\x07 mat")   # followed as written
 
+    def test_an_outside_edit_shows_but_is_not_the_turns(self):
+        self.d.pump()
+        self.d.on({"kind": "turn_start", "turn": self.be.last()})
+        edit = {"path": self.doc, "pairs": [("a", "b")], "whole": False}
+        self.d.on({"kind": "tool", "id": "s1", "name": "Edit", "title": "Synced", "edit": edit, "outside": True})
+        self.d.on({"kind": "tool_done", "id": "s1", "ok": True, "output": ""})
+        self.d.on({"kind": "tool", "id": "t1", "name": "Edit", "title": "Edit", "edit": edit})
+        self.d.on({"kind": "tool_done", "id": "t1", "ok": True, "output": ""})
+        self.assertEqual(self.d.turn["count"], 1)
+
     def test_a_bad_event_is_a_note_not_a_crash(self):
         self.d.on({"kind": "tool_done"})
         self.d.on({"kind": "permission", "id": "r9", "tool": "X"})

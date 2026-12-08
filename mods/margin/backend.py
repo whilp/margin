@@ -71,10 +71,13 @@ Events are dicts with a "kind":
                                       streamed thinking, then the finished thought
                                       (text may be empty: thinking it does not show)
   user {text, head?, quote?}          history only: what the person said
-  tool {id, name, title, edit?: {path, pairs, whole}, input_size?}
+  tool {id, name, title, edit?: {path, pairs, whole}, input_size?, outside?}
                                       input_size: the call's input is still streaming
                                       (that many characters so far); the same id comes
                                       again, the last time complete
+                                      outside: a change someone else made (a remote
+                                      agent's backend syncing the file); shown, not
+                                      counted for the running turn
   tool_done {id, ok, output}
   permission {id, tool, tool_id, title, input, always, preview?, questions?}
   permission_cancel {id}
