@@ -553,13 +553,21 @@ export default class Margin extends View {
     this.reply.set_value("");
     this.handle.focus();
     cx.spawn(async (cx) => {
+      let kept = false;
       await this.mutate((d) => {
+        kept = false;    // a retry runs this again on fresh data
         const c = d.comments.find((x) => x.id === id);
-        if (!c) return;
+        // The agent took it (or it was resolved) since the box opened:
+        // queuing now would lose this reply when the answer lands.
+        if (!c || c.status === "sent" || c.status === "resolved") return;
         c.thread.push({ who: "you", text, at: Date.now() });
         c.status = "queued";
         c.ask = this.message(c, text, true);
+        kept = true;
       });
+      if (!kept && this.data.comments.some((x) => x.id === id)) {
+        this.replyTo = id; this.reply.set_value(text);   // give the words back
+      }
       cx.notify();
     });
   }
@@ -569,7 +577,8 @@ export default class Margin extends View {
     cx.spawn(async (cx) => {
       await this.mutate((d) => {
         const c = d.comments.find((x) => x.id === id);
-        if (c?.asked && !c.ask && c.status !== "queued") {
+        // Only a turn that ended without an answer; a sent one is still running.
+        if (c?.asked && !c.ask && (c.status === "interrupted" || c.status === "error")) {
           c.ask = c.asked; c.status = "queued"; delete c.error; delete c.changed;
         }
       });
