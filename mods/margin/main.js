@@ -1665,14 +1665,18 @@ export default class Margin extends View {
 
   // How full the agent's context is, as a small donut; hovering says how
   // many tokens of how many. Grey, turning yellow from 80% (time to compact).
+  contextTip() {
+    const d = this.driver();
+    if (!d?.context || !d?.window) return null;
+    const k = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
+    return `${k(d.context)} / ${k(d.window)} tokens (${Math.round(Math.min(1, d.context / d.window) * 100)}%)`;
+  }
   contextRing(t) {
     const d = this.driver();
     if (!d?.context || !d?.window) return null;
     const share = Math.min(1, d.context / d.window), step = Math.round(share * 40);
     const bg = rgb(t.background), fg = rgb(t.muted), track = bg && fg ? mix(bg, fg, 0.35) : t.border;
-    const k = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
     return div().id("context-ring").relative().size(13).flex_none()
-      .tooltip(`${k(d.context)} / ${k(d.window)} tokens (${Math.round(share * 100)}%)`)
       .child(globalThis.window.paint_path(ringPath(40), track).absolute().top(0).left(0).size_full())
       .when(step > 0, (el) => el.child(globalThis.window.paint_path(ringPath(step), share >= 0.8 ? t.blocked : t.muted).absolute().top(0).left(0).size_full()));
   }
@@ -1681,11 +1685,18 @@ export default class Margin extends View {
     const cl = this.agentPane(), me = this.self();
     const state = this.agentState(t);
     const resolved = this.data.comments.filter((c) => c.status === "resolved").length;
-    const btn = (id, label, on) => div().id(id).px(8).py(3).rounded(5).cursor_pointer().text_color(t.dim)
+    // Each control's hit area is 28px tall and at least 28px wide (the "?"
+    // was 23 by 22), with 2px between: the padding takes the room the gap had,
+    // so the words sit where they did and only the hover wash is larger.
+    const btn = (id, label, on) => h_flex().id(id).h(28).min_w(28).px(10).justify_center().items_center().rounded(5).cursor_pointer().text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
-    return h_flex().h(34).flex_none().px(20).gap(6).items_center().text_size(13)
+    const ctx = this.contextTip();
+    return h_flex().h(34).flex_none().px(18).gap(2).items_center().text_size(13)
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.name + (this.dirty ? " ·" : "")))
-      .child(h_flex().id("agent-state").gap(7).items_center().px(8).py(3).rounded(5).cursor_pointer()
+      // The whole indicator (dot, words, donut) is one target; the donut's
+      // token count shows on hovering any of it, not only the 13px ring.
+      .child(h_flex().id("agent-state").h(28).gap(7).items_center().px(10).rounded(5).cursor_pointer()
+        .when(Boolean(ctx), (el) => el.tooltip(ctx))
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggleTerminal(cx))
         .child(div().size(7).rounded(4).bg(state.color).when(state.key === "working", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1100 })))
         // At rest the dot names the agent (and its model) in grey, so a tab says which backend it
@@ -2063,8 +2074,13 @@ export default class Margin extends View {
   // The pointer on heading I (or off it). Scrolling slides headings under a
   // still pointer, and each one would cost two whole frames, so the # marks
   // follow only once the pointer has stayed a moment.
-  hoverHeading(i, h, cx) {
-    this.wantHead = h ? i : this.wantHead === i ? null : this.wantHead;
+  // The marks sit outside the heading's box, so they report their own hover
+  // (WHERE "mark"); without it, moving onto them ended the heading's hover and
+  // they faded out under the pointer.
+  hoverHeading(i, h, cx, where = "text") {
+    const at = (this.headAt ??= new Set()), key = `${where}:${i}`;
+    if (h) at.add(key); else at.delete(key);
+    this.wantHead = h ? i : at.has(`text:${i}`) || at.has(`mark:${i}`) ? i : this.wantHead === i ? null : this.wantHead;
     cx.timer.after(120, (cx) => { if (this.wantHead !== this.hoverHead) { this.hoverHead = this.wantHead; cx.notify(); } });
   }
 
@@ -2074,8 +2090,10 @@ export default class Margin extends View {
   foldMark(i, t) {
     const shut = this.folds.has(this.foldInfo().keys[i]);
     const seen = shut || this.hoverHead === i || (this.kb && this.cursor === i);
-    return h_flex().id(`fold-${i}`).absolute().left(12 - 10 - 64).top(i ? 32 : 9).w(64).h(Math.max(20, (this.bh[i] ?? 40) - (i ? 41 : 18)))
-      .items_center().justify_end().cursor_pointer().font_family(MONO).text_size(14).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
+    // 72px wide, reaching to 2px short of the text (pr keeps the marks where
+    // they were), and the heading's full height plus its padding below.
+    return h_flex().id(`fold-${i}`).absolute().left(12 - 2 - 72).top(i ? 32 : 9).w(72).pr(8).pb(9).h(Math.max(20, (this.bh[i] ?? 40) - (i ? 41 : 18)) + 9)
+      .items_center().justify_end().cursor_pointer().on_hover((h, cx) => this.hoverHeading(i, h, cx, "mark")).font_family(MONO).text_size(14).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
       .when(!seen, (el) => el.opacity(0))
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cursor = i; this.fold(i, "toggle"); cx.notify(); })
       .child("#".repeat(headingLevel(this.blocks[i].text)));
