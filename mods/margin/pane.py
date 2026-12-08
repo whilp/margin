@@ -102,14 +102,15 @@ class Pane:
         shown = p is self.perm_focus()
         del self.perms[p["id"]]
         self.call(self.backend.answer, p, decision, message=message, answers=answers)
-        if p.get("questions") and answers and decision != "deny":
-            self.picked(p, answers)
         said = {"allow": "Allowed", "always": "Allowed for the rest of this session", "deny": "Denied"}[decision]
         if p.get("questions"):
             said = "Skipped" if decision == "deny" else "Answered"
         if p.get("questions") and answers:
             secret = {q["question"] for q in p["questions"] if q.get("secret")}
-            said += ": " + "; ".join("•••" if q in secret else ", ".join(a) if isinstance(a, list) else str(a) for q, a in answers.items())
+            text = "; ".join("•••" if q in secret else ", ".join(a) if isinstance(a, list) else str(a) for q, a in answers.items())
+            said += ": " + text
+            if decision != "deny" and self.turn and self.turn.get("comment"):
+                self.record.picked(self.turn, text)     # the answer joins the thread, masked
         said += " from the margin." if where == "margin" else "."
         if message:
             said += f" {message}"
@@ -118,10 +119,6 @@ class Pane:
             self.show_perm()
         self.sync()
         return True
-
-
-    def picked(self, p, answers):
-        """A question was answered: the driver keeps the answer in its thread."""
 
     def perm_detail(self, ev, w):
         """What a permission request would do, as rows W cells wide."""

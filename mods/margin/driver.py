@@ -306,11 +306,7 @@ class Driver(Pane):
         w = self.windows()
         if w.get(self.model) != self.window:
             w[self.model] = self.window
-            try:
-                with open(os.path.join(self.channel, "windows.json"), "w", encoding="utf-8") as f:
-                    json.dump(w, f)
-            except OSError:
-                pass
+            write_json(os.path.join(self.channel, "windows.json"), w)
 
     def finish(self, ev):
         """A turn ended. It answers the comments whose turn ids it names; a
@@ -441,8 +437,9 @@ class Driver(Pane):
                     self.interrupt()
             elif msg.get("type") == "tui":
                 self.handoff()
-            elif msg.get("type") == "retry":
+            elif msg.get("type") == "retry":       # try the agent again now, as PROTOCOL says
                 self.failures, self.error = [], None
+                self.ensure()
 
     def state(self):
         """state.json: what the mod shows. permissions lists every request
@@ -454,12 +451,6 @@ class Driver(Pane):
         return {"pid": os.getpid(), "child": self.backend.pid(), "terminal": self.terminal, "backend": self.backend.name,
                 "state": st, "comment": t and t["comment"], "activity": t and t["activity"],
                 "permissions": perms, "error": self.error}
-
-    def picked(self, p, answers):
-        if self.turn and self.turn.get("comment"):
-            secret = {q["question"] for q in p["questions"] if q.get("secret")}
-            text = "; ".join("•••" if q in secret else ", ".join(a) if isinstance(a, list) else str(a) for q, a in answers.items())
-            self.record.picked(self.turn, text)
 
     def sync(self, done=False):
         """Herdr's status and state.json, when either changed."""
@@ -486,13 +477,7 @@ class Driver(Pane):
         return bool(self.queue) or self.record.next_queued() is not None
 
     def write_state(self, s):
-        path = os.path.join(self.channel, "state.json")
-        try:
-            with open(path + ".tmp", "w", encoding="utf-8") as f:
-                json.dump(dict(s, at=margin.now()), f)
-            os.replace(path + ".tmp", path)
-        except OSError:
-            pass
+        write_json(os.path.join(self.channel, "state.json"), dict(s, at=margin.now()))
 
     # ------------------------------------------------------------ drawing
 
@@ -613,6 +598,16 @@ class Driver(Pane):
                     out()
                 except (OSError, ValueError, termios.error):
                     pass
+
+
+def write_json(path, data):
+    """Writes DATA whole or not at all: a reader never sees half a file."""
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
 
 
 def first_words(quote, n=6):
@@ -768,7 +763,12 @@ def wait_for_retry(channel):
             except (OSError, ValueError):
                 continue
             if isinstance(msg, dict) and msg.get("type") == "retry":
-                os.unlink(path)
+                # Whatever else waits there was for the driver that crashed.
+                for m in os.listdir(box):
+                    try:
+                        os.unlink(os.path.join(box, m))
+                    except OSError:
+                        pass
                 return True
 
 if __name__ == "__main__":

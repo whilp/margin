@@ -268,6 +268,7 @@ class Codex(Process):
             turn = params.get("turn") or {}
             mine = self.turns.pop(turn.get("id"), None)
             self.current = None
+            self.stopping = False
             status = turn.get("status")
             reason = "done" if status == "completed" else "interrupted" if status == "interrupted" else "error"
             end = {"kind": "turn_end", "turns": [mine] if mine else [], "reason": reason, "text": "", "local": False}
@@ -312,6 +313,7 @@ class Codex(Process):
             if err:                                # it never started: end it, or the driver waits forever
                 if turn in self.pending:
                     self.pending.remove(turn)
+                self.stopping = self.stopping and bool(self.pending)    # a stop for this turn ends with it
                 return [{"kind": "turn_end", "turns": [turn], "reason": "error", "text": "", "local": False,
                          "error": short(err.get("message", "Codex refused the message."), 300)}]
             tid = (res.get("turn") or {}).get("id")
