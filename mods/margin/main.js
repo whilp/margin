@@ -24,7 +24,10 @@ const BG = "#121212";
 // Margin's own fonts (in fonts/), in every layout: the main layout's are Geist
 // and the person's terminal font. Sans for the text, Mono for code and keys.
 const SANS = "IBM Plex Sans";
-const mono = () => "IBM Plex Mono";
+const MONO = "IBM Plex Mono";
+let FILL = null;      // a path that fills its box (a table's fade), made once
+// Herdr's zoom: sizes from on_size_change are zoomed, Margin's own are not.
+const herdrZoom = () => Number(settings()?.zoom ?? 1) || 1;
 // Tables: 15px text, 10px between columns; CHAR_W guesses a cell's width
 // until the hidden copy has measured it.
 const TABLE_TEXT = 15, CHAR_W = 8.8, CELL_PAD = 10;
@@ -230,9 +233,17 @@ export default class Margin extends View {
     if (src === null) { this.missing = true; return; }
     this.missing = false;
     if (src === this.src) return;
-    const prev = this.src;
+    const prev = this.src, old = this.blocks ?? [];
     this.src = src;
     this.blocks = splitBlocks(src);
+    // Heights by block text, so text added above doesn't make every block
+    // below wrong for a frame (cards jump); new blocks are measured.
+    const was = new Map(old.map((b, i) => [b.text, [this.bh[i], this.rh[i]]]));
+    const bh = [], rh = {};
+    this.blocks.forEach((b, i) => { const w = was.get(b.text); if (w) { bh[i] = w[0]; if (w[1]) rh[i] = w[1]; } });
+    this.bh = bh; this.rh = rh;
+    // An image the document named before it existed gets another look.
+    for (const [k, it] of this.images) if (it.missing) this.images.delete(k);
     // Each table gets its own sideways scroll; handles are made here, not in render.
     this.tx ??= [];               // how far each wide table has scrolled sideways, by its place among the tables
     let tables = 0;
@@ -647,14 +658,14 @@ export default class Margin extends View {
 
   // ------------------------------------------------------------ actions
 
-  select(block, s, cx, cell = block) {
+  select(block, s, cx) {
     if (!s?.range) return;
-    // A drag that starts or ends inside a word takes the whole word. In a
-    // table, CELL is the cell's own text view, so the range stays in it.
-    let start = cell.start + s.range.start, end = cell.start + s.range.end;
+    // A drag that starts or ends inside a word takes the whole word. (A
+    // table's cells pass ranges already offset into the block.)
+    let start = block.start + s.range.start, end = block.start + s.range.end;
     const w = /[\p{L}\p{N}'’_-]/u;
-    while (start > cell.start && w.test(this.src[start - 1]) && w.test(this.src[start])) start--;
-    while (end < cell.end && w.test(this.src[end]) && w.test(this.src[end - 1])) end++;
+    while (start > block.start && w.test(this.src[start - 1]) && w.test(this.src[start])) start--;
+    while (end < block.end && w.test(this.src[end]) && w.test(this.src[end - 1])) end++;
     const quote = this.src.slice(start, end);
     if (!quote.trim()) return;
     this.sel = { start, end, quote };
@@ -1220,7 +1231,7 @@ export default class Margin extends View {
       : it.missing ? div().p(12).text_size(13).text_color(t.dim).child(`Can’t show ${img.src}`)
       : it.loading ? div() : image(`data/${MOD}/img/${it.file}`).size_full();
     return v_flex().id(`bw-${i}`).w_full().py(8).gap(6)
-      .on_size_change((size, cx) => this.measure(this.bh, i, size.height / (Number(settings()?.zoom ?? 1) || 1), cx))
+      .on_size_change((size, cx) => this.measure(this.bh, i, size.height / herdrZoom(), cx))
       .child(box.child(body)
         .children(live.map((c, n) => pin(c.id, c.point, String(n + 1), c.id === this.hover || c.id === this.open, fromAgent(c.thread.at(-1)) ? t.done : t.accent)))
         .when(Boolean(this.sel?.point && this.sel.start >= b.start && this.sel.start <= b.end), (el) => el.child(pin("new", this.sel.point, "+", true, t.working))))
@@ -1292,7 +1303,7 @@ export default class Margin extends View {
     const t = theme();
     const root = v_flex().id("margin").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).bg(BG).text_color(t.foreground).font_family(SANS)
-      .on_size_change((size, _cx) => { const z = Number(settings()?.zoom ?? 1) || 1, h = size.height / z; if (this.self()?.zoomed) this.height = h; else this.fitNow(h); })
+      .on_size_change((size, _cx) => { const z = herdrZoom(), h = size.height / z; if (this.self()?.zoomed) this.height = h; else this.fitNow(h); })
       .on_mouse_down("left", (_e, _cx) => { if (!this.editing && !this.sel && !this.replyTo) this.handle.focus(); })
       .on_drop((e, cx) => { if (this.src !== null && e.paths?.length) this.drop(e.paths, cx); });
     if (!this.file) return root.items_center().justify_center().gap(10)
@@ -1322,7 +1333,7 @@ export default class Margin extends View {
     return h_flex().absolute().bottom(18).left(0).right(0).justify_center()
       .child(h_flex().px(12).py(6).gap(10).items_center().rounded(8).bg(t.popover).text_size(13)
         .child(div().text_color(t.foreground).child(h.mode === "extend" ? "Extend to" : "Jump to"))
-        .child(div().font_family(mono()).text_color(t.accent).child((h.ch ?? "") + h.typed))
+        .child(div().font_family(MONO).text_color(t.accent).child((h.ch ?? "") + h.typed))
         .child(div().text_color(t.dim).child(h.phase === "char" ? "type a word’s first letter · esc" : "type its label · esc")));
   }
 
@@ -1333,7 +1344,7 @@ export default class Margin extends View {
       .child(v_flex().id("help").max_h(Math.max(160, room)).overflow_y_scroll().px(16).py(12).gap(4).text_size(13)
       .children(HELP.map(([k, what], i) => what === undefined
         ? div().pt(i ? 8 : 0).text_size(12).text_color(t.dim).child(k)
-        : h_flex().gap(12).child(div().w(96).flex_none().text_color(t.foreground).font_family(mono()).text_size(13).child(k)).child(div().flex_1().min_w(0).text_color(t.muted).child(what)))));
+        : h_flex().gap(12).child(div().w(96).flex_none().text_color(t.foreground).font_family(MONO).text_size(13).child(k)).child(div().flex_1().min_w(0).text_color(t.muted).child(what)))));
   }
 
   // One line on the agent, from Herdr's status (the same dot the sidebar
@@ -1412,7 +1423,7 @@ export default class Margin extends View {
       .when(strong, (el) => el.bg(t.raised)).text_color(strong ? tintsOf(t).text : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { on(); cx.notify(); })
-      .child(div().child(label)).when(Boolean(key) && i === 0, (el) => el.child(div().text_size(12).text_color(t.dim).font_family(mono()).child(key)));
+      .child(div().child(label)).when(Boolean(key) && i === 0, (el) => el.child(div().text_size(12).text_color(t.dim).font_family(MONO).child(key)));
     const got = this.picks[p.id] ?? {}, open = this.openQuestion(p);
     const question = (q, qi) => v_flex().gap(6)
       .child(div().text_size(14).text_color(tintsOf(t).text).whitespace_normal().child(q.question))
@@ -1439,7 +1450,7 @@ export default class Margin extends View {
       .when(!asking, (el) => el.child(div().text_size(14).text_color(tintsOf(t).text).child(`Allow ${p.title}?`)))
       // Pre-formatted: long lines scroll sideways rather than wrap and lose their indentation.
       .when(lines.length > 0, (el) => el.child(div().id(`perm-pre-${p.id}`).max_h(160).overflow_scrollbar().px(8).py(6).rounded(6).bg(inCard ? t.surface : t.background)
-        .font_family(mono()).text_size(13).text_color(t.muted).whitespace_nowrap()
+        .font_family(MONO).text_size(13).text_color(t.muted).whitespace_nowrap()
         .children(lines.map((l) => div().flex_none()
           .text_color(l.startsWith("- ") ? t.ansi1 : l.startsWith("+ ") ? t.ansi2 : t.muted).child(l || " ")))))
       .child(sent ? div().text_size(13).text_color(t.dim).child("Sent…")
@@ -1459,15 +1470,16 @@ export default class Margin extends View {
   // on one line; a table wider than the measure scrolls sideways as a
   // whole, under a fade at the edge that has more.
   tableRow(b, i, tbl, t, tinted, live, wide) {
-    const zoom = Number(settings()?.zoom ?? 1) || 1;
-    const n = tbl.head.length, all = [tbl.head, ...tbl.rows];
+    const zoom = herdrZoom();
+    const all = [tbl.head, ...tbl.rows];
     const plain = (x) => x.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, (m, l) => l ?? "");
     const numeric = tbl.head.map((_, j) => tbl.rows.length > 0 && tbl.rows.every((r) => /^[-+~≈]?[$€£]?[\d.,]+\s?[%kKMBx]?$|^$/.test(r[j].text.trim())));
     const align = tbl.align.map((a, j) => a !== "left" ? a : numeric[j] ? "right" : "left");
     // Each cell's width on one line, measured by a hidden copy of the table.
     // (A TextView fills its parent, so the copy holds plain text.)
     this.tw ??= {};
-    const key = (r, j) => `${i}:${r}:${j}:${all[r][j].text}`;
+    // A width depends only on the text and its weight, so it survives edits elsewhere.
+    const key = (r, j) => `${r === 0 ? "h" : "b"}|${all[r][j].text}`;
     const cw = (r, j) => (this.tw[key(r, j)] ?? plain(all[r][j].text).length * CHAR_W) + 2;
     const w = tbl.head.map((_, j) => Math.max(...all.map((_, r) => cw(r, j))) + 2 * CELL_PAD);
     // Once every cell is measured the copy goes: it cost a layout every frame.
@@ -1525,24 +1537,20 @@ export default class Margin extends View {
     // Row heights for rowTop: the header is measured, body rows are ROW each.
     const rh = (this.rh[i] ??= []);
     for (let r = 1; r < all.length; r++) rh[r] = ROW;
-    const part = (from, to) => {
-      const width = sum(w.slice(from, to)), cols = [];
-      for (let j = from; j < to; j++) cols.push(j);
-      return v_flex().w(width).flex_none()
-        .child(h_flex().id(`tr-${i}-${from}-0`).w(width).items_start().border_b(1).border_color(t.border)
-          .on_size_change((size, cx) => this.measure(rh, 0, size.height / zoom, cx))
-          .children(cols.map((j) => head(tbl.head[j], j))))
-        .when(tbl.rows.length > 0, (el) => el.child(h_flex().w(width).items_start().children(cols.map(column))));
-    };
-    let body = part(0, n);
+    const cols = tbl.head.map((_, j) => j);
+    let body = v_flex().w(total).flex_none()
+      .child(h_flex().id(`tr-${i}-0`).w(total).items_start().border_b(1).border_color(t.border)
+        .on_size_change((size, cx) => this.measure(rh, 0, size.height / zoom, cx))
+        .children(cols.map((j) => head(tbl.head[j], j))))
+      .when(tbl.rows.length > 0, (el) => el.child(h_flex().w(total).items_start().children(cols.map(column))));
     if (scroll) {
       // Margin moves the table itself: a scroll area that only goes sideways
       // turns an up or down swipe into a sideways one. Sideways gestures (or
       // ⇧ and the wheel) move the table; the rest scroll the page.
       const max = total - avail, x = Math.min(Math.max(this.tx[b.tix] ?? 0, 0), max), more = x < max - 1;
-      const rect = PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
-      const fade = (side) => div().absolute().top(0).h_full().w(48).when(side === "left", (el) => el.left(0).w(24)).when(side === "right", (el) => el.right(0))
-        .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${BG}00`, BG)).absolute().top(0).left(0).size_full());
+      FILL ??= PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
+      const fade = (side) => div().absolute().top(0).h_full().w(side === "left" ? 24 : 48).when(side === "left", (el) => el.left(0)).when(side === "right", (el) => el.right(0))
+        .child(globalThis.window.paint_path(FILL, Background.linear_gradient(side === "left" ? 270 : 90, `${BG}00`, BG)).absolute().top(0).left(0).size_full());
       body = div().id(`tbl-${i}`).relative().w(avail).overflow_x_hidden()
         .on_scroll_wheel((e, cx) => {
           let dx = e.delta.x;
@@ -1575,12 +1583,12 @@ export default class Margin extends View {
     return h_flex().flex_1().min_h(0).justify_center().px(PAD).pt(14)
       .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + GAP).h_full().gap(GAP)
         .child(div().flex_1().min_w(0).max_w(MEASURE).h_full()
-          .child(Editor.new(this.editor).font_family(mono()).text_size(15).size_full()))
+          .child(Editor.new(this.editor).font_family(MONO).text_size(15).size_full()))
         .child(div().w(GUTTER).flex_none()));
   }
 
   docView(t) {
-    const zoom = Number(settings()?.zoom ?? 1) || 1;
+    const zoom = herdrZoom();
     const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
     const tinted = live.filter((c) => c.id === this.hover || c.id === this.replyTo || !this.folded(c));
     // Folded sections take no room; their threads wait on the folded heading.
@@ -1634,10 +1642,9 @@ export default class Margin extends View {
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
       const text = this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
         .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, live, tinted);
-      const body = text;
       // A heading sits closer to the text it leads than to the text above it.
       return div().id(`bw-${i}`).w_full().pt(i && headingLevel(b.text) ? 32 : 9).pb(9).line_height(LEADING)
-        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(body);
+        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(text);
     });
     const cards = items.map((it, i) => {
       const top = pos[i];
@@ -1724,7 +1731,7 @@ export default class Margin extends View {
     const shut = this.folds.has(this.foldInfo().keys[i]);
     const seen = shut || this.hoverHead === i || (this.kb && this.cursor === i);
     return h_flex().id(`fold-${i}`).absolute().left(12 - 10 - 64).top(i ? 32 : 9).w(64).h(Math.max(20, (this.bh[i] ?? 40) - (i ? 41 : 18)))
-      .items_center().justify_end().cursor_pointer().font_family(mono()).text_size(14).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
+      .items_center().justify_end().cursor_pointer().font_family(MONO).text_size(14).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
       .when(!seen, (el) => el.opacity(0))
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cursor = i; this.fold(i, "toggle"); cx.notify(); })
       .child("#".repeat(headingLevel(this.blocks[i].text)));
@@ -1896,7 +1903,7 @@ export default class Margin extends View {
         // Markdown draws in the theme's foreground whatever colour it is given, so at rest it fades instead.
         .when(fromAgent(m) && !active, (el) => el.opacity(0.62))
         .child(!fromAgent(m) ? m.text : m.text.length <= LONG_ANSWER ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false)
-          : div().id(`full-${c.id}-${i}`).flex_none().on_size_change((size, _cx) => { this.full[`${c.id}-${i}`] = size.height / (Number(settings()?.zoom ?? 1) || 1); })
+          : div().id(`full-${c.id}-${i}`).flex_none().on_size_change((size, _cx) => { this.full[`${c.id}-${i}`] = size.height / herdrZoom(); })
             .child(TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false))))
       .when(Boolean(m.images?.length), (el) => el.child(div().pt(4).child(this.thumbs(`${c.id}-${i}`, m.images, t))))
       .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
