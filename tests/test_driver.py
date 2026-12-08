@@ -250,6 +250,20 @@ class CodexUnit(unittest.TestCase):
         self.c.answer(free, "allow", answers={"Name?": "Ada"})
         self.assertEqual(self.out[-1]["result"], {"answers": {"name": {"answers": ["Ada"]}}})
 
+    def test_recall_finds_a_turn_by_its_client_id(self):
+        diff = "@@ -1 +1 @@\n-teh\n+the"
+        self.c.fetched = {"codex:x": {"turns": [
+            {"status": "completed", "items": [{"type": "userMessage", "clientId": "T1", "content": [{"type": "text", "text": "hi"}]},
+                                              {"type": "agentMessage", "text": "Hello."}]},
+            {"status": "interrupted", "items": [{"type": "userMessage", "clientId": "T2", "content": [{"type": "text", "text": "fix"}]},
+                                                {"type": "fileChange", "id": "f", "status": "completed",
+                                                 "changes": [{"path": "doc.md", "kind": {"type": "update"}, "diff": diff}]}]}]}}
+        self.assertEqual(self.c.recall("codex:x", "T1"), {"done": True, "text": "Hello.", "edits": []})
+        r = self.c.recall("codex:x", "T2")
+        self.assertEqual((r["done"], r["edits"][0]["pairs"]), (False, [("teh", "the")]))
+        self.assertIsNone(self.c.recall("codex:x", "T3"))
+        self.assertEqual([e["kind"] for e in self.c.history("codex:x")], ["user", "text", "user", "tool", "tool_done"])
+
     def test_no_thread_ends_what_waits_and_stops(self):
         from backend_codex import Codex
         c, out = Codex("/w"), []

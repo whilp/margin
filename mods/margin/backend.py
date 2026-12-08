@@ -254,10 +254,14 @@ class Process(Backend):
                     pass
             try:
                 p.wait(3)
-                return
+                break
             except subprocess.TimeoutExpired:
                 continue
-        p.wait()
+        else:
+            p.wait()
+        for f in (p.stdout, p.stderr):
+            if f:
+                f.close()
 
     def cleanup(self, previous, session):
         """A child a killed driver left running (its own process group

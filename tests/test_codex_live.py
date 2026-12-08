@@ -81,6 +81,16 @@ class CodexLive(unittest.TestCase):
         finally:
             c.stop()
 
+        # A later driver reads the thread back: the pane's history, and recall after a crash.
+        later = Codex(self.work, os.path.join(self.work, "doc.md"), "/m/margin.py")
+        h = later.history(ready["session"])
+        self.assertEqual(h[0], {"kind": "user", "text": "hi", "head": "comment", "comment": "c1", "quote": "x"})
+        self.assertIn({"kind": "text", "text": "Mock answer."}, h)
+        self.assertTrue(any(e["kind"] == "tool_done" and e["ok"] for e in h), h)
+        self.assertEqual(later.recall(ready["session"], "T1"), {"done": True, "text": "Mock answer.", "edits": []})
+        self.assertEqual(later.recall(ready["session"], "T2")["text"], "Ran it. Done.")
+        self.assertIsNone(later.recall(ready["session"], "T9"))
+
 
 if __name__ == "__main__":
     unittest.main()

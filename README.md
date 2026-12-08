@@ -187,8 +187,9 @@ prompt's extras, `app=claude-code`, where sessions live) is in
 `backend_claude.py`. `backend_codex.py` drives Codex's app-server
 (`backend: "codex"`): checked against codex-cli 0.174.0's schema, and
 `tests/test_codex_live.py` runs a real app-server against a scripted model
-(`tests/mock_responses.py`) when `codex` is installed. It has no transcript
-reader yet, so after a crash its in-flight comments read Interrupted. A remote agent
+(`tests/mock_responses.py`) when `codex` is installed. It reads the
+thread back with `thread/read` for the pane's history and for crash
+recovery. Codex questions have no multi-select. A remote agent
 (a web or gRPC service) is one more file: its `fds()` is its socket and
 its `pid()` is `None`.
 

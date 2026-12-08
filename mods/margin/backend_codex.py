@@ -25,10 +25,20 @@ unanswered. A turn Codex starts itself has no Margin id.
 
 Margin's session is "codex:<thread id>" once Codex has made a thread; the
 first start makes one, later starts resume it.
-"""
-import os
 
-from asks import question_title, render, short, system_prompt
+Each turn/start carries Margin's turn id as clientUserMessageId, and Codex
+keeps it on the user message (clientId). history() and recall() read the
+thread back with thread/read from a short-lived app-server, and find a
+turn by that id.
+"""
+import json
+import os
+import selectors
+import signal
+import subprocess
+import time
+
+from asks import question_title, render, short, system_prompt, unrender
 from backend import Process
 
 
@@ -93,6 +103,7 @@ class Codex(Process):
 
     def start(self, session):
         self.reset()
+        self.fetched = {}
         self.spawn([self.program, "app-server", *self.args])
         self.call("initialize", {"clientInfo": {"name": "margin", "version": "1"}})
         self.write({"jsonrpc": "2.0", "method": "initialized"})
@@ -101,6 +112,88 @@ class Codex(Process):
             self.call("thread/resume", dict(self.params, threadId=session[6:]))
         else:
             self.call("thread/start", self.params)
+
+    # ---------------------------------------------------------- the record
+
+    def fetch(self, session, secs=10):
+        """SESSION's thread with its turns and items, read by a short-lived
+        app-server (the live one may not run yet), or None. Kept until the
+        next start."""
+        if not self.known(session):
+            return None
+        cache = self.__dict__.setdefault("fetched", {})
+        if session in cache:
+            return cache[session]
+        cache[session] = None
+        try:
+            p = subprocess.Popen([self.program, "app-server", *self.args], cwd=self.cwd, stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, env=self.env())
+        except OSError:
+            return None
+        try:
+            msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "margin", "version": "1"}}},
+                    {"jsonrpc": "2.0", "method": "initialized"},
+                    {"jsonrpc": "2.0", "id": 2, "method": "thread/read", "params": {"threadId": session[6:], "includeTurns": True}}]
+            p.stdin.write("".join(json.dumps(m) + "\n" for m in msgs).encode())
+            p.stdin.flush()
+            sel, buf, end = selectors.DefaultSelector(), b"", time.time() + secs
+            sel.register(p.stdout, selectors.EVENT_READ)
+            while time.time() < end and sel.select(max(0, end - time.time())):
+                chunk = os.read(p.stdout.fileno(), 65536)
+                if not chunk:
+                    break
+                *lines, buf = (buf + chunk).split(b"\n")
+                for line in lines:
+                    try:
+                        m = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(m, dict) and m.get("id") == 2:
+                        cache[session] = (m.get("result") or {}).get("thread")
+                        return cache[session]
+        except OSError:
+            pass
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.wait()
+            for f in (p.stdin, p.stdout):
+                f.close()
+        return None
+
+    @staticmethod
+    def words(item):
+        """A userMessage item's text."""
+        return "\n".join(c.get("text", "") for c in item.get("content") or [] if c.get("type") == "text")
+
+    def history(self, session, limit=400):
+        """The thread so far as neutral events: user, text, tool, tool_done."""
+        out = []
+        for turn in (self.fetch(session) or {}).get("turns") or []:
+            for it in turn.get("items") or []:
+                if it.get("type") == "userMessage":
+                    out.append(unrender(self.words(it)))
+                else:
+                    out += self.item(True, it) + self.item(False, it)
+        self.tools = {}
+        return out[-limit:]
+
+    def recall(self, session, turn):
+        """Whether Margin's TURN finished in the thread, its last words and
+        the edits that landed; None when Codex never saw it."""
+        found = next((t for t in (self.fetch(session) or {}).get("turns") or []
+                      if any(it.get("type") == "userMessage" and it.get("clientId") == turn for it in t.get("items") or [])), None)
+        if not found:
+            return None
+        items = found.get("items") or []
+        eds = [dict(e, path=os.path.abspath(os.path.join(self.cwd, e["path"])))
+               for it in items if it.get("type") == "fileChange" and it.get("status") == "completed" for e in edits(it.get("changes"))]
+        if found.get("status") != "completed":
+            return {"done": False, "edits": eds}
+        last = next((it.get("text", "") for it in reversed(items) if it.get("type") == "agentMessage"), "")
+        return {"done": True, "text": last, "edits": eds}
 
     def known(self, session):
         return bool(session and session.startswith("codex:"))
@@ -124,7 +217,7 @@ class Codex(Process):
 
     def start_turn(self, text, turn):
         self.pending.append(turn)
-        params = {"threadId": self.thread, "input": [{"type": "text", "text": text}], **({"approvalPolicy": self.mode} if self.mode else {})}
+        params = {"threadId": self.thread, "input": [{"type": "text", "text": text}], "clientUserMessageId": turn, **({"approvalPolicy": self.mode} if self.mode else {})}
         return self.call("turn/start", params, turn=turn)
 
     def interrupt(self):
