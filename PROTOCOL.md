@@ -49,6 +49,8 @@ A comment:
     which copies `asked` back to `ask` and sets `queued`.
   - `resolved`: closed. A turn that ends after this leaves it resolved.
     `was` keeps an `interrupted` or `error` status it had, for a reopen.
+- `seen`: true once the person opened a thread the agent started; until
+  then the mod marks it unread. The mod writes it.
 - `follow`: the new text of each edit the turn made to the document, so
   the mod can move the thread to the rewritten passage.
 

@@ -9,7 +9,7 @@ import {
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest } from "./doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, queueReply, resend, setResolved } from "./protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, queueReply, resend, setResolved, unread, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
@@ -489,6 +489,12 @@ export default class Margin extends View {
     if (this.drv?.pid && Date.now() - (this.pidCheckedAt ?? 0) > 2500) this.checkDriver(cl, cx);
     if (this.ownPane && !cl && !this.drv) this.ownPane = null;   // its pane closed before the driver said anything
     if (this.editing && this.dirty && !this.saving && !this.conflict && Date.now() - this.editedAt > 700) this.save(cx);
+    // An unread thread of the agent's that is open now is read.
+    const seen = this.open && this.data.comments.find((c) => c.id === this.open);
+    if (unread(seen) && !this.folded(seen) && !this.marking) {
+      this.marking = true;
+      cx.spawn(async (cx) => { await this.mutate((d) => markSeen(d, seen.id), cx); this.marking = false; cx.notify(); });
+    }
     if (this.persistAnchors) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}, cx); cx.notify(); }); }
   }
 
@@ -1161,6 +1167,7 @@ export default class Margin extends View {
     const zoom = Number(settings()?.zoom ?? 1) || 1;
     const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
     const resolved = this.data.comments.filter((c) => c.status === "resolved").length;
+    const tinted = live.filter((c) => c.id === this.hover || c.id === this.replyTo || !this.folded(c));
     const rows = this.blocks.map((b, i) => {
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
@@ -1169,7 +1176,9 @@ export default class Margin extends View {
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
       let text = TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
         .on_selection_change((s, cx) => this.select(b, s, cx));
-      for (const c of this.hints ? [] : live) {
+      // Only the threads you're reading tint their passage (open, or under
+      // the mouse): settled ones leave the text plain.
+      for (const c of this.hints ? [] : tinted) {
         if (c.detached) continue;
         const s = Math.max(c.start, b.start), e = Math.min(c.end, b.end);
         if (e > s) text = text.highlight_range(s - b.start, e - b.start, c.id === this.hover || c.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
@@ -1355,6 +1364,7 @@ export default class Margin extends View {
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
         .when(Boolean(badge), (el) => el.child(badge))
+        .when(unread(c), (el) => el.child(div().flex_none().size(6).rounded(3).bg(t.accent)))
         .child(div().flex_none().text_size(11).text_color(fromAgent(last) ? t.accent : t.dim).child(authorOf(last)))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(oneLine((last?.text ?? "").replace(/[*_`#>]/g, ""), 140)))
         .when(c.thread.length > 2, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(String(c.thread.length))));

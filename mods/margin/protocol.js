@@ -81,6 +81,19 @@ export function setResolved(data, id, resolved) {
   return stop;
 }
 
+// A thread the agent started that the person hasn't opened yet.
+export function unread(c) {
+  return Boolean(c) && fromAgent(c.thread?.[0]) && !c.seen && c.status !== "resolved";
+}
+
+// The person opened it: it is read from now on. False when nothing changes.
+export function markSeen(data, id) {
+  const c = data.comments.find((x) => x.id === id);
+  if (!unread(c)) return false;
+  c.seen = true;
+  return true;
+}
+
 // The driver's channel (state.json out, inbox/ in): one folder per document
 // under the mod's data folder, named for the document and a hash of its path.
 export function channelOf(root, file) {
