@@ -32,18 +32,16 @@ SPIN = "·✢✳✶✻✽✻✶✳✢"
 
 @functools.lru_cache(maxsize=4096)
 def chw(ch):
-    """Cells one character takes: 0 for marks and joiners, 2 for wide
-    (East Asian wide/full and emoji), else 1."""
+    """Cells one character takes: 0 for marks and joiners, 2 for East Asian
+    wide or full (emoji drawn as pictures are wide), else 1. This follows
+    wcwidth, as xterm and most terminals do: a text-style symbol such as 🌡
+    takes one cell there, and counting it as two leaves rows out of step."""
     o = ord(ch)
     if o < 32 or 0x7f <= o < 0xa0:
         return 0
     if o in (0x200b, 0x200c, 0x200d, 0x2060, 0xfe0e, 0xfe0f) or unicodedata.category(ch) in ("Mn", "Me", "Cf"):
         return 0
-    if unicodedata.east_asian_width(ch) in "WF":
-        return 2
-    if 0x1f300 <= o <= 0x1faff or 0x2600 <= o <= 0x27bf and unicodedata.east_asian_width(ch) == "W":
-        return 2
-    return 1
+    return 2 if unicodedata.east_asian_width(ch) in "WF" else 1
 
 
 def cells(s):
@@ -558,6 +556,11 @@ class Keys:
                     self.paste, s = "", s[len(PASTE_START):]
                     continue
                 m = CSI.match(s)
+                if m and m.group(0) == "\x1b[M":
+                    if len(s) < 6 and not final:
+                        break                             # X10 mouse: three raw bytes follow
+                    s = s[6:]                             # we ask for SGR mouse; drop the old kind
+                    continue
                 if m:
                     seq = m.group(0)
                     mouse = re.match(r"\x1b\[<(\d+);(\d+);(\d+)([mM])$", seq)

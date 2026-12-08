@@ -28,6 +28,10 @@ class Width(unittest.TestCase):
         self.assertEqual(cells("🙂"), 2)
         self.assertEqual(cells(f"{screen.BOLD}ab{screen.RESET}"), 2)
 
+    def test_text_style_emoji_take_one_cell(self):
+        self.assertEqual(cells("🌡"), 1)            # wcwidth and xterm say 1
+        self.assertEqual(cells("😀"), 2)
+
     def test_wrap_by_cells_never_overflows(self):
         text = "日本語のテキストも正しく折り返されます。" * 4 + " and some English words " * 3
         for w in (7, 10, 13, 31):
@@ -113,6 +117,12 @@ class Decoder(unittest.TestCase):
         k = Keys()
         self.assertEqual(k.feed("\x1b[<64;10;5M\x1b[<0;3;4M"), [("mouse", (64, 9, 4, True)), ("mouse", (0, 2, 3, True))])
         self.assertEqual(k.feed("\x1bb\x1b[13;2u\x1b[99;5u"), [("key", "alt-b"), ("key", "shift-enter"), ("key", "ctrl-c")])
+
+    def test_x10_mouse_bytes_are_not_typed(self):
+        self.assertEqual(screen.keys("\x1b[M !!x"), [("text", "x")])
+        k = Keys()
+        self.assertEqual(k.feed("\x1b[M "), [])
+        self.assertEqual(k.feed("!!y"), [("text", "y")])
 
     def test_one_shot_keys(self):
         self.assertEqual(screen.keys("ab\x1b[A\r\x1b\x03"), [("text", "ab"), ("key", "up"), ("key", "enter"),
