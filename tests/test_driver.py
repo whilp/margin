@@ -498,6 +498,28 @@ class Mapping(unittest.TestCase):
         self.d.pump()
         self.assertEqual((self.d.queue, self.d.editor.text), ([], "second\nthird\ndraft"))
 
+    def test_queued_messages_can_be_edited_or_dropped(self):
+        self.d.submit("first")
+        self.d.submit("second")
+        self.d.submit("third")
+        lines = "\n".join(screen.ANSI.sub("", l) for l in self.d.area()[0])
+        self.assertIn("◦ third", lines)
+        self.assertIn("2 queued for after this turn · ↑ to edit or drop the last", lines)
+        self.d.key("key", "up")                # the last comes back into the draft
+        self.assertEqual((self.d.queue, self.d.editor.text), (["second"], "third"))
+        self.d.key("key", "ctrl-u")            # dropped
+        self.d.key("key", "up")
+        self.d.editor.set("second, edited")
+        self.d.key("key", "enter")             # queued again
+        self.assertEqual(self.d.queue, ["second, edited"])
+
+    def test_a_paste_at_a_permission_prompt_goes_to_the_draft(self):
+        self.d.pump()
+        self.perm("p1")
+        self.d.perm_at = 0
+        self.d.key("paste", "some text")
+        self.assertEqual((self.d.editor.text, self.d.perm_keys, self.be.answers), ("some text", False, []))
+
     def test_interrupted_and_failed_turns(self):
         self.d.pump()
         self.d.key("key", "escape")

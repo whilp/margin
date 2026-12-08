@@ -80,7 +80,6 @@ class Pane:
             self.set_mode(cmd[5:].strip())
         elif self.turn or self.perms:
             self.queue.append(text)
-            self.note(f"Queued; it goes to {self.backend.name} when this turn ends.")
         else:
             if self.error and not self.backend.alive():
                 self.failures, self.error = [], None    # the person asked: try again
@@ -115,6 +114,8 @@ class Pane:
                 self.perm_keys = not self.perm_keys
                 self.perm_at = time.time() if self.perm_keys else self.perm_at
                 return
+            if self.perm_keys and kind == "paste":
+                self.perm_keys = False          # a paste is meant for the draft: it takes the keyboard back
             if self.perm_keys:
                 return self.perm_key(kind, k)
         if kind in ("text", "paste"):
@@ -141,6 +142,10 @@ class Pane:
             self.quit = True
         elif k == "f2":
             self.handoff()
+        elif k in ("up", "ctrl-p") and self.queue and not self.editor.text:
+            # The last queued message comes back to be edited (⏎ queues it
+            # again) or dropped (clear it).
+            self.editor.set(self.queue.pop())
         elif self.editor.key(k) == "submit":
             if not self.editor.text.strip() and self.error and not self.backend.alive():
                 self.failures, self.error = [], None
@@ -261,8 +266,12 @@ class Pane:
             bits.append("esc to interrupt")
             out += ["", clip(f"{ACCENT}{spin}{RESET} {what}… {GREY}({' · '.join(bits)}){RESET}", w)]
         if self.queue:
+            shown = self.queue[-3:]
+            if len(self.queue) > 3:
+                out.append(f"{GREY}  … {len(self.queue) - 3} more queued{RESET}")
+            out += [clip(f"{GREY}  ◦ {DIM}{' '.join(q.split())}{RESET}", w) for q in shown]
             n = len(self.queue)
-            out.append(f"{GREY}  {n} message{'s' if n > 1 else ''} queued for after this turn{RESET}")
+            out.append(clip(f"{GREY}  {'Queued' if n == 1 else f'{n} queued'} for after this turn · ↑ to edit or drop the last{RESET}", w))
         if self.handing:
             return out, None
         if p:
