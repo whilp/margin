@@ -174,7 +174,7 @@ class ClaudeTurns(unittest.TestCase):
                 {"type": "user", "uuid": "T2", "message": {"role": "user", "content": "next"}},
                 {"type": "assistant", "uuid": "a3", "message": {"id": "m3", "stop_reason": "tool_use", "content": [{"type": "tool_use"}]}}]
         with open(os.path.join(cfg, "projects", "-w", "S.jsonl"), "w") as f:
-            f.write("\n".join(json.dumps(r) for r in rows) + "\n")
+            f.write("\n".join(json.dumps(r) for r in rows) + "\n" + '{"type": "assist')    # torn by a crash
         old = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = cfg
         try:

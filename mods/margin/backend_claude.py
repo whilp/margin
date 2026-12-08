@@ -498,10 +498,15 @@ class Claude:
         path = self.transcript(session)
         if not path or not turn:
             return None
+        rows = []
         try:
-            with open(path, encoding="utf-8") as f:
-                rows = [json.loads(line) for line in f if line.strip()]
-        except (OSError, ValueError):
+            with open(path, encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    try:
+                        rows.append(json.loads(line))
+                    except ValueError:
+                        continue      # a torn line (the crash we recover from) or noise
+        except OSError:
             return None
         at = next((i for i, r in enumerate(rows) if r.get("uuid") == turn and r.get("type") == "user"), None)
         if at is None:
