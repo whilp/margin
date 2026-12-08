@@ -250,5 +250,26 @@ class Events(unittest.TestCase):
         self.assertIn("isn't in the document", notes)
 
 
+    def test_a_replayed_margin_call_runs_once(self):
+        for _ in range(2):
+            self.d.on({"kind": "margin", "id": "m1", "input": {"command": "reply", "thread": "c1", "text": "Fixed."}})
+        self.assertEqual([d[:2] for d in self.be.done], [("m1", True), ("m1", True)])
+        self.assertEqual([m["text"] for m in self.threads()["c1"]["thread"]], ["?", "Fixed."])
+
+    def test_a_quote_with_a_tab_is_found(self):
+        open(self.doc, "w").write("col1\tcol2\r\nTwo lines.\n")
+        self.d.on({"kind": "margin", "id": "m1", "input": {"command": "comment", "quote": "col1\tcol2", "text": "Tabs?"}})
+        self.assertTrue(self.be.done[-1][1], self.be.done[-1])
+        self.d.on({"kind": "thread", "ref": "T", "quote": "col1\tcol2", "messages": [{"who": "you", "text": "Hm", "at": 1}]})
+        self.assertIn("T", [c.get("ref") for c in self.threads().values()])
+
+    def test_a_thread_needs_a_ref_and_one_named_by_id_keeps_its_ref(self):
+        before = self.threads()
+        self.d.on({"kind": "thread", "quote": "One", "messages": []})
+        self.assertEqual(self.threads(), before)
+        self.d.on({"kind": "message", "id": "c1", "ref": "R1", "message": {"who": "agent", "text": "Hi", "at": 9}})
+        self.d.on({"kind": "resolve", "ref": "R1"})
+        self.assertEqual((self.threads()["c1"]["ref"], self.threads()["c1"]["status"]), ("R1", "resolved"))
+
 if __name__ == "__main__":
     unittest.main()

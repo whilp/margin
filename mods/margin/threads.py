@@ -182,7 +182,7 @@ class Threads:
                 why.append(out)
                 return False
             return out
-        self.change(go)
+        self.change(go, retry=True)      # applying twice changes nothing, so a failed write can wait
         return why[0] if why else None
 
 
@@ -195,6 +195,8 @@ def apply_sync(d, ev, agent, doc):
     k = ev.get("kind")
     if k == "thread":
         c = synced(d, ev)
+        if c is None and not ev.get("ref"):
+            return f"A thread from {agent} has no ref, so it can't be kept in step; it was left out"
         if c is None:
             quote = ev.get("quote") or ""
             src = margin.read(doc)
@@ -209,10 +211,17 @@ def apply_sync(d, ev, agent, doc):
             if ev.get("status") == "resolved":
                 c["status"] = "resolved"
             return True
-        return any([add_message(c, m, agent) for m in ev.get("messages") or []])
+        return any([adopt_ref(c, ev)] + [add_message(c, m, agent) for m in ev.get("messages") or []])
     c = synced(d, ev)
     if c is None:
         return f"{agent} named a thread Margin doesn't have: {ev.get('ref') or ev.get('id')}"
+    adopted = adopt_ref(c, ev)
+    out = apply_to(c, ev, k, agent)
+    return out if isinstance(out, str) else (out or adopted)
+
+
+def apply_to(c, ev, k, agent):
+    """Sync event EV (message, resolve, reopen) on the thread C it names."""
     if k == "message":
         return add_message(c, ev.get("message") or {}, agent)
     if k == "resolve":
@@ -237,9 +246,20 @@ def synced(d, ev):
     for c in d["comments"]:
         if c.get("status") == "draft":
             continue
-        if (ev.get("ref") and c.get("ref") == ev["ref"]) or (ev.get("id") and c.get("id") == ev["id"]):
+        if ev.get("ref") and c.get("ref") == ev["ref"]:
+            return c
+        if ev.get("id") and c.get("id") == ev["id"]:
             return c
     return None
+
+
+def adopt_ref(c, ev):
+    """A thread started here, named by ID with the other side's REF: it
+    keeps the REF, so later events may name it by that alone."""
+    if ev.get("ref") and not c.get("ref"):
+        c["ref"] = ev["ref"]
+        return True
+    return False
 
 
 def add_message(c, m, agent):

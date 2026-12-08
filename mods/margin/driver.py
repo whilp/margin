@@ -84,6 +84,7 @@ class Driver(Pane):
         self.status = None        # last OSC state sent
         self.written = None       # last state.json written
         self.failures = []        # times the agent failed to start or died young
+        self.margined = {}        # margin tool calls run: id -> (ok, output), so a replayed one runs once
         self.started = 0
         self.ctrl_c = 0
         self.quit = False
@@ -247,10 +248,14 @@ class Driver(Pane):
 
     def on(self, ev):
         """One event from the backend. Every string in it is cleaned of
-        escapes first (an edit's raw text is kept to follow the document),
+        escapes first (an edit's raw text is kept to follow the document;
+        margin and thread-sync events keep theirs, to find their passage),
         and an event we can't handle is a note, never a dead driver."""
         try:
-            self.handle(clean(ev), ev.get("edit"))
+            if ev.get("kind") in ("margin",) + SYNC:
+                self.handle(ev)       # quotes and text kept as sent (tabs, \r\n): cleaned only where drawn
+            else:
+                self.handle(clean(ev), ev.get("edit"))
         except Exception as e:
             self.note(f"Margin couldn't handle {self.backend.name}'s {ev.get('kind')!r} event: {plain(repr(e))}", MINUS)
 
@@ -342,7 +347,7 @@ class Driver(Pane):
         elif k in SYNC:
             why = self.record.sync(ev)
             if why:
-                self.note(why, MINUS)
+                self.note(clean(why), MINUS)
         elif k == "turn_end":
             self.finish(ev)
         elif k == "exit":
@@ -361,8 +366,11 @@ class Driver(Pane):
         """The agent's margin tool call (asks.TOOL), for an agent that has
         no shell here: run as margin.py would, on this document, as this
         agent; shown like a tool; the result goes back to the backend."""
+        if ev["id"] in self.margined:      # replayed (a backend that reconnected): its result again, not a second run
+            self.call(self.backend.margin_done, ev["id"], *self.margined[ev["id"]])
+            return
         argv = tool_argv(ev.get("input"))
-        title = command_title(argv) if argv else "Margin"
+        title = clean(command_title(argv)) if argv else "Margin"
         self.chat.tool(ev["id"], title, None, os.path.dirname(self.doc), None)
         if argv is None:
             ok, out = False, "margin: not a margin command; see the tool's description"
@@ -377,7 +385,10 @@ class Driver(Pane):
                 ok, out = False, f"margin: {e.strerror or e}"
             except Exception as e:          # the agent always gets a result, or it waits forever
                 ok, out = False, f"margin: {e!r}"
-        self.chat.tool_done(ev["id"], ok, out)
+        self.chat.tool_done(ev["id"], ok, clean(out))
+        self.margined[ev["id"]] = (ok, out)
+        while len(self.margined) > 500:
+            self.margined.pop(next(iter(self.margined)))
         self.call(self.backend.margin_done, ev["id"], ok, out)
 
     def windows(self):
