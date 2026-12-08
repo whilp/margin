@@ -393,7 +393,7 @@ class Claude(Process):
         pairs = [(inp.get("old_string", ""), inp.get("new_string", ""))] if name == "Edit" else \
                 [(m.get("old_string", ""), m.get("new_string", "")) for m in inp.get("edits") or []] if name == "MultiEdit" else \
                 [("", inp.get("content", ""))]
-        return {"path": os.path.abspath(os.path.join(self.cwd, inp["file_path"])), "pairs": pairs, "whole": name == "Write"}
+        return {"path": self.path(inp["file_path"]), "pairs": pairs, "whole": name == "Write"}
 
     def preview(self, name, inp):
         """What a permission prompt shows: a diff, a command, or a line of text."""

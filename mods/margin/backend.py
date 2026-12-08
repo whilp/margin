@@ -170,6 +170,10 @@ class Backend:
     def stop(self):
         pass
 
+    def path(self, p):
+        """A path the agent gave, relative to its folder, made absolute."""
+        return os.path.abspath(os.path.join(self.cwd, p))
+
     # These have safe defaults.
     def pid(self):
         return None
@@ -322,14 +326,17 @@ class Process(Backend):
         outlives the driver). If it is still ours, it goes before ours
         starts: two agents on one session lose turns. Ours: its command
         line names this session, or it is our program, a process group
-        leader (as spawn makes it), working in our folder."""
+        leader (as spawn makes it), working in our folder (where the
+        system says: Linux's /proc)."""
         try:
             pid = int((previous or {}).get("child") or 0)
-            with open(f"/proc/{pid}/cmdline", "rb") as f:
-                cmd = f.read()
-            mine = pid and ((session and session.encode() in cmd) or
-                            (self.program and self.program.encode() in cmd and os.getpgid(pid) == pid
-                             and os.path.realpath(f"/proc/{pid}/cwd") == os.path.realpath(self.cwd)))
+            cmd = proc_info(pid, "command") if pid > 1 else ""
+            if not cmd:
+                return
+            cwd = os.path.realpath(f"/proc/{pid}/cwd") if os.path.isdir("/proc/self") else None
+            mine = (session and session in cmd) or (
+                self.program and self.program in cmd and os.getpgid(pid) == pid
+                and (cwd is None or cwd == os.path.realpath(self.cwd)))
         except (OSError, ValueError, TypeError):
             return
         if not mine:
@@ -341,12 +348,24 @@ class Process(Backend):
                 return
             for _ in range(15):
                 time.sleep(0.1)
-                try:
-                    with open(f"/proc/{pid}/stat") as f:
-                        if f.read().rsplit(")", 1)[1].split()[0] == "Z":
-                            return    # dead, not yet reaped
-                except (OSError, IndexError):
-                    return            # gone
+                if proc_info(pid, "stat")[:1] in ("", "Z"):
+                    return            # gone, or dead and not yet reaped
+
+
+def proc_info(pid, what):
+    """Process PID's command line or state letter ("" when it is gone):
+    from /proc where there is one, else from ps (macOS)."""
+    try:
+        if os.path.isdir("/proc/self"):
+            if what == "command":
+                with open(f"/proc/{pid}/cmdline", "rb") as f:
+                    return f.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+            with open(f"/proc/{pid}/stat") as f:
+                return f.read().rsplit(")", 1)[1].split()[0]
+        r = subprocess.run(["ps", "-o", f"{what}=", "-p", str(pid)], capture_output=True, text=True, timeout=3)
+        return r.stdout.strip() if r.returncode == 0 else ""
+    except (OSError, IndexError, subprocess.SubprocessError):
+        return ""
 
 
 def load(name, **kw):

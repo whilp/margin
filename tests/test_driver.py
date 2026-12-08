@@ -376,6 +376,14 @@ class Loading(unittest.TestCase):
         self.assertIsNone(Driver(doc, os.path.join(d, "ch"), None, codex, FakeScreen()).session)   # Codex makes its own
 
     def test_cleanup_ends_a_left_codex_but_not_a_stranger(self):
+        self.cleanup_case()
+
+    def test_cleanup_works_without_proc(self):     # macOS: ps instead of /proc
+        real = os.path.isdir
+        with unittest.mock.patch("backend.os.path.isdir", lambda p: False if p == "/proc/self" else real(p)):
+            self.cleanup_case()
+
+    def cleanup_case(self):
         d = tempfile.mkdtemp()
         prog = os.path.join(d, "codex")          # a stand-in named like the program, with no session in its args
         open(prog, "w").write("import time\ntime.sleep(30)\n")

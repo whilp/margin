@@ -84,6 +84,7 @@ class Codex(Process):
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
         super().__init__(cwd, doc, script, mode, allow, args)
         self.prompt = system_prompt(doc, script) if doc else ""
+        self.fetched = {}          # session -> its thread as thread/read gave it, until the next start
         self.reset()
 
     def reset(self):
@@ -121,7 +122,7 @@ class Codex(Process):
         next start."""
         if not self.known(session):
             return None
-        cache = self.__dict__.setdefault("fetched", {})
+        cache = self.fetched
         if session in cache:
             return cache[session]
         cache[session] = None
@@ -188,7 +189,7 @@ class Codex(Process):
         if not found:
             return None
         items = found.get("items") or []
-        eds = [dict(e, path=os.path.abspath(os.path.join(self.cwd, e["path"])))
+        eds = [dict(e, path=self.path(e["path"]))
                for it in items if it.get("type") == "fileChange" and it.get("status") == "completed" for e in edits(it.get("changes"))]
         if found.get("status") != "completed":
             return {"done": False, "edits": eds}
@@ -361,7 +362,7 @@ class Codex(Process):
             ok = item.get("status") == "completed" and item.get("exitCode") in (0, None)
             return [{"kind": "tool_done", "id": iid, "ok": ok, "output": item.get("aggregatedOutput") or ""}]
         if kind == "fileChange":
-            eds = [dict(e, path=os.path.abspath(os.path.join(self.cwd, e["path"]))) for e in edits(item.get("changes"))]
+            eds = [dict(e, path=self.path(e["path"])) for e in edits(item.get("changes"))]
             if started:
                 self.tools[iid] = {"edits": eds}
                 return [{"kind": "tool", "id": f"{iid}:{i}", "name": "edit", "title": f"Edit({short(os.path.relpath(e['path'], self.cwd), 60)})",
