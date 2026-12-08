@@ -218,7 +218,7 @@ export default class Margin extends View {
     this.hover = null;
     this.editing = false;
     this.showResolved = false;
-    this.bh = []; this.ch = {};
+    this.bh = []; this.ch = {}; this.expanded = new Set();
     this.cursor = 0;               // the block the keyboard is on
     this.composing = false;        // the composer is open on this.sel
     this.findQ = ""; this.finding = false; this.help = false;
@@ -505,7 +505,11 @@ export default class Margin extends View {
 
   select(block, s, cx) {
     if (!s?.range) return;
-    const start = block.start + s.range.start, end = block.start + s.range.end;
+    // A drag that starts or ends inside a word takes the whole word.
+    let start = block.start + s.range.start, end = block.start + s.range.end;
+    const w = /[\p{L}\p{N}'’_-]/u;
+    while (start > block.start && w.test(this.src[start - 1]) && w.test(this.src[start])) start--;
+    while (end < block.end && w.test(this.src[end]) && w.test(this.src[end - 1])) end++;
     const quote = this.src.slice(start, end);
     if (!quote.trim()) return;
     this.sel = { start, end, quote };
@@ -967,6 +971,13 @@ export default class Margin extends View {
     if (items.length) pos[0] = Math.max(0, pos[0]);
     for (let i = 1; i < items.length; i++) pos[i] = Math.max(pos[i], pos[i - 1] + h(items[i - 1]));
     let bottom = items.length ? pos.at(-1) + h(items.at(-1)) : 0;
+    if (!items.length && !this.data.comments.length) {
+      // First visit: the empty margin says how to start, then never again.
+      items.push({ key: "hint", el: () => v_flex().gap(4).px(12).py(2).border_l(2).border_color(t.border).text_size(12).text_color(t.dim)
+        .child(div().child("Select text to comment, or press f and a word's first letter."))
+        .child(div().child("? lists every key.")) });
+      pos.push(tops[0] ?? 18);
+    }
     const cards = items.map((it, i) => {
       const top = pos[i];
       return div().id(`slot-${it.key}`).absolute().top(top).left(0).w(GUTTER)
@@ -1060,7 +1071,13 @@ export default class Margin extends View {
       : c.status === "sent" ? (cl?.status === "blocked" ? ["Claude needs you", t.blocked] : cl?.status === "working" ? ["Claude is working…", t.working] : ["Sent to Claude", t.dim])
       : c.detached ? ["The passage was rewritten", t.dim]
       : null;
-    const msg = (m, i) => v_flex().gap(2).pt(i ? 8 : 0)
+    // Earlier turns shrink to one line so the latest exchange is what you
+    // read; click one to read it whole.
+    const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(12)
+      .on_click((_e, cx) => { this.expanded.add(c.id); cx.notify(); })
+      .child(div().flex_none().text_size(11).text_color(m.who === "claude" ? t.accent : t.dim).child(m.who === "claude" ? "Claude" : "You"))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(m.text.replace(/[*_`#>]/g, ""), 160)));
+    const msg = (m, i) => i < c.thread.length - 2 && !this.expanded.has(c.id) ? old(m, i) : v_flex().gap(2).pt(i ? 8 : 0)
       .child(div().text_size(11).text_color(m.who === "claude" ? t.accent : t.dim).child(m.who === "claude" ? "Claude" : "You"))
       .child(div().text_size(13).line_height(1.5).text_color(c.status === "resolved" ? t.muted : t.foreground).whitespace_normal()
         .child(m.who === "claude" ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))
