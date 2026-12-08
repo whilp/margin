@@ -1,4 +1,4 @@
-// Margin (headless): a Markdown document with comments in the right gutter,
+// Margin: a Markdown document with comments in the right gutter,
 // paired with a coding agent (Claude Code by default) that driver.py runs
 // headlessly in the pane below. Select rendered text to comment; the driver takes the comment
 // from the threads file, and the agent edits the file and answers in the margin.
@@ -14,7 +14,7 @@ import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf } from "./proto
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
-const MOD = "margin-headless";
+const MOD = "margin";
 const GUTTER = 300;
 const MEASURE = 720;
 
@@ -1196,7 +1196,7 @@ export default class Margin extends View {
         .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
         .when(Boolean(badge), (el) => el.child(badge))
         .child(div().flex_none().text_size(11).text_color(fromAgent(last) ? t.accent : t.dim).child(authorOf(last)))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(oneLine(last?.text ?? "", 140)))
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(oneLine((last?.text ?? "").replace(/[*_`#>]/g, ""), 140)))
         .when(c.thread.length > 2, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(String(c.thread.length))));
     }
     const replying = this.replyTo === c.id;

@@ -1,4 +1,4 @@
-# Margin (headless)
+# Margin
 
 A Herdr app mod for working on a Markdown document with Claude Code. The
 document is rendered, close to just its text, in Pierre dark (colorblind,
@@ -21,17 +21,17 @@ only. Nothing is typed into a TUI.
 ./install.sh
 ```
 
-It installs everything under the name `margin-headless`, beside any other
-Margin: `mods/margin-headless` (`main.js`, `doc.js`, `protocol.js`,
+It installs everything under the name `margin`, beside any other
+Margin: `mods/margin` (`main.js`, `doc.js`, `protocol.js`,
 `driver.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
 `margin.py`, `mod.json`),
-`layouts/margin-headless.json`, `themes/pierre-dark-colorblind.json`, and its
+`layouts/margin.json`, `themes/pierre-dark-colorblind.json`, and its
 keys merged into `keys.json` (it never replaces a key you already use).
 
 ## Use
 
-Command palette **Margin (headless): open a Markdown document**, or
-`herdr-app do tab.new '{"mod":"margin-headless","props":{"file":"/abs/path/doc.md"}}'`.
+Command palette **Margin: open a Markdown document**, or
+`herdr-app do tab.new '{"mod":"margin","props":{"file":"/abs/path/doc.md"}}'`.
 The tab starts the driver in a pane below the document, in its folder, and
 tucks it away; `t` shows it.
 
@@ -115,11 +115,12 @@ for edits and commands), `acceptEdits` (edits without asking), `auto`
 1. `/mode <mode>` typed in the pane: changes the running session at once and
    is kept for this document (`mode` in its channel folder).
 2. The tab's `permission_mode` prop
-   (`{"mod":"margin-headless","props":{"file":…,"permission_mode":"auto"}}`),
+   (`{"mod":"margin","props":{"file":…,"permission_mode":"auto"}}`),
    or `MARGIN_PERMISSION_MODE` in the driver's environment.
-3. Otherwise Margin passes nothing and Claude applies your own
-   `permissions.defaultMode` from `~/.claude/settings.json`. (Headless Claude
-   ignores a project's `.claude/settings.json` mode in an untrusted folder.)
+3. Otherwise your own `permissions.defaultMode` from
+   `~/.claude/settings.json` applies, and with none set, `auto`. (Headless
+   Claude ignores a project's `.claude/settings.json` mode in an untrusted
+   folder.)
 
 `/mode` alone shows the current mode; the pane's footer shows it when it
 isn't `manual`. "Always" on a card adds Claude's own suggested rule for the
@@ -142,7 +143,7 @@ session (for an edit, usually `acceptEdits`).
   turns on a lock file beside it, and an unreadable file is never
   overwritten. It also keeps the session id, so the conversation resumes
   after restarts.
-- **The channel**, `~/.config/herdr-app/data/margin-headless/run/<doc>-<hash>/`:
+- **The channel**, `~/.config/herdr-app/data/margin/run/<doc>-<hash>/`:
   the driver writes `state.json` (what it's doing, its pane's terminal id,
   every permission request waiting, mode, model, cost); the mod drops
   `inbox/*.json` there (permission answers with any question answers,
@@ -180,20 +181,20 @@ prop picks one.
 
 ## Code
 
-- `mods/margin-headless/doc.js`: the text model, pure: blocks, sentences,
+- `mods/margin/doc.js`: the text model, pure: blocks, sentences,
   words, images, jump labels, and where each comment sits as the text moves.
-- `mods/margin-headless/protocol.js`: the threads file, the channel folder,
+- `mods/margin/protocol.js`: the threads file, the channel folder,
   the shape of an ask, who wrote a message.
-- `mods/margin-headless/main.js`: the view, keys, starting the driver,
+- `mods/margin/main.js`: the view, keys, starting the driver,
   the permission card.
-- `mods/margin-headless/driver.py`: the pane: the threads pump, turn-to-comment
+- `mods/margin/driver.py`: the pane: the threads pump, turn-to-comment
   mapping, the inbox and state, Herdr status, the hand-off.
-- `mods/margin-headless/backend_claude.py`: Claude Code over stream-json.
-- `mods/margin-headless/backend_codex.py`: a sketch of Codex's app-server
+- `mods/margin/backend_claude.py`: Claude Code over stream-json.
+- `mods/margin/backend_codex.py`: a sketch of Codex's app-server
   (not wired in).
-- `mods/margin-headless/screen.py`: terminal drawing, Markdown and diffs,
+- `mods/margin/screen.py`: terminal drawing, Markdown and diffs,
   the input line.
-- `mods/margin-headless/margin.py`: image copies, and the commands the agent
+- `mods/margin/margin.py`: image copies, and the commands the agent
   uses to start, reply to and resolve threads.
 - `tests/run.sh`: python tests (driver against a recorded Claude stream,
   margin.py) and the JS modules in headless Chrome.

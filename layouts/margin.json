@@ -1,8 +1,8 @@
 {
   "id": "root",
   "type": "column",
-  "title": "Margin (headless)",
-  "preview": "layouts/margin-headless.svg",
+  "title": "Margin",
+  "preview": "layouts/margin.svg",
   "theme": "pierre-dark-colorblind",
   "background": "canvas",
   "ui_font": "Geist",

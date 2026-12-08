@@ -7,9 +7,10 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin-headless"))
+sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
 sys.dont_write_bytecode = True
 import margin  # noqa: E402
 import screen  # noqa: E402
@@ -141,7 +142,13 @@ class ClaudeTurns(unittest.TestCase):
 
     def test_mode_preview_and_questions(self):
         self.assertIn("--permission-mode", Claude("/w", mode="acceptEdits").argv("s"))
-        self.assertNotIn("--permission-mode", Claude("/w").argv("s"))
+        conf = tempfile.mkdtemp()
+        with unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": conf}):
+            argv = Claude("/w").argv("s")      # no defaultMode of the person's: auto
+            self.assertEqual(argv[argv.index("--permission-mode") + 1], "auto")
+            with open(os.path.join(conf, "settings.json"), "w") as f:
+                json.dump({"permissions": {"defaultMode": "manual"}}, f)
+            self.assertNotIn("--permission-mode", Claude("/w").argv("s"))   # theirs applies
         self.c.proc = type("P", (), {"poll": lambda self: None})()
         self.assertTrue(self.c.set_mode("auto"))
         self.assertEqual(self.out[-1]["request"], {"subtype": "set_permission_mode", "mode": "auto"})

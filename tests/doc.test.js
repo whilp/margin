@@ -1,7 +1,7 @@
 // Tests for the pure modules. Run with tests/run.sh (headless Chrome; any
 // ES module runtime works: they import nothing from Herdr).
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "../mods/margin-headless/doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf } from "../mods/margin-headless/protocol.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "../mods/margin/doc.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf } from "../mods/margin/protocol.js";
 
 const results = [];
 const eq = (name, got, want) => {

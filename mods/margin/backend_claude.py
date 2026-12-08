@@ -105,6 +105,15 @@ class Claude:
         hits = glob.glob(os.path.join(config_dir(), "projects", "*", f"{session}.jsonl"))
         return hits[0] if hits else None
 
+    @staticmethod
+    def default_mode():
+        """The person's own permissions.defaultMode, if they set one."""
+        try:
+            with open(os.path.join(config_dir(), "settings.json"), encoding="utf-8") as f:
+                return (json.load(f).get("permissions") or {}).get("defaultMode")
+        except (OSError, ValueError, AttributeError):
+            return None
+
     @classmethod
     def known(cls, session):
         return bool(cls.transcript(session))
@@ -112,9 +121,11 @@ class Claude:
     def argv(self, session, interactive=False):
         resume = ["--resume", session] if self.known(session) else ["--session-id", session]
         tools = [a for p in self.allow for a in ("--allowedTools", f"Bash({p}:*)")]
-        # With no mode of Margin's own, Claude applies the person's settings
-        # (permissions.defaultMode in ~/.claude/settings.json) by itself.
-        mode = ["--permission-mode", self.mode] if self.mode else []
+        # With no mode of Margin's own, the person's permissions.defaultMode
+        # applies; with neither, auto: headless Claude would otherwise ask
+        # before every edit, which the interactive Claude doesn't by default.
+        mode = ["--permission-mode", self.mode or ("" if self.default_mode() else "auto")]
+        mode = mode if mode[1] else []
         base = [self.program] if interactive else [self.program, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                                                 "--verbose", "--permission-prompt-tool", "stdio", "--replay-user-messages",
                                                 "--include-partial-messages"]

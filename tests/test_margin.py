@@ -7,10 +7,10 @@ import tempfile
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin-headless"))
+sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
 import margin  # noqa: E402
 
-SCRIPT = os.path.join(HERE, "..", "mods", "margin-headless", "margin.py")
+SCRIPT = os.path.join(HERE, "..", "mods", "margin", "margin.py")
 
 
 class Threads(unittest.TestCase):

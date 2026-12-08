@@ -1,0 +1,8 @@
+{
+  "place": "none",
+  "focusable": true,
+  "palette": [
+    { "title": "Margin: open a Markdown document", "command": "tab.new", "args": { "mod": "margin" }, "words": "doc markdown comment claude" },
+    { "title": "Margin: switch to its layout", "command": "layout.switch", "args": { "name": "margin" }, "words": "doc markdown" }
+  ]
+}

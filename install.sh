@@ -1,12 +1,12 @@
 #!/bin/sh
 # Installs Margin into the Herdr app's home: the mod (with its driver and
 # agent backends), its layout, the Pierre dark colorblind theme and its keys,
-# all under the name margin-headless, so it never touches another mod.
+# all under the name margin, so it never touches another mod.
 # Run again to update; your own keys always win.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
-name=margin-headless
+name=margin
 [ -d "$home" ] || { echo "$name: no Herdr app home at $home; open Herdr once first" >&2; exit 1; }
 
 mkdir -p "$home/mods/$name" "$home/layouts" "$home/themes" "$home/data/$name"
@@ -33,7 +33,7 @@ for section, keys in mine.items():
         if k not in cur:
             cur[k] = v; changed = True
         elif cur[k] != v:
-            print(f"margin-headless: keeping your {section} {k} = {cur[k]!r} (wanted {v!r})", file=sys.stderr)
+            print(f"margin: keeping your {section} {k} = {cur[k]!r} (wanted {v!r})", file=sys.stderr)
 if changed:
     tmp = dst + ".margin-tmp"
     with open(tmp, "w") as f:

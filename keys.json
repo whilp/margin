@@ -1,4 +1,4 @@
 {
-  "layout:margin-headless": { "ctrl-`": "margin-headless.terminal", "f2": "terminal" },
-  "mod:margin-headless": { "ctrl-e": "margin-headless.edit", "ctrl-s": "margin-headless.save" }
+  "layout:margin": { "ctrl-`": "margin.terminal", "f2": "terminal" },
+  "mod:margin": { "ctrl-e": "margin.edit", "ctrl-s": "margin.save" }
 }

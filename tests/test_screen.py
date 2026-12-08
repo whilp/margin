@@ -10,7 +10,7 @@ import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin-headless"))
+sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
 sys.dont_write_bytecode = True
 import screen  # noqa: E402
 from backend_claude import Claude  # noqa: E402
