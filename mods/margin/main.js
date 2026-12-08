@@ -135,7 +135,10 @@ export default class Margin extends View {
     this.reply = TextareaState.new({ placeholder: "Reply…" });
     this.reply.set_auto_grow(1, 6);
     this.reply.on("submit", (e, cx) => { if (!e.shift) this.submitReply(cx); });
-    for (const [name, field] of [["draft", this.draft], ["reply", this.reply], ["find", this.find]]) {
+    this.other = InputState.new({ placeholder: "Your answer" });
+    this.otherFor = null;          // { id, question }: the question whose own answer is being typed
+    this.other.on("submit", (_e, cx) => { this.submitOther(); cx.notify(); });
+    for (const [name, field] of [["draft", this.draft], ["reply", this.reply], ["find", this.find], ["other", this.other]]) {
       field.on("focus", () => this.typing.add(name));
       field.on("blur", () => this.typing.delete(name));
     }
@@ -384,6 +387,24 @@ export default class Margin extends View {
     return (p.questions ?? []).find((q) => (q.multi ? !done?.has(q.question) : got[q.question] === undefined)) ?? null;
   }
 
+  // A question that takes the person's own words: they go back like a label.
+  typeAnswer(p, q) {
+    this.otherFor = { id: p.id, question: q.question };
+    this.other.set_value("");
+    this.other.focus();
+  }
+
+  submitOther() {
+    const text = this.other.value().trim(), f = this.otherFor;
+    const p = f && this.perms().find((x) => x.id === f.id), q = p?.questions?.find((x) => x.question === f.question);
+    if (!text || !q) return;
+    this.otherFor = null; this.other.set_value(""); this.handle.focus();
+    if (q.multi) {               // one more pick; Done still sends
+      const got = this.picks[p.id] ??= {};
+      got[q.question] = [...new Set([...(got[q.question] ?? []), text])];
+    } else this.pickAnswer(p, q, text);
+  }
+
   sendIfAnswered(p) { if (!this.openQuestion(p)) this.permit(p, "allow", this.picks[p.id] ?? {}); }
 
   // 1–9 in the document, like the terminal: an option of the oldest
@@ -607,6 +628,7 @@ export default class Margin extends View {
     if (this.hints) { this.hints = null; cx.notify(); return true; }
     if (this.finding) { this.endFind(false, cx); return true; }
     if (this.help) { this.help = false; cx.notify(); return true; }
+    if (this.otherFor) { this.otherFor = null; this.other.set_value(""); this.handle.focus(); cx.notify(); return true; }
     if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.draft.set_value(""); this.reply.set_value(""); this.handle.focus(); cx.notify(); return true; }
     return false;
   }
@@ -676,7 +698,7 @@ export default class Margin extends View {
   // A field (comment, reply, find) has the keys. Its focus event can come a
   // tick or more after we focus it, and keys typed before then must not run
   // document commands (e opened the editor and the comment went into the file).
-  fieldOpen() { return Boolean(this.typing.size || this.composing || this.replyTo || this.finding); }
+  fieldOpen() { return Boolean(this.typing.size || this.composing || this.replyTo || this.finding || this.otherFor); }
 
   key(e, cx) {
     const k = e.keystroke;
@@ -1087,8 +1109,13 @@ export default class Margin extends View {
           return btn(`perm-${p.id}-${qi}-${oi}`, (chosen && q.multi ? "✓ " : "") + o.label, q === open && oi < 9 ? String(oi + 1) : null,
             () => this.pickAnswer(p, q, o.label), chosen);
         }))
+        .when(Boolean(q.other), (el) => el.child(btn(`perm-${p.id}-${qi}-other`, "Other…", null, () => this.typeAnswer(p, q))))
         .when(q.multi, (el) => el.child(btn(`perm-${p.id}-${qi}-done`, "Done", q === open && q.options.length < 9 ? String(q.options.length + 1) : null,
-          () => this.finishMulti(p, q), true))));
+          () => this.finishMulti(p, q), true))))
+      .when(this.otherFor?.id === p.id && this.otherFor.question === q.question, (el) => el
+        .child(h_flex().px(8).py(4).rounded(6).bg(t.background).border_1().border_color(t.border)
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .child(Input.new(this.other).flex_1().text_size(12.5).text_color(t.foreground))));
     const asking = Boolean(p.questions?.length), lines = asking ? [] : previewLines(p);
     return v_flex().id(`perm-${p.id}`).gap(8).rounded(8)
       .when(!inCard, (el) => el.p(12).rounded(10).bg(t.popover).border_1().border_color(t.blocked))

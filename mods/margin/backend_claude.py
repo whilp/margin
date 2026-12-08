@@ -330,6 +330,7 @@ class Claude(Process):
               "always": bool(req.get("permission_suggestions")), "preview": self.preview(name, inp)}
         if name == "AskUserQuestion":
             ev["questions"] = [{"question": q.get("question", ""), "header": q.get("header", ""), "multi": bool(q.get("multiSelect")),
+                                "other": True,     # Claude's own screen always offers "Other"
                                 "options": [{"label": o.get("label", ""), "description": o.get("description", "")} for o in q.get("options") or []]}
                                for q in inp.get("questions") or []]
             ev["always"] = False

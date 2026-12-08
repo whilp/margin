@@ -77,7 +77,8 @@ class Driver(Pane):
         self.model = self.cost = self.error = None
         self.context = self.window = None   # tokens in the context window, and its size
         self.asks = {}            # request id -> resolve(said) for its place in the conversation
-        self.why = None           # the request being denied with a reason typed in the editor
+        self.why = None           # the request whose words are typed in the editor
+        self.why_kind = "deny"    # what they are: deny's reason, or a question's answer
         self.handing = False      # the agent's own TUI has the terminal
         self.status = None        # last OSC state sent
         self.written = None       # last state.json written

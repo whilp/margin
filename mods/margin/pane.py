@@ -99,9 +99,16 @@ class Pane:
                 self.editor.set(self.why_draft)
                 return
             if kind == "key" and k == "enter":
-                reason, rid = self.editor.text.strip(), self.why
+                typed, rid = self.editor.text.strip(), self.why
+                if self.why_kind == "answer":
+                    p = self.perms.get(rid)
+                    if not typed or not p:
+                        return
+                    self.why = None
+                    self.editor.set(self.why_draft)
+                    return self.answer_question(p, typed)
                 self.editor.set(self.why_draft)
-                self.decide("deny", "pane", message=reason or None, rid=rid)
+                self.decide("deny", "pane", message=typed or None, rid=rid)
                 return
         elif self.perms:
             if k == "tab" and kind == "key":
@@ -180,7 +187,8 @@ class Pane:
         """The choices the prompt offers, in order: (decision, label)."""
         if p.get("questions"):
             q = current_question(p)
-            return [("pick", o["label"]) for o in q["options"]] + ([("done", "Done")] if q.get("multi") else []) + [("deny", "Skip, and tell it no")]
+            return [("pick", o["label"]) for o in q["options"]] + ([("type", "Type an answer")] if q.get("other") else []) + \
+                   ([("done", "Done")] if q.get("multi") else []) + [("deny", "Skip, and tell it no")]
         return [("allow", "Yes")] + ([("always", "Yes, and don't ask again this session")] if p.get("always") else []) + [("deny", "No")] + \
                [("why", f"No, and tell {self.backend.name} what to do instead")]
 
@@ -207,15 +215,24 @@ class Pane:
         decision, label = choice
         if decision in ("allow", "always", "deny"):
             return self.decide(decision, "pane")
-        if decision == "why":             # the reason is typed in the editor; ⏎ denies with it
-            self.why, self.why_draft = p["id"], self.editor.text
+        if decision in ("why", "type"):   # typed in the editor: ⏎ denies with the reason, or answers
+            self.why, self.why_kind, self.why_draft = p["id"], "answer" if decision == "type" else "deny", self.editor.text
             self.editor.set("")
             return
         q = current_question(p)
         if decision == "pick" and q.get("multi"):
             p["picked"] ^= {label}
             return
-        p["chosen"].append(sorted(p["picked"]) if decision == "done" else label)
+        self.answer_question(p, sorted(p["picked"]) if decision == "done" else label)
+
+    def answer_question(self, p, answer):
+        """ANSWER (a label, typed words, or a list for multi) to P's open
+        question; the request goes once every question has one."""
+        q = current_question(p)
+        if q.get("multi") and isinstance(answer, str):     # typed: one more pick, then Done
+            p["picked"] |= {answer}
+            return
+        p["chosen"].append(answer)
         p["picked"] = set()
         self.pick = 0
         if len(p["chosen"]) == len(p["questions"]):
@@ -248,7 +265,9 @@ class Pane:
             out += [""] + self.prompt_rows(p, w)
         out.append(f"{GREY}{'─' * w}{RESET}")
         top = len(out)
-        if self.why:
+        if self.why and self.why_kind == "answer":
+            hint = "Type your answer · ⏎ send · esc back"
+        elif self.why:
             hint = f"Tell {self.backend.name} what to do instead · ⏎ send · esc back"
         else:
             hint = f"Talk to {self.backend.name}, or comment in the document above"
@@ -288,7 +307,7 @@ class Pane:
             d = desc.get(label) if decision == "pick" else None
             rows.append(clip(f"  {mark} {GREY}{i + 1}.{RESET} {text}" + (f"  {GREY}{d}{RESET}" if d else ""), w))
         if self.why:
-            keys = "type below what to do instead, then ⏎ · esc goes back"
+            keys = f"type below {'your answer' if self.why_kind == 'answer' else 'what to do instead'}, then ⏎ · esc goes back"
         elif live:
             keys = "↑↓ and ⏎, or a number · esc no · tab back to your draft · or answer in the margin"
         else:

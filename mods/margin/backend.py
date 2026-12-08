@@ -65,8 +65,9 @@ Events are dicts with a "kind":
   exit {code, error}                  the agent stopped; comes last
 
 A preview is {kind: diff, path, pairs, whole} | {kind: command, text} |
-{kind: text, text}. A question is {question, header, multi, options:
-[{label, description}]}.
+{kind: text, text}. A question is {question, header, multi, other,
+options: [{label, description}]}; other: the person may type an answer of
+their own instead (it comes back like a label).
 """
 import importlib
 import json

@@ -178,7 +178,7 @@ class ClaudeTurns(unittest.TestCase):
         self.assertEqual(bash["preview"], {"kind": "command", "text": "ls"})
         q = self.c.parse({"type": "control_request", "request_id": "r2", "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {
             "questions": [{"question": "Which?", "header": "Pick", "multiSelect": True, "options": [{"label": "A", "description": "a"}, {"label": "B"}]}]}}})[0]
-        self.assertEqual(q["questions"], [{"question": "Which?", "header": "Pick", "multi": True,
+        self.assertEqual(q["questions"], [{"question": "Which?", "header": "Pick", "multi": True, "other": True,
                                            "options": [{"label": "A", "description": "a"}, {"label": "B", "description": ""}]}])
         self.c.answer(q, "allow", answers={"Which?": ["A", "B"]})
         self.assertEqual(self.out[-1]["response"]["response"]["updatedInput"]["answers"], {"Which?": "A, B"})
@@ -243,6 +243,12 @@ class CodexUnit(unittest.TestCase):
         self.assertEqual(q["questions"][0]["options"][0]["label"], "A")
         self.c.answer(q, "allow", answers={"Which?": "A"})
         self.assertEqual(self.out[-1]["result"], {"answers": {"pick": {"answers": ["A"]}}})
+        self.assertFalse(q["questions"][0]["other"])
+        free = self.c.parse({"id": 11, "method": "item/tool/requestUserInput", "params": {"itemId": "i3", "questions": [
+            {"id": "name", "header": "", "question": "Name?", "options": None}]}})[0]
+        self.assertTrue(free["questions"][0]["other"])     # no options: only typed words
+        self.c.answer(free, "allow", answers={"Name?": "Ada"})
+        self.assertEqual(self.out[-1]["result"], {"answers": {"name": {"answers": ["Ada"]}}})
 
     def test_no_thread_ends_what_waits_and_stops(self):
         from backend_codex import Codex
@@ -562,6 +568,15 @@ class Mapping(unittest.TestCase):
         self.assertEqual(self.be.answers, [])
         self.d.key("text", "3")            # Done
         self.assertEqual(self.be.answers, [("q1", "allow", {"Which?": "B", "Also?": ["X", "Y"]})])
+
+    def test_a_question_takes_typed_words(self):
+        self.d.pump()
+        self.perm("q1", tool="question", title="a question", always=False, preview=None,
+                  questions=[{"question": "Which?", "header": "", "multi": False, "other": True, "options": [{"label": "A"}]}])
+        self.d.key("text", "2")            # Type an answer
+        self.d.key("text", "neither")
+        self.d.key("key", "enter")
+        self.assertEqual(self.be.answers, [("q1", "allow", {"Which?": "neither"})])
 
     def test_question_answered_from_the_margin(self):
         self.d.pump()
