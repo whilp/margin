@@ -364,8 +364,8 @@ class Driver(Pane):
         del self.perms[p["id"]]
         self.backend.answer(p, decision, message=message, answers=answers)
         said = {"allow": "Allowed", "always": "Allowed for the rest of this session", "deny": "Denied"}[decision]
-        if p.get("questions") and decision != "deny":
-            said = "Answered"
+        if p.get("questions"):
+            said = "Skipped" if decision == "deny" else "Answered"
         if p.get("questions") and answers:
             said += ": " + "; ".join(", ".join(a) if isinstance(a, list) else str(a) for a in answers.values())
         said += " from the margin." if where == "margin" else "."

@@ -53,7 +53,7 @@ tucks it away; `t` shows it.
 | `r` `x` `o` | reply, resolve (stops Claude if it is answering it), fold the thread here |
 | `⇧r` | resend a message that was interrupted or failed |
 | `y` `a` `d` | allow, always allow (this session), deny the first thing Claude asks to do |
-| `1`–`9` | answer Claude's question: an option, or Done on a multi-choice one |
+| `1`–`9` | answer Claude's question: an option, Other… (type an answer), or Done on a multi-choice one |
 | `e` (ctrl-e) | edit the Markdown source; saves as you type; `esc` returns |
 | `t` (ctrl-`) | show or hide Claude's terminal |
 | `⇧t` (F2) | hand the conversation to Claude Code's own TUI in that terminal |

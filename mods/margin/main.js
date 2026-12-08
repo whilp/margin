@@ -416,8 +416,10 @@ export default class Margin extends View {
     if (!p?.questions?.length || Date.now() - (this.seenAt[p.id] ?? Date.now()) < 400) return;
     const q = this.openQuestion(p);
     if (!q) return;
+    const other = q.other ? q.options.length + 1 : 0, done = q.multi ? q.options.length + 1 + (q.other ? 1 : 0) : 0;
     if (n <= q.options.length) this.pickAnswer(p, q, q.options[n - 1].label);
-    else if (q.multi && n === q.options.length + 1) this.finishMulti(p, q);
+    else if (n === other) this.typeAnswer(p, q);
+    else if (n === done) this.finishMulti(p, q);
   }
 
   toggleTerminal(cx) {
@@ -1097,7 +1099,7 @@ export default class Margin extends View {
     const n = this.agentName();
     const sent = this.answered.has(p.id);
     const btn = (id, label, key, on, strong) => h_flex().id(id).gap(6).items_center().px(10).py(4).rounded(6).cursor_pointer()
-      .bg(strong ? t.solid : t.raised).text_color(strong ? t.solid_foreground : t.foreground).hover((s) => s.opacity(0.85))
+      .bg(strong ? t.solid : t.input).text_color(strong ? t.solid_foreground : t.foreground).hover((s) => s.opacity(0.85))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .on_click((_e, cx) => { on(); cx.notify(); })
       .child(div().child(label)).when(Boolean(key) && i === 0, (el) => el.child(div().text_size(10.5).opacity(0.6).font_family("JetBrains Mono").child(key)));
@@ -1110,8 +1112,8 @@ export default class Margin extends View {
           return btn(`perm-${p.id}-${qi}-${oi}`, (chosen && q.multi ? "✓ " : "") + o.label, q === open && oi < 9 ? String(oi + 1) : null,
             () => this.pickAnswer(p, q, o.label), chosen);
         }))
-        .when(Boolean(q.other), (el) => el.child(btn(`perm-${p.id}-${qi}-other`, "Other…", null, () => this.typeAnswer(p, q))))
-        .when(q.multi, (el) => el.child(btn(`perm-${p.id}-${qi}-done`, "Done", q === open && q.options.length < 9 ? String(q.options.length + 1) : null,
+        .when(Boolean(q.other), (el) => el.child(btn(`perm-${p.id}-${qi}-other`, "Other…", q === open && q.options.length < 9 ? String(q.options.length + 1) : null, () => this.typeAnswer(p, q))))
+        .when(q.multi, (el) => el.child(btn(`perm-${p.id}-${qi}-done`, "Done", q === open && q.options.length + (q.other ? 1 : 0) < 9 ? String(q.options.length + 1 + (q.other ? 1 : 0)) : null,
           () => this.finishMulti(p, q), true))))
       .when(this.otherFor?.id === p.id && this.otherFor.question === q.question, (el) => el
         .child(h_flex().px(8).py(4).rounded(6).bg(t.background).border_1().border_color(t.border)

@@ -829,11 +829,11 @@ def permission_rows(ask, width, quiet=False):
     """What a permission request adds under its line, for a tool call
     (Tool.ask) and for a request with no call (Ask) alike. ASK is
     {"preview": fn(width) -> rows, "said": str|None}. Waiting: the preview
-    and a reminder. Answered: what was said, unless QUIET and it was a yes
-    (the tool's own result follows)."""
+    and a reminder. Answered: what was said, unless QUIET and it was an allow
+    (the tool's own result follows). A question shows its answer."""
     if not ask.get("said"):
         return [f"  {WARN}│{RESET}  {r}" for r in ask["preview"](width - 5)] + [f"  {WARN}└  Waiting for your answer{RESET}"]
-    if quiet and ask["said"].startswith(("Allowed", "Answered")):
+    if quiet and ask["said"].startswith("Allowed"):
         return []
     return [f"  {GREY}└  {ask['said']}{RESET}"]
 
