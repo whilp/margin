@@ -461,6 +461,9 @@ export default class Margin extends View {
     cx.spawn(async (cx) => {
       await this.mutate((d) => {
         const n = 1 + Math.max(0, ...d.comments.map((c) => parseInt(c.id.slice(1), 10) || 0));
+        // The new thread is the one you're working with: it sits beside its
+        // passage and the others fold, so it never lands below the fold.
+        this.open = `c${n}`; this.replyTo = null;
         const c = { id: `c${n}`, quote: sel.quote, start: sel.start, end: sel.end, status: "queued", created: Date.now(),
           thread: [{ who: "you", text, at: Date.now() }] };
         if (sel.point) c.point = { x: Math.round(sel.point.x * 1000) / 1000, y: Math.round(sel.point.y * 1000) / 1000 };
@@ -498,7 +501,7 @@ export default class Margin extends View {
         const c = d.comments.find((x) => x.id === id);
         if (c?.asked && !c.ask && !c.pending && c.status !== "queued") {
           if (typeof c.asked === "string") c.pending = c.asked; else c.ask = c.asked;
-          c.status = "queued"; delete c.error;
+          c.status = "queued"; delete c.error; delete c.changed;
         }
       });
       cx.notify();
@@ -841,7 +844,8 @@ export default class Margin extends View {
 
   startFind() {
     this.finding = true; this.findAnchor = this.blocks[this.cursor]?.start ?? 0;
-    this.find.set_value(this.findQ); this.find.focus();
+    // The last query comes back selected: Enter finds it again, typing replaces it.
+    this.find.set_value(this.findQ); this.find.set_selected_range({ start: 0, end: this.findQ.length }); this.find.focus();
   }
 
   findFrom(from, dir, cx) {
@@ -1155,8 +1159,9 @@ export default class Margin extends View {
       if (mine) return { text: d.activity ? `${d.activity}…` : `${n} is working…`, color: t.working, spin: true, action: ["Stop", () => this.tell({ type: "interrupt" })] };
       return { text: `Sent to ${n}`, color: t.dim };
     }
-    if (c.status === "interrupted") return { text: "Interrupted before answering", color: t.dim, action: resend };
-    if (c.status === "error") return { text: c.error || `${n} couldn't answer`, color: t.blocked, action: resend };
+    const changed = c.changed ? ` · changed ${c.changed === 1 ? "1 passage" : `${c.changed} passages`}` : "";
+    if (c.status === "interrupted") return { text: `Interrupted before answering${changed}`, color: t.dim, action: resend };
+    if (c.status === "error") return { text: (c.error || `${n} couldn't answer`) + changed, color: t.blocked, action: resend };
     if (c.detached) return { text: "The passage was rewritten", color: t.dim };
     return null;
   }

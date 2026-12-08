@@ -454,6 +454,9 @@ class Driver:
                         c["status"] = "answered"
                 elif c.get("status") != "resolved":
                     c["status"] = ev["reason"]          # interrupted or error: the mod offers Resend
+                    if t["count"]:                      # edits that landed before it stopped still show
+                        c["changed"] = t["count"]
+                        c["follow"] = t["edits"]
                     if ev.get("error"):
                         c["error"] = ev["error"]
         self.change(go)
