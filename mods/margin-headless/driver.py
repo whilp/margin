@@ -45,6 +45,7 @@ import termios
 import time
 import tty
 
+sys.dont_write_bytecode = True   # never write into the installed mod's folder: that reloads it
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import margin  # noqa: E402
 from screen import (ACCENT, BOLD, DIM, GREY, ITALIC, RESET, SPIN, WARN, MINUS, Editor, Screen,  # noqa: E402
@@ -445,6 +446,8 @@ class Driver:
                 self.interrupt()
             elif msg.get("type") == "tui":
                 self.handoff()
+            elif msg.get("type") == "retry":
+                self.failures, self.error = [], None
             elif msg.get("type") == "say" and msg.get("text"):
                 self.submit(msg["text"])
 

@@ -1,3 +1,4 @@
-mods/margin/*.d.ts
-mods/margin/jsconfig.json
+mods/*/*.d.ts
+mods/*/jsconfig.json
 __pycache__/
+tests/index.html
