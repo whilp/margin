@@ -83,6 +83,12 @@ export class Agent {
       "--channel", this.channel, "--script", this.script,
       ...(mode ? ["--mode", mode] : []), ...(backend ? ["--backend", backend] : []), ...allow, ...(extra.length ? ["--", ...extra] : [])];
     run("pane.split", { pane: me.pane, direction: "down", argv });
+    // The first start tucks the terminal away at once, so it never shows
+    // before the document; tick() opens it again if the driver starts blocked.
+    if (!this.tucked) {
+      this.tucked = true; this.tuckCheck = true;
+      if (!me.zoomed) run("pane.zoom", { pane: me.pane });
+    }
     cx.notify();
   }
 
@@ -224,9 +230,9 @@ export class Agent {
     if (me.focused && !this.editing && !this.fieldOpen() && !this.handle.is_focused()) this.handle.focus();
     const others = panes().filter((p) => p.tab === me.tab && p.pane !== me.pane);
     if (!cl && !others.length && !this.autostarted) { this.autostarted = true; this.startAgent(cx); }
-    if (cl && this.startedAt && !this.tucked) {
-      this.tucked = true;
-      if (!me.zoomed && cl.status !== "blocked") run("pane.zoom", { pane: me.pane });
+    if (cl && this.tuckCheck) {
+      this.tuckCheck = false;
+      if (me.zoomed && cl.status === "blocked") this.openTerminal();
     }
     if (this.drv?.pid && Date.now() - (this.pidCheckedAt ?? 0) > 2500) this.checkDriver(cl, cx);
     if (this.ownPane && !cl && !this.drv) this.ownPane = null;   // its pane closed before the driver said anything
