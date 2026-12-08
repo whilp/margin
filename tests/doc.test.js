@@ -1,7 +1,8 @@
 // Tests for the pure modules. Run with tests/run.sh (headless Chrome; any
 // ES module runtime works: they import nothing from Herdr).
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "../mods/margin/doc.js";
-import { sidecarOf, parse, ask } from "../mods/margin/protocol.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "../mods/margin-mod/doc.js";
+import { threadsOf, agentOf, parse, parseAgent, merge, stage, ask } from "../mods/margin-mod/protocol.js";
+import * as channel from "../claude-mod/hooks/channel.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -46,10 +47,18 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 {
   eq("lineOf", lineOf("a\nb\nc", 4), 3);
   eq("oneLine", oneLine("a\n  b   c", 4), "a b…");
-  eq("sidecarOf", sidecarOf("/x/y/doc.md"), "/x/y/.doc.md.comments.json");
+  eq("threadsOf", threadsOf("/x/y/doc.md"), "/x/y/.doc.md.comments.json");
+  eq("agentOf", agentOf("/x/y/doc.md"), "/x/y/.doc.md.agent.json");
+  eq("both sides name the files alike", [channel.threadsOf("/a/b.md"), channel.agentOf("/a/b.md")], [threadsOf("/a/b.md"), agentOf("/a/b.md")]);
   eq("parse: empty is a fresh file", parse(""), { version: 1, comments: [] });
   eq("parse: unreadable is null", parse("{oops"), null);
-  eq("parse: keeps fields", parse('{"session":"s","comments":[]}').session, "s");
+  eq("parse: keeps fields", parse('{"x":"s","comments":[]}').x, "s");
+  const old = parse(JSON.stringify({ session: "s", comments: [
+    { id: "c1", status: "queued", pending: "[margin d c1 · line 1] hi", thread: [{ who: "you", text: "hi" }] },
+    { id: "c2", status: "sent", asked: "[margin d c2 · line 1] yo", thread: [{ who: "you", text: "yo" }] }] }));
+  eq("parse: an old waiting message becomes an ask", [old.comments[0].ask.text, old.comments[0].pending, old.session], ["[margin d c1 · line 1] hi", undefined, undefined]);
+  eq("parse: an old unanswered send can be resent", [old.comments[1].status, old.comments[1].lastAsk.text], ["interrupted", "[margin d c2 · line 1] yo"]);
+  eq("parseAgent: half written reads as empty", parseAgent('{"agent": {"na'), { agent: {}, asks: {}, threads: [] });
 }
 // anchors
 {
@@ -78,6 +87,41 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("ask: reply", ask({ doc: "d.md", id: "c1", line: 3, text: "ok", reply: true }), "[margin d.md c1 · line 3] reply: ok");
   eq("ask: image point", ask({ doc: "d.md", id: "c2", line: 5, text: "this?", image: { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } } }),
     "[margin d.md c2 · line 5] on image /p.png (10×20) at 25% from the left, 50% from the top: this?");
+}
+
+// the channel: Margin's asks, the backend's records
+{
+  const src = "Alpha beta gamma.\n\nDelta epsilon.\n";
+  const data = () => ({ comments: [
+    { id: "c1", quote: "beta", start: 6, end: 10, status: "queued", thread: [{ who: "you", text: "x" }], ask: { key: "c1.a", text: "[margin d c1 · line 1] on \"beta\": x", at: 2 } },
+    { id: "c2", quote: "Delta", start: 19, end: 24, status: "queued", thread: [{ who: "you", text: "y" }], ask: { key: "c2.a", text: "[margin d c2 · line 3] on \"Delta\": y", at: 1 } },
+    { id: "c3", quote: "gamma", start: 11, end: 16, status: "resolved", thread: [], ask: { key: "c3.a", text: "z", at: 0 } }] });
+  const none = channel.parseAgent(null);
+  eq("waiting: oldest first, resolved skipped", channel.waiting(data(), none).map((a) => a.key), ["c2.a", "c1.a"]);
+  eq("waiting: a recorded ask is not sent again", channel.waiting(data(), { ...none, asks: { "c2.a": { state: "submitted" } } }).map((a) => a.key), ["c1.a"]);
+  eq("headOf", channel.headOf("[margin d c1 · line 1] on \"beta\": x"), "[margin d c1 · line 1]");
+  eq("outcome", ["answer", "aborted", "refusal", "error", "?"].map(channel.outcome), ["answered", "aborted", "refused", "failed", "failed"]);
+  eq("changed: the new text, whole words", channel.changed("The cat sat.", "The black cat sat."), "black cat");
+  eq("changed: none for no change or a deletion", [channel.changed("a b", "a b"), channel.changed("a big b", "a b")], [null, null]);
+
+  const d = data();
+  const agent = parseAgent(JSON.stringify({ agent: { state: "ready" }, asks: {
+    "c1.a": { state: "answered", answer: "Done it.", edits: ["Beta!"], at: 5 },
+    "c2.a": { state: "working" } }, threads: [{ key: "a1", quote: "epsilon", text: "Hm?", at: 7 }] }));
+  eq("stage: working, queued", [stage(d.comments[1], agent), stage({ ask: { key: "zz" } }, agent)], ["working", "queued"]);
+  eq("merge: reports a change", merge(d, agent, src), true);
+  eq("merge: the answer joins the thread, with its edits", [d.comments[0].status, d.comments[0].thread.at(-1), d.comments[0].follow, d.comments[0].ask],
+    ["answered", { who: "agent", text: "Done it.", at: 5, edits: 1 }, ["Beta!"], undefined]);
+  eq("merge: a working ask stays", [d.comments[1].status, d.comments[1].ask.key], ["queued", "c2.a"]);
+  eq("merge: the agent's own thread, anchored", d.comments.filter((c) => c.from === "a1").map((c) => [c.id, c.quote, c.start, c.thread[0].text]), [["c4", "epsilon", 25, "Hm?"]]);
+  eq("merge: nothing more the second time", merge(d, agent, src), false);
+
+  const e = data();
+  merge(e, parseAgent(JSON.stringify({ agent: { state: "ready" }, asks: { "c1.a": { state: "aborted" }, "c2.a": { state: "failed", answer: "Claude stopped before it answered." } } })), src);
+  eq("merge: interrupted keeps the message to resend", [e.comments[0].status, e.comments[0].why, e.comments[0].lastAsk.text.startsWith("[margin"), e.comments[0].ask],
+    ["interrupted", "aborted", true, undefined]);
+  eq("merge: a failure says why", e.comments[1].whyText, "Claude stopped before it answered.");
+  eq("prune: keeps live asks", Object.keys(channel.prune({ asks: { "c1.a": { at: 1 }, "gone": { at: 0 } } }, data()).asks).sort(), ["c1.a", "gone"]);
 }
 
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;

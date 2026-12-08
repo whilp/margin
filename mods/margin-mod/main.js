@@ -322,6 +322,9 @@ export default class Margin extends View {
       this.tucked = true;
       if (!me.zoomed && cl.status !== "blocked") run("pane.zoom", { pane: me.pane });
     }
+    // A question before hello (trusting a new folder, signing in) is
+    // answered in the terminal: give it the keyboard, once.
+    if (cl && this.startedAt && !this.connected() && cl.status === "blocked" && !this.askedFirst) { this.askedFirst = true; this.openTerminal(); }
     const silent = cl && this.startedAt && !this.connected() && Date.now() - this.startedAt > HELLO_MS;
     if (silent !== Boolean(this.silent)) { this.silent = silent; cx.notify(); }
     if (this.editing && this.dirty && !this.saving && !this.conflict && Date.now() - this.editedAt > 700) this.save(cx);
@@ -994,7 +997,7 @@ export default class Margin extends View {
     if (!cl) return [this.starting ? `Starting ${L}…` : `Waiting for ${L} to start · t starts it`, t.dim];
     if (at === "working") return [`${L} is working…`, t.working];
     if (this.silent) return [`${L} isn't connected: comments can't reach it`, t.blocked];
-    if (at === "queued" && this.agent.agent.stopped) return [`${L} was stopped: type to it in the terminal and this goes on`, t.blocked];
+    if (at === "queued" && this.agent.agent.stopped) return [`${L} was stopped: send it any message in the terminal and this goes on`, t.blocked];
     if (at === "submitted") return cl.status === "working" ? [`Queued behind what ${L} is doing`, t.dim] : [`Handed to ${L}…`, t.dim];
     return [!this.connected() ? `Waiting for ${L} to start…` : `Sending to ${L}…`, t.dim];
   }
@@ -1026,7 +1029,7 @@ export default class Margin extends View {
         .when(c.status === "resolved", (el) => el.opacity(0.6))
         .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
+        .on_click((_e, cx) => { this.open = c.id; this.handle.focus(); cx.notify(); })
         .when(Boolean(badge), (el) => el.child(badge))
         .child(div().flex_none().text_size(11).text_color(byAgent(last) ? t.accent : t.dim).child(byAgent(last) ? AGENT.label : "You"))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(oneLine(last?.text ?? "", 140)))
