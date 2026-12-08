@@ -431,6 +431,7 @@ class FakeBackend(backend.Backend):
 
     def interrupt(self):
         self.interrupts += 1
+        return True
 
     def answer(self, req, decision, message=None, answers=None):
         self.answers.append((req["id"], decision) + ((answers,) if answers else ()))
@@ -750,6 +751,15 @@ class Mapping(unittest.TestCase):
         self.assertEqual((self.d.why, self.d.editor.text), ("r1", "half a reason"))
         self.d.on({"kind": "permission_cancel", "id": "r1"})
         self.assertEqual(self.d.editor.text, "my draft")
+
+    def test_a_message_never_taken_up_can_be_stopped(self):
+        self.d.pump()
+        self.d.turn["started"] -= 10
+        self.d.interrupt()
+        self.assertIsNotNone(self.d.turn)            # the first asks the agent
+        self.d.interrupt()
+        self.assertIsNone(self.d.turn)               # the second gives up on it
+        self.assertEqual(self.threads()["c1"]["status"], "interrupted")
 
     def test_ctrl_d_stops_only_when_pressed_twice(self):
         self.d.key("key", "ctrl-d")

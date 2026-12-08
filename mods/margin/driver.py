@@ -228,6 +228,8 @@ class Driver(Pane):
         elif k == "turn_start":
             if not self.turn:
                 self.turn = self.new_turn(None)     # the agent's own turn: pane only
+            elif ev.get("turn") == self.turn["id"]:
+                self.turn["begun"] = True
         elif k == "text_delta":
             if t:
                 t["out"] += max(1, len(ev["text"]) // 4)
@@ -409,8 +411,17 @@ class Driver(Pane):
             self.note(f"Couldn't change the mode to {mode}.")
 
     def interrupt(self):
-        if self.turn and self.backend.alive() and self.backend.interrupt():
-            self.turn["activity"] = "Interrupting"
+        t = self.turn
+        if not t:
+            return
+        # Asked twice, for a message the agent never took up (no turn_start
+        # named it): nothing will ever end it, so it ends here, and Resend
+        # can send it again.
+        if t["activity"] == "Interrupting" and t["id"] and not t.get("begun") and time.time() - t["started"] > 3:
+            self.finish({"kind": "turn_end", "reason": "interrupted", "text": "", "turns": [t["id"]]})
+            return
+        if self.backend.alive() and self.backend.interrupt():
+            t["activity"] = "Interrupting"
 
     def handoff(self):
         """Gives the terminal to the agent's own TUI on the same conversation,
