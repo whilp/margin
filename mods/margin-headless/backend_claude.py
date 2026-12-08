@@ -182,8 +182,10 @@ class Claude:
                 return [{"kind": "activity", "text": e.get("detail")}]
             if sub == "thinking_tokens":
                 return [{"kind": "activity", "text": "Thinking"}] if e.get("estimated_tokens_delta") == e.get("estimated_tokens") else []
-            if sub == "api_retry" or sub == "api_error":
-                return [{"kind": "notice", "text": short(e.get("message") or e.get("error") or "Retrying the API…", 200)}]
+            if sub in ("api_retry", "api_error"):
+                n, why = e.get("attempt"), e.get("error_status") or e.get("error")
+                why = why if isinstance(why, (str, int)) and str(why) != "unknown" else ""
+                return [{"kind": "activity", "text": f"Can't reach the API{f' ({why})' if why else ''}, retrying{f' (attempt {n})' if n else ''}"}]
             return []
         if t == "assistant":
             if (e.get("message") or {}).get("model") == "<synthetic>":

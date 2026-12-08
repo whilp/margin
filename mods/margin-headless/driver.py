@@ -214,9 +214,13 @@ class Driver:
             edit = ev.get("edit")
             if t and edit:
                 t["tools"][ev["id"]] = edit
+            if t:
+                t["activity"] = f"Running {ev['title']}"
             self.emit(["", f"{ACCENT}●{RESET} {BOLD}{ev['title'].split('(')[0]}{RESET}" + (f"({ev['title'].split('(', 1)[1]}" if "(" in ev["title"] else "")])
         elif k == "tool_done":
             edit = t and t["tools"].pop(ev["id"], None)
+            if t:
+                t["activity"] = None
             w = self.screen.size()[0] - 6
             if not ev["ok"]:
                 first = (ev["output"].strip().split("\n") or [""])[0].replace("<tool_use_error>", "").replace("</tool_use_error>", "")
