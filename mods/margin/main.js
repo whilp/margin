@@ -1016,7 +1016,7 @@ export default class Margin extends View {
   editorView(t) {
     // Same columns as the rendered view, so the text stays where it was.
     return h_flex().flex_1().min_h(0).justify_center().px(28).pt(14)
-      .child(h_flex().flex_1().max_w(MEASURE + GUTTER + 36).h_full().gap(36)
+      .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).h_full().gap(36)
         .child(div().flex_1().min_w(0).max_w(MEASURE).h_full()
           .child(Editor.new(this.editor).font_family("JetBrains Mono").text_size(13.5).size_full()))
         .child(div().w(GUTTER).flex_none()));
@@ -1089,7 +1089,7 @@ export default class Margin extends View {
     const W = this.docW ?? 1000, contentW = Math.min(W - 56, MEASURE + GUTTER + 36);
     const gutterX = (W - contentW) / 2 + contentW - GUTTER;
     const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(28)
-      .child(h_flex().flex_1().max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
+      .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
     const docRows = rows.map((r, i) => row(`row-${i}`, div().flex_1().min_w(0).max_w(MEASURE).ml(-14).pl(12).border_l(2)
       .border_color(this.kb && i === this.cursor && !this.editing ? TINT.markHot : "#00000000").child(r))
       .when(i === 0, (el) => el.pt(18)));
