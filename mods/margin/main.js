@@ -1435,8 +1435,8 @@ export default class Margin extends View {
   // Margin draws tables itself (Herdr's Markdown boxes every cell and splits
   // words when a table is wide): no grid, one hairline under a grey header,
   // numbers to the right, each column as wide as its widest cell. Rows stay
-  // on one line; a table wider than the measure scrolls sideways under a
-  // fade, and its first column stays put so each row keeps its name.
+  // on one line; a table wider than the measure scrolls sideways as a
+  // whole, under a fade at the edge that has more.
   tableRow(b, i, tbl, t, tinted, live) {
     const zoom = Number(settings()?.zoom ?? 1) || 1;
     const n = tbl.head.length, all = [tbl.head, ...tbl.rows];
@@ -1480,12 +1480,11 @@ export default class Margin extends View {
       const x = sh.offset()?.x ?? 0, more = x + (sh.viewport_size()?.width ?? 0) < (sh.content_size()?.width ?? Infinity) - 1;
       const rect = PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
       const fade = (side) => div().absolute().top(0).h_full().w(48).when(side === "left", (el) => el.left(0).w(24)).when(side === "right", (el) => el.right(0))
-        .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.background}00`, t.background)).absolute().top(0).left(0).size_full());
-      body = h_flex().w(avail).items_start().child(part(0, 1))
-        .child(div().relative().flex_1().min_w(0)
-          .child(div().id(`tbl-${i}`).w_full().overflow_x_scroll().track_scroll(sh).on_scroll_wheel((_e, cx) => cx.notify()).child(part(1, n)))
-          .when(x > 0, (el) => el.child(fade("left")))
-          .when(more, (el) => el.child(fade("right"))));
+        .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${BG}00`, BG)).absolute().top(0).left(0).size_full());
+      body = div().relative().w(avail)
+        .child(div().id(`tbl-${i}`).w_full().overflow_x_scroll().track_scroll(sh).on_scroll_wheel((_e, cx) => cx.notify()).child(body))
+        .when(x > 0, (el) => el.child(fade("left")))
+        .when(more, (el) => el.child(fade("right")));
     }
     return div().id(`bw-${i}`).relative().w_full().py(10).text_size(TABLE_TEXT).line_height(1.4)
       .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(probe).child(body);
