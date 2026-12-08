@@ -16,8 +16,15 @@ import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, 
 const MOD = "margin";
 const GUTTER = 320;
 const MEASURE = 640;   // about 70 characters of 17px IBM Plex Sans
-// The layout's terminal font (IBM Plex Mono in Margin's layout), for code and keys.
-const mono = () => settings()?.font_family ?? "IBM Plex Mono";
+// Room to breathe: the document's side and top padding, the gap between
+// the text and the gutter, and the text's leading.
+const PAD = 48, TOP = 36, GAP = 48, LEADING = 1.65;
+// Margin's own background, darker than most themes', in every layout.
+const BG = "#121212";
+// Margin's own fonts (in fonts/), in every layout: the main layout's are Geist
+// and the person's terminal font. Sans for the text, Mono for code and keys.
+const SANS = "IBM Plex Sans";
+const mono = () => "IBM Plex Mono";
 // Tables: 15px text, 10px between columns; CHAR_W guesses a cell's width
 // until the hidden copy has measured it.
 const TABLE_TEXT = 15, CHAR_W = 8.8, CELL_PAD = 10;
@@ -1106,7 +1113,7 @@ export default class Margin extends View {
 
   imageRow(b, i, img, t) {
     const it = this.imageFor(img.src);
-    const W = Math.min(MEASURE, this.docW ? this.docW - 56 - GUTTER - 36 : MEASURE);
+    const W = Math.min(MEASURE, this.docW ? this.docW - 2 * PAD - GUTTER - GAP : MEASURE);
     const w = it.w ? Math.min(W, it.w) : W, h = it.w ? Math.round(w * it.h / it.w) : 120;
     const live = this.data.comments.filter((c) => c.point && (this.showResolved || c.status !== "resolved") && c.start >= b.start && c.start <= b.end);
     const pin = (key, p, n, hot, color) => div().absolute().left(p.x * w - 11).top(p.y * h - 11).size(22).rounded(11)
@@ -1194,7 +1201,7 @@ export default class Margin extends View {
   render(cx) {
     const t = theme();
     const root = v_flex().id("margin").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
-      .size_full().min_h(0).bg(t.background).text_color(t.foreground)
+      .size_full().min_h(0).bg(BG).text_color(t.foreground).font_family(SANS)
       .on_size_change((size, _cx) => { const z = Number(settings()?.zoom ?? 1) || 1, h = size.height / z; if (this.self()?.zoomed) this.height = h; else this.fitNow(h); })
       .on_mouse_down("left", (_e, _cx) => { if (!this.editing && !this.sel && !this.replyTo) this.handle.focus(); })
       .on_drop((e, cx) => { if (this.src !== null && e.paths?.length) this.drop(e.paths, cx); });
@@ -1373,7 +1380,7 @@ export default class Margin extends View {
       h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1))
         .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
         .child(plain(c.text) || " "))));
-    const avail = Math.min(MEASURE, this.docW ? this.docW - 56 - GUTTER - 36 : MEASURE);
+    const avail = Math.min(MEASURE, this.docW ? this.docW - 2 * PAD - GUTTER - GAP : MEASURE);
     const sum = (a) => a.reduce((x, y) => x + y, 0);
     const scroll = sum(w) > avail;
     const cell = (c, r, j) => {
@@ -1429,8 +1436,8 @@ export default class Margin extends View {
 
   editorView(t) {
     // Same columns as the rendered view, so the text stays where it was.
-    return h_flex().flex_1().min_h(0).justify_center().px(28).pt(14)
-      .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).h_full().gap(36)
+    return h_flex().flex_1().min_h(0).justify_center().px(PAD).pt(14)
+      .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + GAP).h_full().gap(GAP)
         .child(div().flex_1().min_w(0).max_w(MEASURE).h_full()
           .child(Editor.new(this.editor).font_family(mono()).text_size(15).size_full()))
         .child(div().w(GUTTER).flex_none()));
@@ -1450,7 +1457,7 @@ export default class Margin extends View {
       if (img) return this.imageRow(b, i, img, t);
       if (b.table && !this.hints) return this.tableRow(b, i, b.table, t, tinted);
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
-      if (hinted) return div().id(`bw-${i}`).w_full().py(5).line_height(1.45)
+      if (hinted) return div().id(`bw-${i}`).w_full().py(9).line_height(LEADING)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
       let text = TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
         .on_selection_change((s, cx) => this.select(b, s, cx));
@@ -1477,13 +1484,13 @@ export default class Margin extends View {
       }
       const body = text;
       // A heading sits closer to the text it leads than to the text above it.
-      return div().id(`bw-${i}`).w_full().pt(i && headingLevel(b.text) ? 18 : 5).pb(5).line_height(1.45)
+      return div().id(`bw-${i}`).w_full().pt(i && headingLevel(b.text) ? 32 : 9).pb(9).line_height(LEADING)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(body);
     });
     // The gutter: each card beside its passage, pushed down past the one above.
     const tops = []; let y = 0;
-    for (let i = 0; i < this.blocks.length; i++) { tops.push(y + 18); y += this.bh[i] ?? 0; }
-    y += 18;
+    for (let i = 0; i < this.blocks.length; i++) { tops.push(y + TOP); y += this.bh[i] ?? 0; }
+    y += TOP;
     const items = shown.map((c) => ({ key: c.id, at: c.start, block: this.blockAt(c.start), el: () => this.card(c, t) }));
     // A folded section's threads: a grey count in the gutter beside its heading.
     const inFolds = live.filter((c) => by[this.blockAt(c.start)] >= 0);
@@ -1522,10 +1529,10 @@ export default class Margin extends View {
       return div().id(`slot-${it.key}`).absolute().top(top).left(0).w(GUTTER)
         .on_size_change((size, cx) => this.measure(this.ch, it.key, size.height / zoom, cx)).child(it.el());
     });
-    const W = this.docW ?? 1000, contentW = Math.min(W - 56, MEASURE + GUTTER + 36);
+    const W = this.docW ?? 1000, contentW = Math.min(W - 2 * PAD, MEASURE + GUTTER + GAP);
     const gutterX = (W - contentW) / 2 + contentW - GUTTER;
-    const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(28)
-      .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
+    const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(PAD)
+      .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + GAP).gap(GAP).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
     const docRows = rows.map((r, i) => !r ? row(`row-${i}`, div().flex_1().h(0)) : row(`row-${i}`, div().id(`bd-${i}`).relative().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
       // The keyboard's block: a faint wash behind it, not a bar beside it.
       .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface))
@@ -1534,7 +1541,7 @@ export default class Margin extends View {
       .when(Boolean(keys[i]), (el) => el.on_hover((h, cx) => { const next = h ? i : this.hoverHead === i ? null : this.hoverHead; if (next !== this.hoverHead) { this.hoverHead = next; cx.notify(); } })
         .child(this.foldMark(i, t)))
       .child(r))
-      .when(i === 0, (el) => el.pt(18)));
+      .when(i === 0, (el) => el.pt(TOP)));
     return div().id("doc").relative().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
       .text_size(17).text_color(tintsOf(t).text)
       .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.docW ?? 0) - w) > 0.5) { this.docW = w; cx.notify(); } })
