@@ -762,6 +762,10 @@ class Mapping(unittest.TestCase):
         d.replay()
         self.assertEqual((d.model, d.context, d.window, d.cost), ("m-1", 500, 1000, 0.5))
         self.assertIn("50% context", d.footer(120))
+        self.assertIn(f"{self.be.name} · m-1", d.footer(120))      # the pane names its backend, then the model
+        d.sync()
+        st = json.load(open(os.path.join(self.dir, "chan", "state.json")))
+        self.assertEqual((st["backend"], st["model"]), (self.be.name, "m-1"))
 
     def test_questions_need_answers(self):
         self.d.pump()

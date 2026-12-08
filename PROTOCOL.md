@@ -100,7 +100,10 @@ removed when the driver stops cleanly:
   `{child}` or a remote run's id); the next driver hands it back to the
   backend, to end an agent a killed driver left running. `terminal`: Herdr's id for the pane's terminal, so the mod finds
   its own pane.
-- `backend`: the agent's name.
+- `backend`: the agent's name as people read it (`Claude`, `Codex`), from
+  the backend's own `name`; the mod shows it, so a new backend needs no
+  change in the mod. `model`: the model as people read it (the backend's
+  `label`), or null until the agent says.
 - `state`: `ready`, `working`, `blocked` (a permission waits), `down` (the
   agent can't start, or the driver crashed; see `error`; a `retry` in the
   inbox tries again), `tui` (the agent's own screen has the pane).
@@ -111,7 +114,7 @@ removed when the driver stops cleanly:
   `questions` are as in `backend.py`.
 - `error`: why the agent is down. `at`: when this was written (ms).
 
-The pane shows the rest (model, mode, cost, queue); the mod does not need it.
+The pane shows the rest (mode, cost, queue); the mod does not need it.
 
 `inbox/*.json`, written by the mod, read and deleted by the driver in name
 order (a file that doesn't parse yet is left for 2 s, in case it is

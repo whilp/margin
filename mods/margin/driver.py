@@ -454,8 +454,17 @@ class Driver(Pane):
         t = self.turn
         perms = [{k: x.get(k) for k in ("id", "title", "tool", "always", "preview", "questions")} for x in self.perms.values()]
         return {"pid": os.getpid(), "child": self.backend.pid(), "saved": self.call(self.backend.saved) or {}, "terminal": self.terminal, "backend": self.backend.name,
+                "model": self.model_label(),
                 "state": st, "comment": t and t["comment"], "activity": t and t["activity"],
                 "permissions": perms, "error": self.error}
+
+    def model_label(self):
+        """The model as people read it, for the mod; a backend's label
+        failing is not the agent failing."""
+        try:
+            return (self.backend.label(self.model) or None) if self.model else None
+        except Exception:
+            return self.model
 
     def sync(self, done=False):
         """Herdr's status and state.json, when either changed."""

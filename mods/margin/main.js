@@ -1505,8 +1505,11 @@ export default class Margin extends View {
       .child(h_flex().id("agent-state").gap(7).items_center().px(8).py(3).rounded(5).cursor_pointer()
         .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggleTerminal(cx))
         .child(div().size(7).rounded(4).bg(state.color).when(state.key === "working", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1100 })))
-        // At rest the dot is enough (hover says more); words show when the agent works or needs you.
-        .when(state.key !== "idle" && state.key !== "done", (el) => el.child(div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text))))
+        // At rest the dot names the agent (and its model) in grey, so a tab says which backend it
+        // runs; when the agent works or needs you, the words say so instead.
+        .child(state.key === "idle" || state.key === "done"
+          ? div().text_color(t.dim).child([this.agentName(), this.drv?.model].filter(Boolean).join(" · "))
+          : div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text)))
       .when(drafts(this.data).length > 0, (el) => el.child(btn("send-drafts", (() => { const n = drafts(this.data).length; return n === 1 ? "Send 1 draft" : `Send ${n} drafts`; })(),
         (cx) => this.sendDrafts(cx))))
       .when(resolved > 0, (el) => el.child(btn("resolved", this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`,
