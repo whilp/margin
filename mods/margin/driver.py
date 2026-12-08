@@ -456,6 +456,8 @@ class Driver(Pane):
         s = self.state()
         if not self.handing:
             want = (s["state"] if s["state"] in ("working", "blocked") else "done" if done else "idle")
+            if want in ("done", "idle") and self.more_waiting():
+                want = "working"      # the next message starts at once: no "finished" in between
             if want != self.status and not (want == "idle" and self.status == "done"):
                 p = self.perm_focus()
                 msg = (f"{self.backend.name} asks: {short(current_question(p)['question'], 120)}" if p and p.get("questions") else
@@ -465,6 +467,13 @@ class Driver(Pane):
         if s != self.written:
             self.written = s
             self.write_state(s)
+
+    def more_waiting(self):
+        """Another turn will start as soon as this one ends: a typed message
+        or a queued comment, and nothing holding it back."""
+        if self.handing or self.perms or (self.error and self.failing()):
+            return False
+        return bool(self.queue) or self.record.next_queued() is not None
 
     def write_state(self, s):
         path = os.path.join(self.channel, "state.json")

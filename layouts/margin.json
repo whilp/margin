@@ -2,6 +2,7 @@
   "id": "root",
   "type": "column",
   "title": "Margin",
+  "toast": "margin-toast",
   "preview": "layouts/margin.svg",
   "theme": "pierre-dark-colorblind",
   "background": "canvas",

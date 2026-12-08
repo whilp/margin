@@ -26,6 +26,10 @@ mv "$home/data/$name/.install-mod.json" "$home/mods/$name/mod.json"
 for f in "$home"/mods/$name/*.js "$home"/mods/$name/*.py; do
   [ -e "$f" ] && [ ! -e "$here/mods/$name/${f##*/}" ] && rm -f "$f"
 done
+# The layout's notifications: quiet about the agent of a Margin tab you're in.
+mkdir -p "$home/mods/$name-toast"
+cp "$here/mods/$name-toast/main.js" "$home/mods/$name-toast/main.js.tmp" && mv "$home/mods/$name-toast/main.js.tmp" "$home/mods/$name-toast/main.js"
+cp "$here/mods/$name-toast/mod.json" "$home/mods/$name-toast/"
 cp "$here/layouts/$name.json" "$here/layouts/$name.svg" "$home/layouts/"
 cp "$here/themes/pierre-dark-colorblind.json" "$home/themes/"
 
@@ -56,5 +60,5 @@ if changed:
     os.replace(tmp, dst)
 PY
 
-if command -v herdr-app >/dev/null 2>&1; then herdr-app check "$home/mods/$name"; fi
+if command -v herdr-app >/dev/null 2>&1; then herdr-app check "$home/mods/$name"; herdr-app check "$home/mods/$name-toast"; fi
 echo "$name: installed into $home"

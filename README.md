@@ -22,7 +22,7 @@ only. Nothing is typed into a TUI.
 ```
 
 It installs everything under the name `margin`, beside any other
-Margin: `mods/margin` (`main.js`, `doc.js`, `protocol.js`,
+Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js`, `doc.js`, `protocol.js`,
 `driver.py`, `threads.py`, `pane.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
 `margin.py`, `mod.json`),
 `layouts/margin.json`, `themes/pierre-dark-colorblind.json`, and its
@@ -99,7 +99,12 @@ status line while it works (`esc` interrupts), and an input line:
 
 Herdr sees the driver as Claude: it reports working / blocked / done / idle
 over OSC 7501, so the sidebar dots, sounds, notifications, `hc wait` and
-`hc interrupt` (Esc) all behave as they do with Claude's own TUI.
+`hc interrupt` (Esc) all behave as they do with Claude's own TUI. Between
+turns that run back to back (a queued comment or message) it stays
+working, so Herdr never says "finished" in between. The Margin layout shows
+notifications through `mods/margin-toast`: Herdr's own toast, except that it
+says nothing about the agent of a Margin tab you are in, since the tab
+already shows it.
 
 ## Claude needs no setup
 

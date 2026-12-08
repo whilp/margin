@@ -530,6 +530,17 @@ class Mapping(unittest.TestCase):
         self.d.on(dict({"kind": "permission", "id": rid, "tool": "Edit", "tool_id": "t" + rid, "title": f"Edit({rid})", "input": {},
                         "always": True, "preview": {"kind": "diff", "path": self.doc, "pairs": [("a", "b")], "whole": False}}, **kw))
 
+    def test_no_finished_between_queued_turns(self):
+        self.d.pump()
+        self.d.on({"kind": "turn_start", "turn": self.be.last()})
+        self.d.chat.out.truncate(0); self.d.chat.out.seek(0)
+        self.end([self.be.last()])                  # c2 still waits: Herdr hears no "done"
+        self.assertNotIn("state=done", self.d.chat.out.getvalue())
+        self.d.pump()
+        self.d.on({"kind": "turn_start", "turn": self.be.last()})
+        self.end([self.be.last()])                  # the last one: now it's done
+        self.assertIn("state=done", self.d.chat.out.getvalue())
+
     def test_one_comment_in_flight_and_answer_maps_to_it(self):
         self.d.pump()
         self.d.pump()
