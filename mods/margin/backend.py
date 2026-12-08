@@ -73,7 +73,7 @@ own default), commands the agent may run without asking (python3 margin.py
 is always among them), and extra arguments for the agent.
 
 An ask: {kind: comment | reply, doc, id, line, quote, text,
-image?: {path, w, h, point?: {x, y}}, images?: [{path, w, h}]}. doc is the
+image?: {path, w, h, point?: {x, y}}, images?: [{path, w, h, name?}]}. doc is the
 file name, id the thread, line the passage's first line, quote the passage,
 text what the person wrote, image the document's image the comment is on,
 images the pictures the person pasted or dropped with it (absolute paths).

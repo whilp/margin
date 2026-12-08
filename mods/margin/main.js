@@ -8,7 +8,7 @@ import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles, shared, setShared,
 } from "herdr";
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans, readline, READLINE_KEYS, asTyped, quoteOf, quoteParts } from "./doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans, readline, READLINE_KEYS, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "./doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
 // A message's own words for a one-line preview: a quote it replies to is left out.
 const ownWords = (m) => { if (!m) return ""; if (fromAgent(m)) return m.text ?? ""; const own = quoteParts(m.text).filter((p) => !p.quote).map((p) => p.text).join(" "); return own || (m.text ?? ""); };
@@ -17,6 +17,8 @@ const ownWords = (m) => { if (!m) return ""; if (fromAgent(m)) return m.text ?? 
 // installs beside the original Margin without touching it.
 const MOD = "margin";
 const GUTTER = 320;
+// Prints the file a path names, if one is there ("~/" is the home folder).
+const SH_FILE = 'case $1 in "~/"*) set -- "$HOME/${1#"~/"}";; esac; test -f "$1" && printf %s "$1"';
 const MEASURE = 640;   // about 70 characters of 17px IBM Plex Sans
 // Room to breathe: the document's side and top padding, the gap between
 // the text and the gutter, and the text's leading.
@@ -214,6 +216,13 @@ export default class Margin extends View {
     this.attach = { draft: [], reply: [] };
     this.draft.on("paste_other", (_e, cx) => this.pasteImage("draft", cx));
     this.reply.on("paste_other", (_e, cx) => this.pasteImage("reply", cx));
+    // An image file a box's words name by its path becomes a chip (findPaths).
+    this.chipImages = new Map();   // token id -> the picture, kept as pasted ones are
+    this.notFile = new Set();      // paths tried that name no file
+    this.finding = {}; this.findAgain = {};
+    this.chipOpen = null;          // the chip whose picture shows: "row:i" or "tok:id"
+    this.draft.on("change", (_e, cx) => this.findPaths("draft", cx));
+    this.reply.on("change", (_e, cx) => this.findPaths("reply", cx));
     this.other = InputState.new({ placeholder: "Your answer" });
     this.otherFor = null;          // { id, question }: the question whose own answer is being typed
     this.other.on("submit", (_e, cx) => { this.submitOther(); cx.notify(); });
@@ -736,7 +745,7 @@ export default class Margin extends View {
   // NOW: send it to the agent at once; else it waits as a draft, so you
   // can write several and send them together (sendDrafts).
   submitComment(cx, now = false) {
-    const text = this.draft.value().trim(), images = this.attach.draft;
+    const { text, images } = this.boxContent("draft");
     if ((!text && !images.length) || !this.sel) return;
     const sel = this.sel;
     this.sel = null; this.composing = false;
@@ -762,7 +771,7 @@ export default class Margin extends View {
   // On a draft, the box adds to it or edits it, and it stays a draft; NOW
   // (⌃⏎) sends it too. On any other thread the reply goes at once.
   submitReply(cx, now = false) {
-    const text = this.reply.value().trim(), id = this.replyTo, images = this.attach.reply;
+    const { text, images } = this.boxContent("reply"), id = this.replyTo;
     if ((!text && !images.length) || !id) return;
     const at = this.editingAt(id), draft = this.data.comments.find((x) => x.id === id)?.status === "draft";
     this.replyTo = null; this.editMsg = null;
@@ -1351,7 +1360,7 @@ export default class Margin extends View {
     if (!this.replyTo && !this.composing) this.compose();
     const box = this.replyTo ? "reply" : "draft";
     cx.spawn(async (cx) => {
-      for (const p of paths) { const im = await this.keepImage(["attach", p], this.imageDir, "c"); if (im) this.attachTo(box, im); }
+      for (const p of paths) { const im = await this.keepImage(["attach", p], this.imageDir, "c"); if (im) this.attachTo(box, { ...im, name: p.split("/").pop() }); }
       cx.notify();
     });
   }
@@ -1371,17 +1380,111 @@ export default class Margin extends View {
     });
   }
 
-  // Small pictures in a row; REMOVE(i) adds an × to each.
-  thumbs(key, list, t, remove) {
-    return h_flex().flex_wrap().gap(6).children(list.map((im, i) => {
-      const it = this.imageFor(im.path), H = 64;
-      const w = im.w && im.h ? Math.max(24, Math.min(160, Math.round(H * im.w / im.h))) : H;
-      return div().id(`th-${key}-${i}`).relative().w(w).h(H).rounded(4).overflow_hidden().bg(t.surface)
-        .child(it.loading || it.missing ? div() : image(`data/${MOD}/img/${it.file}`).size_full())
-        .when(Boolean(remove), (el) => el.child(div().id(`thx-${key}-${i}`).absolute().top(0).right(0).px(5).rounded(4).bg(t.background)
-          .cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.text_color(t.foreground))
-          .on_click((_e, cx) => { remove(i); cx.notify(); }).child("×")));
-    }));
+  // ------------------------------------------------------------ image chips
+
+  box(name) { return name === "draft" ? this.draft : this.reply; }
+
+  // A path in box NAME's words that names an image file becomes a chip: an
+  // inline token over the path, showing the file's name. The picture is
+  // kept as a pasted one is; sent, it is an attachment and the path leaves
+  // the words (boxContent). A path may hold spaces, so each place it could
+  // start is tried on disk, first to last.
+  findPaths(name, cx) {
+    if (this.finding[name]) { this.findAgain[name] = true; return; }
+    const st = this.box(name), text = st.value(), taken = st.tokens().map((s) => s.range);
+    const spans = imagePathSpans(text).filter((sp) => !taken.some((r) => r.start < sp.end && r.end > sp.starts[0]))
+      .filter((sp) => sp.starts.some((s) => !this.notFile.has(text.slice(s, sp.end))));
+    if (!spans.length) return;
+    this.finding[name] = true;
+    cx.spawn(async (cx) => {
+      try {
+        for (const sp of spans) {
+          for (const s of sp.starts) {
+            const raw = text.slice(s, sp.end);
+            if (this.notFile.has(raw)) continue;
+            const r = await exec("sh", ["-c", SH_FILE, "sh", raw.replace(/\\ /g, " ")]).catch(() => null);
+            const path = r?.code === 0 ? r.stdout : "";
+            if (!path) { this.notFile.add(raw); continue; }
+            const im = await this.keepImage(["attach", path], this.imageDir, "c");
+            if (!im) break;
+            // The person may have typed on: find the path where it is now.
+            const now = st.value(), at = now.slice(s, s + raw.length) === raw ? s : now.indexOf(raw);
+            if (at < 0 || st.tokens().some((x) => x.range.start < at + raw.length && x.range.end > at)) break;
+            const id = `img${this.chipImages.size + 1}-${Date.now() % 100000}`, label = path.split("/").pop();
+            this.chipImages.set(id, { ...im, name: label, src: path });
+            st.replace_range_with_token({ start: at, end: at + raw.length }, { id, text: raw, label });
+            break;
+          }
+        }
+      } finally { this.finding[name] = false; }
+      cx.notify();
+      if (this.findAgain[name]) { this.findAgain[name] = false; this.findPaths(name, cx); }
+    });
+  }
+
+  // What box NAME sends: its words without the chips' paths, and its
+  // pictures (pasted or dropped, then the chips'), each once.
+  boxContent(name) {
+    const c = this.box(name).content();
+    const chips = c.tokens.filter((x) => this.chipImages.has(x.token.id));
+    const images = [];
+    for (const im of [...this.attach[name], ...chips.map((x) => this.chipImages.get(x.token.id))]) {
+      if (!images.some((y) => y.path === im.path)) images.push(im);
+    }
+    return { text: cutRanges(c.text, chips.map((x) => x.range)), images };
+  }
+
+  // A picture's chip: a small preview and its name. ON: its picture shows.
+  chipFace(im, t, h, on) {
+    const it = this.imageFor(im.path), s = Math.max(12, h - 6);
+    return h_flex().h(h).px(5).gap(5).items_center().rounded(5).border_1().border_color(on ? t.accent : t.raised ?? t.surface).bg(t.surface)
+      .child(div().flex_none().w(im.w && im.h ? Math.round(Math.min(2 * s, Math.max(s / 2, s * im.w / im.h))) : s).h(s).rounded(2).overflow_hidden().bg(t.background)
+        .child(it.loading || it.missing ? div() : image(`data/${MOD}/img/${it.file}`).size_full()))
+      .child(div().max_w(190).truncate().text_size(12).text_color(on ? t.foreground : t.muted).child(im.name ?? "Pasted image"));
+  }
+
+  // The picture of an open chip, as wide as the card allows; a click closes
+  // it, Open shows it in the system's viewer.
+  preview(key, im, t) {
+    const it = this.imageFor(im.path), W = GUTTER - 24;
+    const w = im.w ? Math.min(W, im.w) : W, h = im.w && im.h ? Math.round(w * im.h / im.w) : 160;
+    return v_flex().gap(4)
+      .child(div().id(`pv-${key}`).w(w).h(h).rounded(6).overflow_hidden().bg(t.surface).cursor_pointer()
+        .on_click((_e, cx) => { this.chipOpen = null; cx.notify(); })
+        .child(it.loading || it.missing ? div() : image(`data/${MOD}/img/${it.file}`).size_full()))
+      .child(h_flex().gap(12).text_size(12)
+        .child(div().id(`pvo-${key}`).cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
+          .on_click(() => { exec("open", [im.src ?? it.abs ?? im.path]).catch(() => {}); }).child("Open"))
+        .child(div().id(`pvc-${key}`).cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => { this.chipOpen = null; cx.notify(); }).child("Close")));
+  }
+
+  // Pictures as chips in a row (KEY names the row); a click on one shows its
+  // picture below, again hides it. REMOVE(i) adds an × to each.
+  chips(key, list, t, remove) {
+    const open = list.findIndex((_im, i) => this.chipOpen === `${key}:${i}`);
+    return v_flex().gap(6)
+      .child(h_flex().flex_wrap().gap(6).children(list.map((im, i) => {
+        const on = i === open;
+        return h_flex().id(`ch-${key}-${i}`).cursor_pointer()
+          .on_click((_e, cx) => { this.chipOpen = on ? null : `${key}:${i}`; cx.notify(); })
+          .child(this.chipFace(im, t, 26, on)
+            .when(Boolean(remove), (el) => el.child(div().id(`chx-${key}-${i}`).px(2).text_size(13).text_color(t.dim).hover((s) => s.text_color(t.foreground))
+              .on_click((_e, cx) => { cx.stop_propagation(); remove(i); if (on) this.chipOpen = null; cx.notify(); }).child("×"))));
+      })))
+      .when(open >= 0, (el) => el.child(this.preview(`${key}-${open}`, list[open], t)));
+  }
+
+  // Box NAME's textarea, its path chips drawn as chips, and the picture of
+  // the one opened.
+  boxArea(name, t) {
+    const st = this.box(name);
+    const open = st.tokens().find((x) => this.chipOpen === `tok:${x.token.id}` && this.chipImages.has(x.token.id));
+    return v_flex().gap(6)
+      .child(Textarea.new(st).w_full().px(8).py(6).rounded(6).bg(t.surface).text_size(14).text_color(tintsOf(t).text)
+        .token((tk) => { const im = this.chipImages.get(tk.token.id); return im ? this.chipFace(im, t, Math.max(18, tk.line_height - 2), this.chipOpen === `tok:${tk.token.id}` || tk.selected) : null; })
+        .on_token_click((e, cx) => { const k = `tok:${e.token.id}`; this.chipOpen = this.chipOpen === k ? null : k; cx.notify(); }))
+      .when(Boolean(open), (el) => el.child(this.preview(`tok-${open?.token.id}`, this.chipImages.get(open?.token.id), t)));
   }
 
   // A point on an image is a selection of the whole image plus where, as
@@ -2087,8 +2190,8 @@ export default class Margin extends View {
   composer(t) {
     return v_flex().id("composer").gap(6)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .when(this.attach.draft.length > 0, (el) => el.child(this.thumbs("draft", this.attach.draft, t, (i) => this.attach.draft.splice(i, 1))))
-      .child(Textarea.new(this.draft).w_full().px(8).py(6).rounded(6).bg(t.surface).text_size(14).text_color(tintsOf(t).text))
+      .when(this.attach.draft.length > 0, (el) => el.child(this.chips("draft", this.attach.draft, t, (i) => this.attach.draft.splice(i, 1))))
+      .child(this.boxArea("draft", t))
       .child(h_flex().gap(12).text_size(13).child(div().flex_1())
         .child(div().id("c-draft").cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
           .on_click((_e, cx) => this.submitComment(cx)).child("Add"))
@@ -2211,7 +2314,7 @@ export default class Margin extends View {
         .child(!fromAgent(m) ? typed(m, i) : m.text.length <= LONG_ANSWER ? selectable(`msg-${c.id}-${i}`, m.text)
           : div().id(`full-${c.id}-${i}`).flex_none().on_size_change((size, _cx) => { this.full[`${c.id}-${i}`] = size.height / herdrZoom(); })
             .child(selectable(`msg-${c.id}-${i}`, m.text))))
-      .when(Boolean(m.images?.length), (el) => el.child(div().pt(4).child(this.thumbs(`${c.id}-${i}`, m.images, t))))
+      .when(Boolean(m.images?.length), (el) => el.child(div().pt(4).child(this.chips(`${c.id}-${i}`, m.images, t))))
       .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
       .when(Boolean(m.edits), (el) => el.child(div().id(`chg-${c.id}-${i}`).pt(3).text_size(12).text_color(t.dim)
         .when(Boolean(c.follow), (d) => d.cursor_pointer().hover((s) => s.text_color(t.foreground))
@@ -2230,8 +2333,8 @@ export default class Margin extends View {
         .child(div().flex_1().min_w(0).whitespace_normal().child(footer.text))
         .when(Boolean(footer.action), (r) => r.child(link(`act-${c.id}`, footer.action?.[0], (cx) => footer.action[1](cx), tintsOf(t).text)))))
       .when(replying, (el) => el.child(v_flex().pt(8).gap(6)
-        .when(this.attach.reply.length > 0, (r) => r.child(this.thumbs("reply", this.attach.reply, t, (i) => this.attach.reply.splice(i, 1))))
-        .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.surface).text_size(14).text_color(tintsOf(t).text))
+        .when(this.attach.reply.length > 0, (r) => r.child(this.chips("reply", this.attach.reply, t, (i) => this.attach.reply.splice(i, 1))))
+        .child(this.boxArea("reply", t))
         .child(h_flex().gap(12).text_size(13)
           .when(quoted, (r) => r.child(link(`r-quote-${c.id}`, "Quote selection", () => this.insertQuote())))
           .child(div().flex_1())

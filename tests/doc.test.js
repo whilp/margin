@@ -1,6 +1,6 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows, readline, linkedText, asTyped, quoteOf, quoteParts } from "../mods/margin/doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows, readline, linkedText, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
@@ -103,6 +103,17 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 }
 // your words with a web address: shown as typed, the address a link
 {
+  {
+    const shot = "look: /Users/me/Downloads/CleanShot 2026-12-08 at 14.13.31.png";
+    eq("image paths: a name with spaces starts at its /", imagePathSpans(shot), [{ end: shot.length, starts: [6] }]);
+    eq("image paths: each ending, its own starts", imagePathSpans("a /x/y.png, ~/b c.JPG. /no"), [{ end: 10, starts: [2] }, { end: 21, starts: [12] }]);
+    eq("image paths: a word's slash is no start", imagePathSpans("none.png x/y.png"), []);
+    eq("image paths: a later path can start inside a wrong guess", imagePathSpans("in /tmp then /a.gif")[0].starts, [3, 13]);
+    eq("images keep their own name", askOf({ doc: "d", id: "c1", line: 1, text: "x", quote: "q", images: [{ path: "/p/c-1.png", w: 2, h: 1, name: "Shot.png", src: "/d/Shot.png" }, { path: "/p/c-2.png" }] }).images,
+      [{ path: "/p/c-1.png", w: 2, h: 1, name: "Shot.png" }, { path: "/p/c-2.png" }]);
+    eq("cut: the path goes, the space it leaves too", cutRanges("see  /a.png  here", [{ start: 5, end: 11 }]), "see here");
+    eq("cut: blank lines left at the end go", cutRanges("test --\n\n/a.png", [{ start: 9, end: 15 }]), "test --");
+  }
   eq("linked: no address stays plain", linkedText("just *words*"), null);
   eq("typed: no address is still escaped, line breaks kept", asTyped("a *b*\nc"), "a \\*b\\*\\\nc");
   eq("quote: each line quoted, a blank line for the reply", quoteOf(" one\n\ntwo \n"), "> one\n>\n> two\n\n");

@@ -85,6 +85,14 @@ Images: a block that is only an image (`![alt](path)`) is drawn and takes
 point comments; Claude gets the image's path, size and the point as
 percentages, and looks at it with its Read tool.
 
+Pictures in a comment: paste one (⌘V) or drop a file on the box, or type or
+paste the path of an image file (`~/Downloads/CleanShot ….png`; spaces and
+`\ ` are fine). Once Margin finds the file, the path turns into a chip
+with the file's name and a small preview. Sent, each chip is an attachment
+and its path leaves the words. Click a chip, in the box or in a sent
+message, to show the picture below it; click again or Close to hide it,
+Open to see it in the system's viewer.
+
 ## The terminal below
 
 The pane is a chat with Claude in the style of Claude Code: its answers with

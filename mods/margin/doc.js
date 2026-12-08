@@ -339,3 +339,32 @@ export function readline(k, text, start, end) {
   }
   return null;
 }
+
+// Where TEXT may name a local image file by its path: [{end, starts}], one
+// per image file ending (.png .jpg .jpeg .gif .webp), with every place a
+// path to it could start (a / or ~/ after a space, a quote or a bracket, or
+// at the start), first to last. A path may hold spaces (a screenshot's name
+// does) or backslash-escaped ones (a terminal drop), so only the disk can
+// say which start is the file: the caller tries them in order.
+const IMAGE_END = /\.(?:png|jpe?g|gif|webp)(?=$|[\s)\]"'`>,;:!?]|\.(?:\s|$))/gi;
+export function imagePathSpans(text) {
+  const out = [];
+  let from = 0;
+  for (const m of text.matchAll(IMAGE_END)) {
+    const end = m.index + m[0].length, starts = [];
+    for (let i = from; i < m.index; i++) {
+      if ((text[i] === "/" || text.startsWith("~/", i)) && (i === 0 || /[\s("'`<[]/.test(text[i - 1]))) starts.push(i);
+    }
+    if (starts.length) out.push({ end, starts });
+    from = end;
+  }
+  return out;
+}
+
+// TEXT with the RANGES ({start, end}) cut out, and the space they leave
+// tidied: no doubled spaces, at most one blank line, no space at the ends.
+export function cutRanges(text, ranges) {
+  let s = text;
+  for (const r of [...ranges].sort((a, b) => b.start - a.start)) s = s.slice(0, r.start) + s.slice(r.end);
+  return s.replace(/[ \t]+\n/g, "\n").replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+}

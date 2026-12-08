@@ -39,8 +39,9 @@ A comment:
   handle. A `you` message with `picked: true` is the person's answer to
   the agent's question during that turn (the driver writes it; the
   answer, or `•••` for a secret one). A `you` message may have `images`:
-  `[{path, w, h}]`, pictures the person pasted or dropped with it (absolute
-  paths, kept in `.<doc>.margin/images/` beside the document). `who: "claude"` is an older name for
+  `[{path, w, h, name?}]`, pictures the person pasted, dropped or named by
+  path with it (absolute paths, kept in `.<doc>.margin/images/` beside the
+  document; `name` is the file's own name, none for a pasted one). `who: "claude"` is an older name for
   `agent`; read it, never write it.
 - `status`, one of:
   - `draft`: the person wrote it but has not sent it. The driver ignores it;
@@ -102,7 +103,7 @@ The comment as data, never worded for one agent (`protocol.js` `askOf`):
 `{kind: comment | reply, doc, id, line, text, quote?, image?, images?}`. `doc` is
 the file name, `line` the passage's first line, `quote` the passage (not on
 a reply), `image` `{path, w, h, point?}` (the image in the document the
-comment is on), `images` `[{path, w, h}]` (pictures the person attached). Text and quote are whole, newlines
+comment is on), `images` `[{path, w, h, name?}]` (pictures the person attached). Text and quote are whole, newlines
 and all; only the backend's wording shortens anything.
 
 ## The channel

@@ -45,7 +45,9 @@ const yours = (text, now, images) => {
   if (images?.length) m.images = images.map(imageOf);
   return m;
 };
-const imageOf = ({ path, w, h }) => (w ? { path, w, h } : { path });
+// A picture as the threads file keeps it: where its copy is, its size, and
+// the name it had (a pasted one has none).
+const imageOf = ({ path, w, h, name }) => ({ path, ...(w ? { w, h } : {}), ...(name ? { name } : {}) });
 
 // A new thread on SEL ({quote, start, end, point?}); ASK(c) makes its ask. Returns its id.
 // With ASK null, the thread is a draft: it waits, unsent, for sendDrafts.
