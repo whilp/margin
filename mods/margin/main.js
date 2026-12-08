@@ -121,6 +121,16 @@ const HELP = [
 
 // ---------------------------------------------------------------- view
 
+// One plain text block as a retained view: its render runs only when its
+// own inputs change (Margin.redraw compares a signature per block), so a
+// hover or a gutter change no longer rebuilds every block in JavaScript.
+// Herdr still lays out every block each frame; this saves only the script.
+class BlockView extends View {
+  init(props) { this.owner = props.owner; this.i = props.i; }
+  update(props) { this.i = props.i; }
+  render(_cx) { return this.owner.blockRow(this.i); }
+}
+
 export default class Margin extends View {
   init(_props, cx) {
     this.file = props()?.file ?? null;
@@ -153,6 +163,8 @@ export default class Margin extends View {
     this.picks = {};               // question request id -> { question: label | [labels] }
     this.multiDone = {};           // question request id -> multi-choice questions finished
     this.handle = cx.focus_handle();
+    this.acx = cx;                 // notifies this view from a block's own handlers too
+    this.ents = []; this.sigs = [];
     this.draft = TextareaState.new({ placeholder: "Comment…" });
     this.draft.set_auto_grow(1, 8);
     this.draft.on("submit", (e, cx) => { if (!e.shift) this.submitComment(cx); });
@@ -166,7 +178,7 @@ export default class Margin extends View {
     this.reply.on("paste_other", (_e, cx) => this.pasteImage("reply", cx));
     this.other = InputState.new({ placeholder: "Your answer" });
     this.otherFor = null;          // { id, question }: the question whose own answer is being typed
-    this.other.on("submit", (_e, cx) => { this.submitOther(); cx.notify(); });
+    this.other.on("submit", (_e, cx) => { this.submitOther(); this.redraw(cx); });
     for (const [name, field] of [["draft", this.draft], ["reply", this.reply], ["find", this.find], ["other", this.other]]) {
       field.on("focus", () => this.typing.add(name));
       field.on("blur", () => this.typing.delete(name));
@@ -183,7 +195,7 @@ export default class Margin extends View {
     this.watch(cx);
     this.watchDriver(cx);
     cx.timer.every(600, (cx) => this.tick(cx));
-    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); this.command(c, cx); cx.notify(); } });
+    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); this.command(c, cx); this.redraw(cx); } });
   }
 
   // ------------------------------------------------------------ files
@@ -194,7 +206,7 @@ export default class Margin extends View {
       try { this.folds = new Set(JSON.parse(folds ?? "{}")[this.file] ?? []); } catch { this.folds = new Set(); }
       this.setSource(src, cx);
       this.readThreads(raw);
-      cx.notify();
+      this.redraw(cx);
     });
   }
 
@@ -214,6 +226,8 @@ export default class Margin extends View {
     const prev = this.src;
     this.src = src;
     this.blocks = splitBlocks(src);
+    if (cx?.new) for (let i = this.ents.length; i < this.blocks.length; i++) this.ents.push(cx.new(BlockView, { owner: this, i }));
+    this.sigs = [];
     // Each table gets its own sideways scroll; handles are made here, not in render.
     this.tscroll ??= [];
     let tables = 0;
@@ -255,7 +269,7 @@ export default class Margin extends View {
         const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]).catch(() => [this.src, this.sideRaw]);
         this.setSource(src, cx);
         if (raw !== this.sideRaw) this.readThreads(raw);
-        cx.notify();
+        this.redraw(cx);
       }
     });
   }
@@ -276,7 +290,7 @@ export default class Margin extends View {
           const fresh = this.perms().some((p) => !this.seenAt[p.id]);
           for (const p of this.perms()) this.seenAt[p.id] ??= Date.now();
           if (fresh) this.showAsking();
-          cx.notify();
+          this.redraw(cx);
         }
         if (!await next) await new Promise((r) => cx.timer.after(1500, r));
       }
@@ -374,7 +388,7 @@ export default class Margin extends View {
           ...(mode ? ["--mode", mode] : []), ...(backend ? ["--backend", backend] : []), ...allow, ...(extra.length ? ["--", ...extra] : [])];
         run("pane.split", { pane: me.pane, direction: "down", argv });
       } finally {
-        this.starting = false; cx.notify();
+        this.starting = false; this.redraw(cx);
       }
     });
   }
@@ -502,7 +516,7 @@ export default class Margin extends View {
   // Runs every 600 ms: pairs the pane and keeps the terminal tucked away at
   // first. Sending is the driver's job: it reads the queue from the threads file.
   tick(cx) {
-    if (this.imagesChanged) { this.imagesChanged = false; cx.notify(); }
+    if (this.imagesChanged) { this.imagesChanged = false; this.redraw(cx); }
     const me = this.self();
     if (!me) return;
     this.nameTab(me);
@@ -528,9 +542,9 @@ export default class Margin extends View {
     const seen = this.open && this.data.comments.find((c) => c.id === this.open);
     if (unread(seen) && !this.folded(seen) && !this.marking) {
       this.marking = true;
-      cx.spawn(async (cx) => { await this.mutate((d) => markSeen(d, seen.id), cx); this.marking = false; cx.notify(); });
+      cx.spawn(async (cx) => { await this.mutate((d) => markSeen(d, seen.id), cx); this.marking = false; this.redraw(cx); });
     }
-    if (this.persistAnchors) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}, cx); cx.notify(); }); }
+    if (this.persistAnchors) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}, cx); this.redraw(cx); }); }
   }
 
   // The tab goes by the document's name, not the agent's (Herdr names an
@@ -557,14 +571,14 @@ export default class Margin extends View {
       if (!r || r.code === 0 || this.drv?.pid !== pid) return;
       this.deadPid = pid;
       this.drv = null;
-      if (!cl) { this.ownPane = null; cx.notify(); return; }
+      if (!cl) { this.ownPane = null; this.redraw(cx); return; }
       run("pane.close", { pane: cl.pane });
       this.ownPane = null;
       if (Date.now() - (this.restartedAt ?? 0) > 30000) {
         this.restartedAt = Date.now();
         cx.timer.after(800, (cx) => this.startAgent(cx));
       } else this.banner = `${this.agentName()}'s terminal keeps stopping; press t to start it again.`;
-      cx.notify();
+      this.redraw(cx);
     });
   }
 
@@ -592,7 +606,7 @@ export default class Margin extends View {
     this.replyTo = null;
     this.composing = true;
     this.draft.focus();
-    cx.notify();
+    this.redraw(cx);
   }
 
   submitComment(cx) {
@@ -611,9 +625,9 @@ export default class Margin extends View {
       else if (!this.sel && !this.replyTo) {   // not saved: the words come back
         this.sel = sel; this.composing = true; this.draft.set_value(text); this.attach.draft = images; this.draft.focus();
       }
-      cx.notify();
+      this.redraw(cx);
     });
-    cx.notify();
+    this.redraw(cx);
   }
 
   submitReply(cx) {
@@ -631,13 +645,13 @@ export default class Margin extends View {
       if (!(ok && kept) && this.data.comments.some((x) => x.id === id)) {
         this.replyTo = id; this.reply.set_value(text); this.attach.reply = images;   // give the words back
       }
-      cx.notify();
+      this.redraw(cx);
     });
   }
 
   // Puts an interrupted or failed message back in the queue.
   resend(id, cx) {
-    cx.spawn(async (cx) => { await this.mutate((d) => resend(d, id), cx); cx.notify(); });
+    cx.spawn(async (cx) => { await this.mutate((d) => resend(d, id), cx); this.redraw(cx); });
   }
 
   startReply(id) {
@@ -654,16 +668,16 @@ export default class Margin extends View {
     cx.spawn(async (cx) => {
       let stop = null;
       if (await this.mutate((d) => { stop = setResolved(d, id, resolved); }, cx) && stop) this.tell({ type: "interrupt", turn: stop });
-      cx.notify();
+      this.redraw(cx);
     });
   }
 
   cancel(cx) {
-    if (this.hints) { this.hints = null; cx.notify(); return true; }
+    if (this.hints) { this.hints = null; this.redraw(cx); return true; }
     if (this.finding) { this.endFind(false, cx); return true; }
-    if (this.help) { this.help = false; cx.notify(); return true; }
-    if (this.otherFor) { this.otherFor = null; this.other.set_value(""); this.handle.focus(); cx.notify(); return true; }
-    if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.draft.set_value(""); this.reply.set_value(""); this.attach = { draft: [], reply: [] }; this.handle.focus(); cx.notify(); return true; }
+    if (this.help) { this.help = false; this.redraw(cx); return true; }
+    if (this.otherFor) { this.otherFor = null; this.other.set_value(""); this.handle.focus(); this.redraw(cx); return true; }
+    if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.draft.set_value(""); this.reply.set_value(""); this.attach = { draft: [], reply: [] }; this.handle.focus(); this.redraw(cx); return true; }
     return false;
   }
 
@@ -675,7 +689,7 @@ export default class Margin extends View {
       const t = theme();
       this.editor = EditorState.new({ language: "markdown", value: this.src, line_numbers: false, folding: false, soft_wrap: true,
         syntax: { ...tintsOf(t).syntax, comment: t.dim } });
-      this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.base; this.editedAt = Date.now(); cx.notify(); });
+      this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.base; this.editedAt = Date.now(); this.redraw(cx); });
       this.editor.on("paste_other", (_e, cx) => this.pasteIntoDoc(["paste"], cx));
       this.base = this.src;   // what the editor started from: saves expect the file to still say this
       this.editing = true;
@@ -687,13 +701,13 @@ export default class Margin extends View {
     } else {
       this.save(cx, () => { this.editor?.release(); this.editor = null; this.editing = false; this.handle.focus(); });
     }
-    cx.notify();
+    this.redraw(cx);
   }
 
   save(cx, then) {
     if (!this.editor) { then?.(); return; }
     const text = this.editor.value(), was = this.base;
-    if (text === was) { this.dirty = false; then?.(); cx.notify(); return; }
+    if (text === was) { this.dirty = false; then?.(); this.redraw(cx); return; }
     if (this.saving) { cx.timer.after(150, (cx) => this.save(cx, then)); return; }
     this.saving = true;
     cx.spawn(async (cx) => {
@@ -709,7 +723,7 @@ export default class Margin extends View {
         this.banner = "The file changed on disk while you were editing.";
       }
       this.saving = false;
-      cx.notify();
+      this.redraw(cx);
     });
   }
 
@@ -719,7 +733,7 @@ export default class Margin extends View {
       this.dirty = false; this.banner = null; this.conflict = false;
       this.src = null; this.setSource(src, cx);
       this.base = this.src; this.editor?.set_value(this.src ?? ""); this.editor?.focus();
-      cx.notify();
+      this.redraw(cx);
     });
   }
 
@@ -741,18 +755,18 @@ export default class Margin extends View {
     if (k === "ctrl-e" || k === "cmd-e") { this.edit(!this.editing, cx); return cx.stop_propagation(); }
     if (k === "ctrl-s" || k === "cmd-s") { this.save(cx); return cx.stop_propagation(); }
     if (this.editing || this.fieldOpen() || !this.blocks.length) return;
-    if (this.sel?.point && this.nudge(k)) { this.kb = true; cx.stop_propagation(); return cx.notify(); }
+    if (this.sel?.point && this.nudge(k)) { this.kb = true; cx.stop_propagation(); return this.redraw(cx); }
     if (this.zPending) {
       this.zPending = false;
       if (k !== "escape" && FOLD_KEYS[k]) { this.kb = true; FOLD_KEYS[k](this); }
-      cx.stop_propagation(); return cx.notify();
+      cx.stop_propagation(); return this.redraw(cx);
     }
     const act = KEYS[k];
     if (!act) return;
     this.kb = true;
     act(this, cx);
     cx.stop_propagation();
-    cx.notify();
+    this.redraw(cx);
   }
 
   // ------------------------------------------------------------ keyboard
@@ -931,7 +945,7 @@ export default class Margin extends View {
       else this.hints = null;
     } else this.hints = null;
     this.kb = true;
-    cx.notify();
+    this.redraw(cx);
   }
 
   word(dir) {
@@ -1028,7 +1042,7 @@ export default class Margin extends View {
 
   // The clipboard held something that isn't text: attach it to BOX.
   pasteImage(box, cx) {
-    cx.spawn(async (cx) => { const im = await this.keepImage(["paste"], this.imageDir, "c"); if (im) this.attachTo(box, im); cx.notify(); });
+    cx.spawn(async (cx) => { const im = await this.keepImage(["paste"], this.imageDir, "c"); if (im) this.attachTo(box, im); this.redraw(cx); });
   }
 
   // The same picture twice (files are named by content) is attached once.
@@ -1041,7 +1055,7 @@ export default class Margin extends View {
     cx.spawn(async (cx) => {
       const im = await this.keepImage(["paste"], this.imageDir, "c");
       if (im) { if (!this.composing) this.compose(); this.attachTo("draft", im); }
-      cx.notify();
+      this.redraw(cx);
     });
   }
 
@@ -1053,7 +1067,7 @@ export default class Margin extends View {
     const box = this.replyTo ? "reply" : "draft";
     cx.spawn(async (cx) => {
       for (const p of paths) { const im = await this.keepImage(["attach", p], this.imageDir, "c"); if (im) this.attachTo(box, im); }
-      cx.notify();
+      this.redraw(cx);
     });
   }
 
@@ -1068,7 +1082,7 @@ export default class Margin extends View {
         if (im) links.push(`![](assets/${encodeURI(im.path.split("/").pop())})`);
       }
       if (links.length && this.editor) { const r = this.editor.selected_range(); this.editor.replace(ownParagraph(this.editor.value(), r.start, r.end, links.join("\n\n"))); this.editor.focus(); }
-      cx.notify();
+      this.redraw(cx);
     });
   }
 
@@ -1081,7 +1095,7 @@ export default class Margin extends View {
         .child(it.loading || it.missing ? div() : image(`data/${MOD}/img/${it.file}`).size_full())
         .when(Boolean(remove), (el) => el.child(div().id(`thx-${key}-${i}`).absolute().top(0).right(0).px(5).rounded(4).bg(t.background)
           .cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.text_color(t.foreground))
-          .on_click((_e, cx) => { remove(i); cx.notify(); }).child("×")));
+          .on_click((_e, cx) => { remove(i); this.redraw(cx); }).child("×")));
     }));
   }
 
@@ -1111,13 +1125,13 @@ export default class Margin extends View {
     const live = this.data.comments.filter((c) => c.point && (this.showResolved || c.status !== "resolved") && c.start >= b.start && c.start <= b.end);
     const pin = (key, p, n, hot, color) => div().absolute().left(p.x * w - 11).top(p.y * h - 11).size(22).rounded(11)
       .flex().items_center().justify_center().text_size(12).text_color("#0a0a0a").bg(color).border_2().border_color(hot ? "#fafafa" : "#0a0a0a")
-      .id(`pin-${key}`).cursor_pointer().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); if (key !== "new") { this.open = key; this.hover = key; cx.notify(); } })
+      .id(`pin-${key}`).cursor_pointer().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); if (key !== "new") { this.open = key; this.hover = key; this.redraw(cx); } })
       .child(n);
     const box = div().id(`img-${i}`).relative().w(w).h(h).rounded(6).overflow_hidden().cursor_crosshair()
       .bg(t.surface).on_mouse_down("left", (e, cx) => {
         const p = e.local_position; if (!p) return;
         cx.stop_propagation();
-        this.pointAt(i, p.x / w, p.y / h); this.compose(); cx.notify();
+        this.pointAt(i, p.x / w, p.y / h); this.compose(); this.redraw(cx);
       });
     const body = it.remote ? div().p(12).text_size(13).text_color(t.dim).child(`Remote image: ${img.src}`)
       : it.missing ? div().p(12).text_size(13).text_color(t.dim).child(`Can’t show ${img.src}`)
@@ -1165,19 +1179,19 @@ export default class Margin extends View {
 
   findFrom(from, dir, cx) {
     const q = this.findQ, src = this.src ?? "";
-    if (!q) { cx?.notify(); return; }
+    if (!q) { cx && this.redraw(cx); return; }
     const lower = src.toLowerCase(), needle = q.toLowerCase();
     let at = dir > 0 ? lower.indexOf(needle, from) : lower.lastIndexOf(needle, Math.max(0, from));
     if (at < 0) at = dir > 0 ? lower.indexOf(needle) : lower.lastIndexOf(needle);
     this.findMiss = at < 0;
     if (at >= 0) this.setSel(at, at + q.length);
-    cx?.notify();
+    cx && this.redraw(cx);
   }
 
   endFind(keep, cx) {
     this.finding = false; this.find.blur(); this.handle.focus();
     if (!keep) { this.sel = null; }
-    cx.notify();
+    this.redraw(cx);
   }
 
   async openPicked(cx) {
@@ -1190,6 +1204,55 @@ export default class Margin extends View {
   }
 
   // ------------------------------------------------------------ render
+
+  // Redraws this view, and first each block view whose inputs changed.
+  redraw(_cx) {
+    const acx = this.acx;
+    // While editing no block is drawn, and a view left out keeps nothing.
+    if (this.editing) this.sigs = [];
+    else if (this.src !== null) {
+      const ctx = this.rowCtx();
+      for (let i = 0; i < this.blocks.length && i < this.ents.length; i++) {
+        // A view left out of a frame keeps nothing, so it redraws when it comes back.
+        if (!this.cached(i, ctx)) { this.sigs[i] = undefined; continue; }
+        const sig = this.sigOf(i, ctx);
+        // A view that has never been drawn ignores notify: new props rebuild it.
+        if (sig !== this.sigs[i]) { const fresh = this.sigs[i] === undefined; this.sigs[i] = sig; if (fresh) this.ents[i].set_props({ owner: this, i }); else acx.notify(this.ents[i]); }
+      }
+    }
+    acx.notify();
+  }
+
+  // What every block's row reads, worked out once per frame.
+  rowCtx() {
+    const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
+    const tinted = live.filter((c) => c.id === this.hover || c.id === this.replyTo || !this.folded(c));
+    const { keys, by } = this.foldInfo();
+    return { t: theme(), zoom: Number(settings()?.zoom ?? 1) || 1, live, tinted, keys, by };
+  }
+
+  // Blocks drawn by a BlockView: plain text, not folded, no jump labels.
+  cached(i, ctx) {
+    const b = this.blocks[i];
+    return Boolean(this.ents[i]) && !this.hints && ctx.by[i] < 0 && !b.table && !imageOf(b.text);
+  }
+
+  sigOf(i, ctx) {
+    const b = this.blocks[i];
+    let s = `${b.start}|${b.text.length}|${ctx.t.background}${ctx.t.accent}|${this.kb && i === this.cursor}|${this.hoverHead === i}|${this.hoverChanged}|`;
+    if (ctx.keys[i]) s += `${this.folds.has(ctx.keys[i])}:${Math.round(this.bh[i] ?? 40)}|`;
+    for (const c of ctx.tinted) if (!c.detached && c.start < b.end && c.end > b.start) s += `${c.id}:${c.start}:${c.end}:${c.id === this.hover || c.id === this.replyTo}|`;
+    if (this.sel && this.sel.start < b.end && this.sel.end > b.start) s += `sel:${this.sel.start}:${this.sel.end}`;
+    return s;
+  }
+
+  // Block I's whole row, for its BlockView.
+  blockRow(i) {
+    const ctx = this.rowCtx();
+    this.sigs[i] = this.sigOf(i, ctx);
+    return this.docRow(i, this.textBlock(this.blocks[i], i, ctx), ctx);
+  }
+
 
   render(cx) {
     const t = theme();
@@ -1257,7 +1320,7 @@ export default class Margin extends View {
     const state = this.agentState(t);
     const resolved = this.data.comments.filter((c) => c.status === "resolved").length;
     const btn = (id, label, on) => div().id(id).px(8).py(3).rounded(5).cursor_pointer().text_color(t.dim)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { on(cx); this.redraw(cx); }).child(label);
     return h_flex().h(34).flex_none().px(20).gap(6).items_center().text_size(13)
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.name + (this.dirty ? " ·" : "")))
       .child(h_flex().id("agent-state").gap(7).items_center().px(8).py(3).rounded(5).cursor_pointer()
@@ -1310,7 +1373,7 @@ export default class Margin extends View {
       // Quiet buttons: words, with a soft fill only on the one to press (or the one picked).
       .when(strong, (el) => el.bg(t.raised)).text_color(strong ? tintsOf(t).text : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { on(); cx.notify(); })
+      .on_click((_e, cx) => { on(); this.redraw(cx); })
       .child(div().child(label)).when(Boolean(key) && i === 0, (el) => el.child(div().text_size(12).text_color(t.dim).font_family(mono()).child(key)));
     const got = this.picks[p.id] ?? {}, open = this.openQuestion(p);
     const question = (q, qi) => v_flex().gap(6)
@@ -1373,7 +1436,7 @@ export default class Margin extends View {
     const measured = all.every((row, r) => row.every((_, j) => this.tw[key(r, j)] !== undefined));
     const probe = measured ? null : v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).children(all.flatMap((row, r) => row.map((c, j) =>
       h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1))
-        .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
+        .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; this.redraw(cx); } })
         .child(plain(c.text) || " "))));
     const avail = Math.min(MEASURE, this.docW ? this.docW - 56 - GUTTER - 36 : MEASURE);
     const sum = (a) => a.reduce((x, y) => x + y, 0);
@@ -1446,7 +1509,7 @@ export default class Margin extends View {
         .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.background}00`, t.background)).absolute().top(0).left(0).size_full());
       body = h_flex().w(avail).items_start().child(part(0, 1))
         .child(div().relative().flex_1().min_w(0)
-          .child(div().id(`tbl-${i}`).w_full().overflow_x_scroll().track_scroll(sh).on_scroll_wheel((_e, cx) => cx.notify()).child(part(1, n)))
+          .child(div().id(`tbl-${i}`).w_full().overflow_x_scroll().track_scroll(sh).on_scroll_wheel((_e, cx) => this.redraw(cx)).child(part(1, n)))
           .when(x > 0, (el) => el.child(fade("left")))
           .when(more, (el) => el.child(fade("right"))));
     }
@@ -1460,7 +1523,7 @@ export default class Margin extends View {
       .when(this.editing && Boolean(this.conflict), (el) => el
         .child(div().id("discard").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.discardEdits(cx)).child("Take theirs"))
         .child(div().id("keep").cursor_pointer().text_color(t.accent).on_click((_e, cx) => { this.base = this.src; this.conflict = false; this.banner = null; this.editor?.focus(); this.save(cx); }).child("Keep mine")))
-      .child(div().id("dismiss").cursor_pointer().text_color(t.dim).on_click((_e, cx) => { this.banner = null; cx.notify(); }).child("×"));
+      .child(div().id("dismiss").cursor_pointer().text_color(t.dim).on_click((_e, cx) => { this.banner = null; this.redraw(cx); }).child("×"));
   }
 
   editorView(t) {
@@ -1472,49 +1535,72 @@ export default class Margin extends View {
         .child(div().w(GUTTER).flex_none()));
   }
 
+  // A plain text block: its Markdown, the tints on it, the selection.
+  textBlock(b, i, ctx) {
+    let text = TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
+      .on_selection_change((s, cx) => this.select(b, s, cx));
+    // Only the threads you're reading tint their passage (open, or under
+    // the mouse): settled ones leave the text plain.
+    for (const c of this.hints ? [] : ctx.tinted) {
+      if (c.detached) continue;
+      const s = Math.max(c.start, b.start), e = Math.min(c.end, b.end);
+      if (e > s) text = text.highlight_range(s - b.start, e - b.start, c.id === this.hover || c.id === this.replyTo ? tintsOf(ctx.t).markHot : tintsOf(ctx.t).mark);
+    }
+    // What the agent changed shows only while you point at "Changed N
+    // passages": a big edit would otherwise light up the whole document.
+    for (const c of ctx.live) {
+      if (c.id !== this.hoverChanged || !c.follow) continue;
+      for (const f of c.follow) {
+        const at = nearest(this.src, f, c.start);
+        const s = Math.max(at, b.start), e = Math.min(at + f.length, b.end);
+        if (at >= 0 && e > s) text = text.highlight_range(s - b.start, e - b.start, tintsOf(ctx.t).changed);
+      }
+    }
+    if (this.sel) {
+      const s = Math.max(this.sel.start, b.start), e = Math.min(this.sel.end, b.end);
+      if (e > s) text = text.highlight_range(s - b.start, e - b.start, tintsOf(ctx.t).pending);
+    }
+    const body = text;
+    // A heading sits closer to the text it leads than to the text above it.
+    return div().id(`bw-${i}`).w_full().pt(i && headingLevel(b.text) ? 18 : 5).pb(5).line_height(1.45)
+      .on_size_change((size, cx) => this.measure(this.bh, i, size.height / ctx.zoom, cx)).child(body);
+  }
+
+  // A row of the document: the text column, and the gutter's room beside it.
+  rowBox(id, body) {
+    return h_flex().id(id).w_full().justify_center().px(28)
+      .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none()));
+  }
+
+  // Block I's row around its element R.
+  docRow(i, r, ctx) {
+    const t = ctx.t;
+    let bd = div().id(`bd-${i}`).relative().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
+      // The keyboard's block: a faint wash behind it, not a bar beside it.
+      .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface))
+      // A click puts the keyboard's block where you clicked, so ⌘V, a drop or e acts there.
+      .on_mouse_down("left", (_e, cx) => { if (this.cursor !== i || this.kb) { this.cursor = i; this.kb = false; this.redraw(cx); } });
+    if (ctx.keys[i]) bd = bd.on_hover((h, cx) => this.hoverHeading(i, h, cx)).child(this.foldMark(i, t));
+    const out = this.rowBox(`row-${i}`, bd.child(r));
+    return i === 0 ? out.pt(18) : out;
+  }
+
   docView(t) {
-    const zoom = Number(settings()?.zoom ?? 1) || 1;
-    const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
-    const tinted = live.filter((c) => c.id === this.hover || c.id === this.replyTo || !this.folded(c));
+    const ctx = this.rowCtx(), { zoom, live, tinted, keys, by } = ctx;
     // Folded sections take no room; their threads wait on the folded heading.
-    const { keys, by } = this.foldInfo();
     by.forEach((h, i) => { if (h >= 0) this.bh[i] = 0; });
     const shown = live.filter((c) => by[this.blockAt(c.start)] < 0);
     const rows = this.blocks.map((b, i) => {
       if (by[i] >= 0) return null;
+      if (this.cached(i, ctx)) return "view";
+      this.sigs[i] = undefined;
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
       if (b.table && !this.hints) return this.tableRow(b, i, b.table, t, tinted);
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(5).line_height(1.45)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
-      let text = TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
-        .on_selection_change((s, cx) => this.select(b, s, cx));
-      // Only the threads you're reading tint their passage (open, or under
-      // the mouse): settled ones leave the text plain.
-      for (const c of this.hints ? [] : tinted) {
-        if (c.detached) continue;
-        const s = Math.max(c.start, b.start), e = Math.min(c.end, b.end);
-        if (e > s) text = text.highlight_range(s - b.start, e - b.start, c.id === this.hover || c.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
-      }
-      // What the agent changed shows only while you point at "Changed N
-      // passages": a big edit would otherwise light up the whole document.
-      for (const c of live) {
-        if (c.id !== this.hoverChanged || !c.follow) continue;
-        for (const f of c.follow) {
-          const at = nearest(this.src, f, c.start);
-          const s = Math.max(at, b.start), e = Math.min(at + f.length, b.end);
-          if (at >= 0 && e > s) text = text.highlight_range(s - b.start, e - b.start, tintsOf(t).changed);
-        }
-      }
-      if (this.sel) {
-        const s = Math.max(this.sel.start, b.start), e = Math.min(this.sel.end, b.end);
-        if (e > s) text = text.highlight_range(s - b.start, e - b.start, tintsOf(t).pending);
-      }
-      const body = text;
-      // A heading sits closer to the text it leads than to the text above it.
-      return div().id(`bw-${i}`).w_full().pt(i && headingLevel(b.text) ? 18 : 5).pb(5).line_height(1.45)
-        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(body);
+      return this.textBlock(b, i, ctx);
     });
     // The gutter: each card beside its passage, pushed down past the one above.
     const tops = []; let y = 0;
@@ -1526,7 +1612,7 @@ export default class Margin extends View {
     for (const h of new Set(inFolds.map((c) => by[this.blockAt(c.start)]))) {
       const n = inFolds.filter((c) => by[this.blockAt(c.start)] === h).length;
       items.push({ key: `fold-${h}`, at: this.blocks[h].start, block: h, dy: h ? 18 : 0, el: () => div().id(`foldn-${h}`).py(3).text_size(14).text_color(t.muted).cursor_pointer()
-        .hover((s) => s.text_color(t.foreground)).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.fold(h, "open"); cx.notify(); }).child(String(n)) });
+        .hover((s) => s.text_color(t.foreground)).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.fold(h, "open"); this.redraw(cx); }).child(String(n)) });
     }
     if (this.sel && this.composing) items.push({ key: "composer", at: this.sel.start, block: this.blockAt(this.sel.start), el: () => this.composer(t), first: true });
     items.sort((p, q) => p.block - q.block || (q.first ? 1 : 0) - (p.first ? 1 : 0) || p.at - q.at);
@@ -1560,20 +1646,11 @@ export default class Margin extends View {
     });
     const W = this.docW ?? 1000, contentW = Math.min(W - 56, MEASURE + GUTTER + 36);
     const gutterX = (W - contentW) / 2 + contentW - GUTTER;
-    const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(28)
-      .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
-    const docRows = rows.map((r, i) => !r ? row(`row-${i}`, div().flex_1().h(0)) : row(`row-${i}`, div().id(`bd-${i}`).relative().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
-      // The keyboard's block: a faint wash behind it, not a bar beside it.
-      .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface))
-      // A click puts the keyboard's block where you clicked, so ⌘V, a drop or e acts there.
-      .on_mouse_down("left", (_e, cx) => { if (this.cursor !== i || this.kb) { this.cursor = i; this.kb = false; cx.notify(); } })
-      .when(Boolean(keys[i]), (el) => el.on_hover((h, cx) => this.hoverHeading(i, h, cx))
-        .child(this.foldMark(i, t)))
-      .child(r))
-      .when(i === 0, (el) => el.pt(18)));
+    const row = (id, body) => this.rowBox(id, body);
+    const docRows = rows.map((r, i) => r === "view" ? this.ents[i] : !r ? row(`row-${i}`, div().flex_1().h(0)) : this.docRow(i, r, ctx));
     return div().id("doc").relative().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
       .text_size(17).text_color(tintsOf(t).text)
-      .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.docW ?? 0) - w) > 0.5) { this.docW = w; cx.notify(); } })
+      .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.docW ?? 0) - w) > 0.5) { this.docW = w; this.redraw(cx); } })
       .children(docRows)
       .child(row("tail", div().flex_1().max_w(MEASURE).pb(Math.max(160, bottom - y + 40))))
       .child(div().absolute().top(0).left(gutterX).w(GUTTER).h(Math.max(y, bottom)).children(cards));
@@ -1584,7 +1661,7 @@ export default class Margin extends View {
   // follow only once the pointer has stayed a moment.
   hoverHeading(i, h, cx) {
     this.wantHead = h ? i : this.wantHead === i ? null : this.wantHead;
-    cx.timer.after(120, (cx) => { if (this.wantHead !== this.hoverHead) { this.hoverHead = this.wantHead; cx.notify(); } });
+    cx.timer.after(120, (cx) => { if (this.wantHead !== this.hoverHead) { this.hoverHead = this.wantHead; this.redraw(cx); } });
   }
 
   // In the left margin of heading I, its own # marks (## for level 2),
@@ -1596,7 +1673,7 @@ export default class Margin extends View {
     return h_flex().id(`fold-${i}`).absolute().left(12 - 10 - 64).top(i ? 18 : 5).w(64).h(Math.max(20, (this.bh[i] ?? 40) - (i ? 23 : 10)))
       .items_center().justify_end().cursor_pointer().font_family(mono()).text_size(14).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
       .when(!seen, (el) => el.opacity(0))
-      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cursor = i; this.fold(i, "toggle"); cx.notify(); })
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cursor = i; this.fold(i, "toggle"); this.redraw(cx); })
       .child("#".repeat(headingLevel(this.blocks[i].text)));
   }
 
@@ -1650,7 +1727,7 @@ export default class Margin extends View {
   }
 
   measure(map, key, h, cx) {
-    if (Math.abs((map[key] ?? -1) - h) > 0.5) { map[key] = h; cx.notify(); }
+    if (Math.abs((map[key] ?? -1) - h) > 0.5) { map[key] = h; this.redraw(cx); }
   }
 
   composer(t) {
@@ -1713,9 +1790,9 @@ export default class Margin extends View {
       const hot = c.id === this.hover;
       return h_flex().id(`card-${c.id}`).py(3).gap(8).items_center().cursor_pointer()
         .when(c.status === "resolved", (el) => el.opacity(0.6))
-        .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
+        .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; this.redraw(cx); } })
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
+        .on_click((_e, cx) => { this.open = c.id; this.redraw(cx); })
         .when(Boolean(badge), (el) => el.child(badge))
         .when(unread(c), (el) => el.child(div().flex_none().size(6).rounded(3).bg(t.accent)))
         .child(div().flex_none().text_size(12).text_color(t.dim).child(authorOf(last)))
@@ -1730,11 +1807,11 @@ export default class Margin extends View {
     const ink = c.status === "resolved" ? t.dim : active ? tintsOf(t).text : t.muted;
     const footer = asks ? null : this.footer(c, t);
     const link = (id, label, on, color) => div().id(id).cursor_pointer().text_color(color ?? t.dim).hover((s) => s.text_color(t.foreground))
-      .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
+      .on_click((_e, cx) => { on(cx); this.redraw(cx); }).child(label);
     // Earlier turns shrink to one line so the latest exchange is what you
     // read; click one to read it whole.
     const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(13)
-      .on_click((_e, cx) => { this.expanded.add(c.id); cx.notify(); })
+      .on_click((_e, cx) => { this.expanded.add(c.id); this.redraw(cx); })
       .child(div().flex_none().text_size(12).text_color(t.dim).child(authorOf(m)))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(m.text.replace(/[*_`#>]/g, ""), 160)));
     // A long answer shows its first lines and "Show more", so one card
@@ -1767,11 +1844,11 @@ export default class Margin extends View {
       .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
       .when(Boolean(m.edits), (el) => el.child(div().id(`chg-${c.id}-${i}`).pt(3).text_size(12).text_color(t.dim)
         .when(Boolean(c.follow), (d) => d.cursor_pointer().hover((s) => s.text_color(t.foreground))
-          .on_hover((h, cx) => { const next = h ? c.id : this.hoverChanged === c.id ? null : this.hoverChanged; if (next !== this.hoverChanged) { this.hoverChanged = next; cx.notify(); } }))
+          .on_hover((h, cx) => { const next = h ? c.id : this.hoverChanged === c.id ? null : this.hoverChanged; if (next !== this.hoverChanged) { this.hoverChanged = next; this.redraw(cx); } }))
         .child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
     return v_flex().id(`card-${c.id}`).py(3)
       .when(c.status === "resolved", (el) => el.opacity(0.6))
-      .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
+      .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; this.redraw(cx); } })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().text_size(12).text_color(t.dim).child(badge).child("Point on the image")))
       .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(13).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
