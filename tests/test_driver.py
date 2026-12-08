@@ -976,6 +976,18 @@ class Mapping(unittest.TestCase):
         self.assertEqual((th["c1"]["follow"], th["c1"]["thread"][-1]["edits"]), (["the mat", "far away"], 2))   # touched none: the first thread
         self.assertEqual((th["c2"]["follow"], th["c2"]["thread"][-1]["edits"]), (["A cat sits"], 1))
 
+    def test_a_shell_edit_is_diffed_and_followed(self):
+        self.d.record.change(lambda d: d["comments"][1].update(quote="sat on teh mat"))
+        tid = self.batch()
+        self.d.on({"kind": "tool", "id": "b1", "name": "Bash", "title": "Bash(sed -i ...)"})
+        open(self.doc, "w").write("The cat sat on the mat.\nA new line.\n")
+        self.d.on({"kind": "tool_done", "id": "b1", "ok": True, "output": ""})
+        self.d.on({"kind": "tool", "id": "b2", "name": "Bash", "title": "Bash(cat doc.md)"})
+        self.d.on({"kind": "tool_done", "id": "b2", "ok": True, "output": ""})     # changed nothing
+        self.end([tid])
+        th = self.threads()
+        self.assertEqual((th["c1"]["follow"], th["c1"]["thread"][-1]["edits"]), (["The cat sat on the mat.\nA new line."], 1))
+
     def test_a_stopped_batch_keeps_the_answers_it_gave(self):
         tid = self.batch()
         margin.update(self.doc, lambda d: d["comments"][0]["thread"].append(margin.said("Fixed.", "Fake")))

@@ -24,6 +24,7 @@ in this file knows an agent's wire format, tools, prompt or process.
 import argparse
 import base64
 import codecs
+import difflib
 import fcntl
 import json
 import os
@@ -125,6 +126,14 @@ class Driver(Pane):
                 self.landed(t, edit)
             done = bool(r and r.get("done"))
             self.record.answer(t, "done" if done else "interrupted", (r or {}).get("text", ""))
+
+    def doc_text(self):
+        """The document as it is now; None when it can't be read."""
+        try:
+            with open(self.doc, encoding="utf-8", errors="replace") as f:
+                return f.read()
+        except OSError:
+            return None
 
     def landed(self, t, edit):
         """An edit that succeeded, on turn T: those to the document count
@@ -270,6 +279,10 @@ class Driver(Pane):
             edit = ev.get("edit")
             if t and raw_edit and not ev.get("outside"):    # outside: not this turn's change
                 t["tools"][ev["id"]] = raw_edit
+            elif t and not edit:
+                # Any other tool (sed through Bash, a script) may change the
+                # document too: what it changed is diffed when it's done.
+                t.setdefault("before", {}).setdefault(ev["id"], self.doc_text())
             if t:
                 t["activity"] = f"Preparing {ev['title']}" if ev.get("input_size") is not None else f"Running {ev['title']}"
             self.chat.tool(ev["id"], ev["title"], edit, os.path.dirname(self.doc), ev.get("input_size"))
@@ -279,6 +292,12 @@ class Driver(Pane):
                 t["activity"] = None
             if ev["ok"] and edit:
                 self.landed(t, edit)
+            before = t and t.get("before", {}).pop(ev["id"], None)
+            if before is not None:
+                after = self.doc_text()
+                pairs = line_pairs(before, after) if after is not None else []
+                if pairs:
+                    self.landed(t, {"path": self.doc, "pairs": pairs, "whole": False})
             self.chat.tool_done(ev["id"], ev["ok"], ev.get("output", ""))
         elif k == "permission":
             self.add_perm(ev)
@@ -647,6 +666,14 @@ def write_json(path, data):
         os.replace(path + ".tmp", path)
     except OSError:
         pass
+
+
+def line_pairs(old, new):
+    """What changed from OLD to NEW, as edits (old, new): one for each run of
+    changed lines."""
+    a, b = old.split("\n"), new.split("\n")
+    ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+    return [("\n".join(a[i1:i2]), "\n".join(b[j1:j2])) for op, i1, i2, j1, j2 in ops if op != "equal"]
 
 
 def first_words(quote, n=6):
