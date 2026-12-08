@@ -281,6 +281,16 @@ def markdown(text, width):
     return out
 
 
+def fences_closed(text):
+    """Whether TEXT closes every code fence it opens (as markdown() reads fences)."""
+    fence = None
+    for line in text.split("\n"):
+        f = re.match(r"\s*(```+|~~~+)", line)
+        if f and (fence is None or f.group(1).startswith(fence)):
+            fence = None if fence else f.group(1)
+    return fence is None
+
+
 def diff(pairs, width, limit=None, whole=False):
     """A compact diff of an edit: removed lines in the theme's red, added in
     its green (Pierre colorblind: orange and blue). LIMIT rows at most."""
@@ -743,12 +753,35 @@ class You(Block):
 class Agent(Block):
     """The agent's text, streamed in as it is written."""
 
+    SETTLE = 2000       # shorter text is simply laid out whole
+
     def __init__(self, text=""):
         super().__init__()
         self.text = text
+        self.settled = (None, "", [])    # (width, head, lines): the text's head laid out, kept while more streams in
+
+    def layout(self, width):
+        """The text as Markdown lines. A long answer is laid out in two
+        parts: everything up to its last paragraph break outside a fence
+        (laid out once, kept while more text streams in), and the rest."""
+        text = self.text
+        if len(text) < self.SETTLE:
+            return markdown(text, width)
+        w, head, lines = self.settled
+        end = len(head) if w == width and text.startswith(head) else 0
+        lines = lines if end else []
+        cut = text.rfind("\n\n")
+        if cut > end and fences_closed(text[end:cut]):
+            lines = lines + ([""] if lines else []) + markdown(text[end:cut], width)
+            while lines and not ANSI.sub("", lines[-1]).strip():
+                lines.pop()
+            end = cut
+            self.settled = (width, text[:end], lines)
+        rest = markdown(text[end:], width)
+        return lines + ([""] if lines and rest else []) + rest
 
     def render(self, width, chat):
-        body = markdown(self.text, width - 2) or [""]
+        body = self.layout(width - 2) or [""]
         return [("● " if i == 0 else "  ") + l + RESET for i, l in enumerate(body)]
 
 
@@ -792,6 +825,19 @@ class Thinking(Block):
         return out
 
 
+def permission_rows(ask, width, quiet=False):
+    """What a permission request adds under its line, for a tool call
+    (Tool.ask) and for a request with no call (Ask) alike. ASK is
+    {"preview": fn(width) -> rows, "said": str|None}. Waiting: the preview
+    and a reminder. Answered: what was said, unless QUIET and it was a yes
+    (the tool's own result follows)."""
+    if not ask.get("said"):
+        return [f"  {WARN}│{RESET}  {r}" for r in ask["preview"](width - 5)] + [f"  {WARN}└  Waiting for your answer{RESET}"]
+    if quiet and ask["said"].startswith(("Allowed", "Answered")):
+        return []
+    return [f"  {GREY}└  {ask['said']}{RESET}"]
+
+
 class Tool(Block):
     """A tool call: its title, then (when done) a one-line summary that
     unfolds into the output or the diff (click it, or ctrl-o for all)."""
@@ -824,13 +870,10 @@ class Tool(Block):
         dot = {"running": (ACCENT if self.anim(chat) else GREY) + "●", "ok": PLUS + "●", "error": MINUS + "●"}[self.state]
         head = clip(f"{dot}{RESET} {BOLD}{name}{RESET}" + (f"{GREY}({arg}{RESET}" if arg else ""), width)
         out = [head]
-        if self.ask and not self.ask.get("said"):
-            out += [f"  {WARN}│{RESET}  {r}" for r in self.ask["preview"](width - 5)]
-            out.append(f"  {WARN}└  Waiting for your answer{RESET}")
-            return out
-        if self.ask and self.ask["said"] and not self.ask["said"].startswith(("Allowed", "Answered")):
-            out.append(f"  {GREY}└  {self.ask['said']}{RESET}")
-            return out
+        if self.ask:
+            rows = permission_rows(self.ask, width, quiet=True)
+            if rows:
+                return out + rows
         if self.state == "running":
             if self.input_size:
                 n = self.input_size
@@ -880,22 +923,22 @@ class Ask(Block):
 
     def __init__(self, req, agent, preview):
         super().__init__()
-        self.req, self.agent, self.preview = req, agent, preview
-        self.said = None
+        self.req, self.agent = req, agent
+        self.ask = {"preview": preview, "said": None}
 
     def resolve(self, said):
-        self.said = said
+        self.ask["said"] = said
         self.touch()
 
     def render(self, width, chat):
         title = self.req.get("title") or self.req.get("tool") or "a tool"
-        if self.said:
-            ok = self.said.startswith("Allowed")
-            return [clip(f"{(PLUS if ok else MINUS)}◆{RESET} {self.agent} asked to use {BOLD}{title}{RESET}", width),
-                    f"  {GREY}└  {self.said}{RESET}"]
-        out = [clip(f"{WARN}◆{RESET} {self.agent} wants to use {BOLD}{title}{RESET}", width)]
-        out += [f"  {GREY}│{RESET}  {r}" for r in self.preview(width - 5)]
-        return out
+        said = self.ask["said"]
+        if said:
+            dot = PLUS if said.startswith(("Allowed", "Answered")) else MINUS
+            head = f"{dot}◆{RESET} {self.agent} asked to use {BOLD}{title}{RESET}"
+        else:
+            head = f"{WARN}◆{RESET} {self.agent} wants to use {BOLD}{title}{RESET}"
+        return [clip(head, width)] + permission_rows(self.ask, width)
 
 
 # ------------------------------------------------------------------ the chat view

@@ -87,6 +87,21 @@ class Markdown(unittest.TestCase):
         md = "| item | n | mid |\n|:--|--:|:-:|\n| apple | 3 | x |\n| fig | 120 | yyy |"
         self.assertEqual([bare(r) for r in markdown(md, 40)][2:], ["apple │   3 │  x", "fig   │ 120 │ yyy"])
 
+    def test_a_long_streaming_answer_lays_out_as_if_whole(self):
+        parts = ["# Title\n\nSome *text* here.\n\n", "- a\n- b\n\n", "```py\nx = 1\n\ny = 2\n```\n\n",
+                 "| a | b |\n|--|--:|\n| 1 | 2 |\n\n", "> quoted\n\n\n", "plain " * 60 + "\n\n", "1. one\n2. two\n"]
+        a = screen.Agent("")
+        a.SETTLE = 50
+        text = ""
+        for chunk in "".join(parts * 8)[::1]:
+            text += chunk
+            a.text = text
+            if len(text) % 37 == 0 or text.endswith("\n\n"):
+                self.assertEqual(a.layout(50), markdown(text, 50))
+        self.assertEqual(a.layout(30), markdown(text, 30))         # a new width starts again
+        a.text = "replaced"
+        self.assertEqual(a.layout(50), markdown("replaced", 50))
+
     def test_unclosed_fence_streams_as_code(self):
         self.assertEqual(bare(markdown("```\nhalf", 20)[-1]), "│ half")
 
