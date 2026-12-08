@@ -2,13 +2,13 @@
 // paired with a coding agent (Claude Code by default) that driver.py runs
 // headlessly in the pane below. Select rendered text to comment; the driver takes the comment
 // from the threads file, and the agent edits the file and answers in the margin.
-import { View, div, image } from "gpui-kit";
+import { View, div, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, InputState, Input, ScrollHandle } from "gpui-base";
 import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph } from "./doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, tableOf } from "./doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, queueReply, resend, setResolved, unread, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
@@ -18,6 +18,11 @@ const GUTTER = 320;
 const MEASURE = 640;   // about 70 characters of 17px IBM Plex Sans
 // The layout's terminal font (IBM Plex Mono in Margin's layout), for code and keys.
 const mono = () => settings()?.font_family ?? "IBM Plex Mono";
+// Prototype: how a wide table is laid out. "fit" wraps cells inside the
+// measure; "scroll" keeps rows on one line and scrolls sideways; "break"
+// lets a wide table run across the gutter when no note sits beside it.
+const TABLE_MODE = "break";
+const TABLE_TEXT = 15, CHAR_W = 8.8, CELL_PAD = 10;
 const LONG_ANSWER = 600;   // characters: an answer longer than this folds behind "Show more"
 const LONG_HEIGHT = 160;   // how much of a folded answer shows (about eight lines)
 
@@ -1234,6 +1239,84 @@ export default class Margin extends View {
           .child(btn(`perm-${p.id}-deny`, "Deny", "d", () => this.permit(p, "deny"))));
   }
 
+  tableRow(b, i, tbl, t, live) {
+    const zoom = Number(settings()?.zoom ?? 1) || 1;
+    const n = tbl.head.length, all = [tbl.head, ...tbl.rows];
+    const plain = (x) => x.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, (m, l) => l ?? "");
+    const numeric = tbl.head.map((_, j) => tbl.rows.length > 0 && tbl.rows.every((r) => /^[-+~≈]?[$€£]?[\d.,]+\s?[%kKMBx]?$|^$/.test(r[j].text.trim())));
+    const align = tbl.align.map((a, j) => a !== "left" ? a : numeric[j] ? "right" : "left");
+    // Each cell's one-line width, measured by an invisible copy of the
+    // table (estimated from its length until then). A cell can wrap down to
+    // its longest word, but a short cell (12 characters) stays on one line.
+    this.tw ??= {};
+    const key = (r, j) => `${i}:${r}:${j}:${all[r][j].text}`;
+    const cw = (r, j) => (this.tw[key(r, j)] ?? plain(all[r][j].text).length * CHAR_W * (r ? 1 : (TABLE_TEXT - 1) / TABLE_TEXT)) + 2;
+    const nat = tbl.head.map((_, j) => Math.max(...all.map((_, r) => cw(r, j))) + 2 * CELL_PAD);
+    const min = tbl.head.map((_, j) => Math.max(...all.map((row, r) => {
+      const p = plain(row[j].text), n = Math.max(1, p.length);
+      return cw(r, j) * Math.max(Math.min(n, 12), ...p.split(/\s+/).map((w) => w.length)) / n;
+    })) + 2 * CELL_PAD);
+    const probe = v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).text_size(TABLE_TEXT).line_height(1.4).children(all.flatMap((row, r) => row.map((c, j) =>
+      h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1))
+        .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
+        .child(plain(c.text) || " "))));
+    const measure = Math.min(MEASURE, this.docW ? this.docW - 56 - GUTTER - 36 : MEASURE);
+    const W = this.docW ?? 1000, wide = Math.min(W - 56, MEASURE + GUTTER + 36);
+    const sum = (a) => a.reduce((x, y) => x + y, 0);
+    const besideNote = live.some((c) => !c.detached && this.blockAt(c.start) === i) || (this.sel && this.blockAt(this.sel.start) === i);
+    let mode = TABLE_MODE, avail = measure;
+    if (mode === "break" && !besideNote) avail = wide;
+    // Widths: natural if they fit; else share the room from the longest
+    // word up; else (still too wide) keep natural widths and scroll.
+    let w = nat, scroll = false, wrap = true;
+    if (sum(nat) > avail) {
+      if (mode === "scroll") { scroll = true; wrap = false; }
+      else if (sum(min) <= avail) {
+        const extra = avail - sum(min), want = sum(nat) - sum(min);
+        w = min.map((m, j) => m + (nat[j] - m) * extra / want);
+      } else { w = min; scroll = true; }
+    }
+    const total = sum(w);
+    const cell = (c, r, j) => {
+      let tv = TextView.markdown(`blk-${i}-${r}-${j}`, c.text || " ").selectable(true).raw_html(false)
+        .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: s.range.start + c.start, end: s.range.end + c.start } }, cx));
+      if (this.sel) {
+        const s = Math.max(this.sel.start, b.start + c.start), e = Math.min(this.sel.end, b.start + c.end);
+        if (e > s) tv = tv.highlight_range(s - b.start - c.start, e - b.start - c.start, tintsOf(t).pending);
+      }
+      for (const cm of live) {
+        if (cm.detached || !(cm.id === this.hover || cm.id === this.replyTo || !this.folded(cm))) continue;
+        const s = Math.max(cm.start, b.start + c.start), e = Math.min(cm.end, b.start + c.end);
+        if (e > s) tv = tv.highlight_range(s - b.start - c.start, e - b.start - c.start, cm.id === this.hover || cm.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
+      }
+      const left = j === 0 ? 0 : CELL_PAD;
+      return div().child(div().w(w[j] - left - CELL_PAD).when(align[j] === "right", (el) => el.text_right()).when(align[j] === "center", (el) => el.text_center()).child(tv))
+        .flex_none().w(w[j]).pr(CELL_PAD).pl(left).py(r ? 5 : 4)
+        .when(!wrap, (el) => el.whitespace_nowrap())
+        .when(r === 0, (el) => el.text_color(t.muted).text_size(TABLE_TEXT - 1));
+    };
+    // Sticky first column: when a one-line table scrolls, its first column
+    // stays put so each row keeps its name.
+    const sticky = scroll && !wrap ? 1 : 0;
+    const part = (from, to) => {
+      const width = sum(w.slice(from, to));
+      return v_flex().w(width).flex_none().children(all.map((row, r) => h_flex().w(width).items_start()
+        .when(r === 0, (el) => el.border_b(1).border_color(t.border))
+        .children(row.slice(from, to).map((c, k) => cell(c, r, from + k)))));
+    };
+    let body = part(sticky, n);
+    if (scroll) {
+      const rect = PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
+      body = h_flex().w(avail).items_start().when(sticky > 0, (el) => el.child(part(0, sticky)))
+        .child(div().relative().flex_1().min_w(0).child(div().id(`tbl-${i}`).w_full().overflow_x_scroll().child(body))
+        .child(div().absolute().top(0).right(0).h_full().w(48)
+          .child(globalThis.window.paint_path(rect, Background.linear_gradient(90, `${t.background}00`, t.background)).absolute().top(0).left(0).size_full())));
+    }
+    body = div().text_size(TABLE_TEXT).line_height(1.4).child(body);
+    return div().id(`bw-${i}`).relative().w_full().pt(10).pb(10)
+      .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(probe).child(body);
+  }
+
   bannerRow(t) {
     return h_flex().flex_none().mx(20).mb(6).px(12).py(7).gap(10).rounded(6).bg(t.raised).text_size(14).items_center()
       .child(div().flex_1().text_color(t.blocked).child(this.banner))
@@ -1259,6 +1342,8 @@ export default class Margin extends View {
     const rows = this.blocks.map((b, i) => {
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
+      const tbl = !this.hints && tableOf(b.text);
+      if (tbl) return this.tableRow(b, i, tbl, t, live);
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(5).line_height(1.45)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
