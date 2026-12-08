@@ -53,6 +53,14 @@ class ClaudeStream(unittest.TestCase):
         done = next(e for e in ev if e["kind"] == "tool_done" and e["id"] == edit["id"])
         self.assertTrue(done["ok"])
 
+    def test_an_interrupted_tool_says_stopped(self):
+        c = Claude("/work", "prompt")
+        c.write = lambda obj: True
+        c.tools["t1"] = "Bash"
+        note = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, ...)"
+        ev = c.parse({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": note}]}})
+        self.assertEqual([(e["ok"], e["output"]) for e in ev], [(False, "Stopped.")])
+
     def test_failed_tool_and_ready_once(self):
         ev = self.events()
         bash = next(e for e in ev if e["kind"] == "tool" and e["name"] == "Bash")

@@ -335,6 +335,8 @@ class Claude(Process):
                     c = b.get("content")
                     if isinstance(c, list):
                         c = "\n".join(x.get("text", "") for x in c if isinstance(x, dict))
+                    if b.get("is_error") and str(c or "").startswith("The user doesn't want to proceed with this tool use"):
+                        c = "Stopped."                # Claude Code's note to the model on an interrupt
                     out.append({"kind": "tool_done", "id": b["tool_use_id"], "ok": not b.get("is_error"), "output": str(c or "")})
             return out
         if t == "result":
