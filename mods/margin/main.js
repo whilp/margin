@@ -390,8 +390,19 @@ export default class Margin extends View {
 
   // ------------------------------------------------------------ pairing
 
-  self() {
-    const ps = panes();
+  // Herdr's panes and what follows from them, asked once a frame: every
+  // card's footer asks self(), agentPane() and driver(). Outside render
+  // (handlers, timers) each call asks Herdr afresh.
+  once(key, f) {
+    const m = this._frame;
+    if (!m) return f();
+    return key in m ? m[key] : (m[key] = f());
+  }
+  panes() { return this.once("panes", panes); }
+
+  self() { return this.once("self", () => this.findSelf()); }
+  findSelf() {
+    const ps = this.panes();
     const mine = ps.filter((p) => p.mod === MOD);
     const known = mine.find((p) => p.pane === this.pane);
     if (known) return known;
@@ -411,10 +422,11 @@ export default class Margin extends View {
   // writes to state.json (Herdr's HC_TERMINAL_ID), or, until it has, the
   // pane that appeared when this view started it. Never any other agent's
   // pane, not even another Claude in the same tab.
-  agentPane() {
+  agentPane() { return this.once("agentPane", () => this.findAgentPane()); }
+  findAgentPane() {
     const me = this.self();
     if (!me) return null;
-    const ps = panes().filter((p) => p.tab === me.tab && p.terminal);
+    const ps = this.panes().filter((p) => p.tab === me.tab && p.terminal);
     const term = this.drv?.terminal;
     return (term && ps.find((p) => p.terminal === term)) || (this.ownPane && ps.find((p) => p.pane === this.ownPane)) || null;
   }
@@ -1443,6 +1455,11 @@ export default class Margin extends View {
   // ------------------------------------------------------------ render
 
   render(cx) {
+    this._frame = {};
+    try { return this.frame(cx); } finally { this._frame = null; }
+  }
+
+  frame(cx) {
     const t = theme();
     let root = v_flex().id("margin").key_context("Margin").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).bg(BG).text_color(t.foreground).font_family(SANS)
@@ -1549,7 +1566,8 @@ export default class Margin extends View {
   // The thread the agent asks about, when it is on screen: its requests
   // are drawn in its card. Otherwise (a message typed in the terminal) they
   // float at the top right.
-  askingThread() {
+  askingThread() { return this.once("asking", () => this.findAsking()); }
+  findAsking() {
     const cid = this.driver()?.comment;
     if (!cid || !this.perms().length) return null;
     const c = this.data.comments.find((x) => x.id === cid);
