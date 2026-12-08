@@ -95,7 +95,8 @@ The pane shows the rest (model, mode, cost, queue); the mod does not need it.
 `inbox/*.json`, written by the mod, read and deleted by the driver in name
 order:
 
-- `{type: "permission", id, decision: allow | always | deny, answers?}`.
+- `{type: "permission", id, decision: allow | always | deny, answers?, message?}`.
+  `message` is what the agent should do instead (with deny).
   `answers` maps each question to a label (or a list for a multi-choice
   question).
 - `{type: "interrupt", turn?}`: stop the turn. With `turn`, only that

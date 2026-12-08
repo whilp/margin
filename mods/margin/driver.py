@@ -60,6 +60,7 @@ class Driver(Pane):
     def __init__(self, doc, channel, session, backend, chat=None):
         self.doc, self.channel, self.session, self.backend = os.path.abspath(doc), channel, session, backend
         self.name = os.path.basename(self.doc)
+        self.doc_real = os.path.realpath(self.doc)
         os.makedirs(os.path.join(channel, "inbox"), exist_ok=True)
         self.chat = chat or Chat()
         self.keys = Keys()
@@ -81,6 +82,7 @@ class Driver(Pane):
         self.asks = {}            # request id -> resolve(said) for its place in the conversation
         self.why = None           # the request whose words are typed in the editor
         self.why_kind = "deny"    # what they are: deny's reason, or a question's answer
+        self.why_draft = ""       # the draft they set aside to type them
         self.handing = False      # the agent's own TUI has the terminal
         self.status = None        # last OSC state sent
         self.written = None       # last state.json written
@@ -128,19 +130,24 @@ class Driver(Pane):
     def landed(self, t, edit):
         """An edit that succeeded, on turn T: those to the document count
         and are followed (the thread moves to the new text)."""
-        if edit["path"] == self.doc:
+        if os.path.realpath(edit["path"]) == self.doc_real:    # /tmp and /private/tmp are one file
             t["count"] += len(edit["pairs"])
             t["edits"] += [n.strip() for _, n in edit["pairs"] if not edit["whole"] and len(n.strip()) > 2]
 
     # ------------------------------------------------------------ agent
+
+    def failing(self):
+        """The agent failed to start or died young 3 times in the last minute."""
+        now = time.time()
+        self.failures = [t for t in self.failures if now - t < 60]
+        return len(self.failures) >= 3
 
     def ensure(self):
         """The agent is running, or we say why not."""
         if self.backend.alive():
             return True
         now = time.time()
-        self.failures = [t for t in self.failures if now - t < 60]
-        if len(self.failures) >= 3:
+        if self.failing():
             self.error = self.error or f"{self.backend.name} keeps stopping."
             return False
         try:
@@ -189,7 +196,7 @@ class Driver(Pane):
             self.queue.pop(0)
             return
         nxt = self.record.next_queued()
-        if not nxt or (self.error and len(self.failures) >= 3):
+        if not nxt or (self.error and self.failing()):
             return
         tid = str(uuid.uuid4())
         if self.record.take(nxt, tid):    # not marked as sent (changed, or unwritable): send nothing
@@ -212,8 +219,8 @@ class Driver(Pane):
                 self.window = self.windows().get(self.model) or self.window
             self.mode = ev.get("mode") or self.mode
             self.commands = ev.get("commands") or self.commands
-            if ev.get("session") and ev["session"] != self.session:
-                self.session = ev["session"]
+            if ev.get("session") and (ev["session"] != self.session or self.record.session(self.backend_key) != self.session):
+                self.session = ev["session"]          # also when an earlier write of it failed
                 self.record.keep_session(self.backend_key, self.session)
         elif k == "mode":
             self.mode = ev.get("mode") or self.mode
@@ -257,9 +264,11 @@ class Driver(Pane):
             if first:
                 self.show_perm()
         elif k == "permission_cancel":
+            shown = self.perm_focus()
             if self.perms.pop(ev["id"], None):
                 self.resolve(ev["id"], "Withdrawn.")
-                self.show_perm()
+                if shown and shown["id"] == ev["id"]:
+                    self.show_perm()
         elif k == "usage":
             self.context = ev.get("context", self.context)
             if ev.get("cost") is not None:
@@ -314,8 +323,9 @@ class Driver(Pane):
         done = self.asks.pop(rid, None)
         if done:
             done(said)
-        if self.why == rid:
+        if self.why == rid:           # its words were being typed: the draft comes back
             self.why = None
+            self.editor.set(self.why_draft)
 
     def clear_perms(self, said):
         for rid in list(self.perms):
@@ -368,7 +378,8 @@ class Driver(Pane):
         if p.get("questions"):
             said = "Skipped" if decision == "deny" else "Answered"
         if p.get("questions") and answers:
-            said += ": " + "; ".join(", ".join(a) if isinstance(a, list) else str(a) for a in answers.values())
+            secret = {q["question"] for q in p["questions"] if q.get("secret")}
+            said += ": " + "; ".join("•••" if q in secret else ", ".join(a) if isinstance(a, list) else str(a) for q, a in answers.items())
         said += " from the margin." if where == "margin" else "."
         if message:
             said += f" {message}"
@@ -417,17 +428,19 @@ class Driver(Pane):
         self.sync()
         self.chat.leave()
         restore_tty(self.tty)
-        self.chat.write(f"\r\nOpening {self.backend.name}'s own screen. Exit it (ctrl-d twice, or /exit) to come back to Margin.\r\n")
+        self.chat.write(f"\r\nOpening {self.backend.name}'s own screen. {self.backend.tui_exit} to come back to Margin.\r\n")
+        failed = None
         try:
             subprocess.run(argv, cwd=os.path.dirname(self.doc), env=self.backend.env())
         except OSError as e:
-            print(f"Couldn't start it: {e}")
+            failed = e
         finally:
             self.tty = raw_tty()
             self.chat.enter()
             self.handing = False
             self.status = None
-            self.note(f"Back in Margin. {self.backend.name} picks up the same conversation.")
+            self.note(f"Couldn't open {self.backend.name}'s own screen: {failed}." if failed else
+                      f"Back in Margin. {self.backend.name} picks up the same conversation.", MINUS if failed else GREY)
             self.sync()
 
     # ------------------------------------------------------------ mod files
@@ -447,11 +460,16 @@ class Driver(Pane):
                     msg = json.load(f)
             except (OSError, ValueError):
                 msg = None
+                try:                  # maybe still being written: give it a moment before calling it junk
+                    if time.time() - os.path.getmtime(path) < 2:
+                        continue
+                except OSError:
+                    continue
             try:
                 os.unlink(path)
             except OSError:
                 pass
-            if not msg:
+            if not isinstance(msg, dict):
                 continue
             if msg.get("type") == "permission" and msg.get("id") in self.perms:
                 self.decide(msg.get("decision", "deny"), "margin", answers=msg.get("answers"), message=msg.get("message"), rid=msg["id"])
@@ -562,7 +580,14 @@ class Driver(Pane):
             events = []
             for k, _ in ready:
                 if k.data == "in":
-                    events += self.keys.feed(dec.decode(os.read(0, 65536)))
+                    try:
+                        got = os.read(0, 65536)
+                    except OSError:
+                        got = b""
+                    if not got:                 # the terminal is gone
+                        self.quit = True
+                        break
+                    events += self.keys.feed(dec.decode(got))
                 elif k.data == "signal":
                     try:
                         os.read(wake, 512)

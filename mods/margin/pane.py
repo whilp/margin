@@ -113,8 +113,7 @@ class Pane:
                     self.why = None
                     self.editor.set(self.why_draft)
                     return self.answer_question(p, typed)
-                self.editor.set(self.why_draft)
-                self.decide("deny", "pane", message=typed or None, rid=rid)
+                self.decide("deny", "pane", message=typed or None, rid=rid)   # resolve() brings the draft back
                 return
         elif self.perms:
             if k == "tab" and kind == "key":
@@ -131,25 +130,23 @@ class Pane:
         if kind in ("text", "paste"):
             self.editor.insert(k)
             return
-        if k != "ctrl-c":
+        if k not in ("ctrl-c", "ctrl-d"):
             self.ctrl_c = 0
         if k == "escape":
             if self.turn:
                 self.stop_turn()
             else:
                 self.editor.set("")
-        elif k == "ctrl-c":
-            if self.turn:
-                self.stop_turn()
-            elif self.editor.text:
-                self.editor.set("")
-            elif time.time() - self.ctrl_c < 2:
+        elif k == "ctrl-c" and self.turn:
+            self.stop_turn()
+        elif k == "ctrl-c" and self.editor.text:
+            self.editor.set("")
+        elif k in ("ctrl-c", "ctrl-d") and not self.editor.text:
+            if time.time() - self.ctrl_c < 2:      # twice, so one stray key never stops the agent
                 self.quit = True
             else:
                 self.ctrl_c = time.time()
-                self.note("Press ctrl-c again to stop.")
-        elif k == "ctrl-d" and not self.editor.text:
-            self.quit = True
+                self.note(f"Press {k} again to stop.")
         elif k == "f2":
             self.handoff()
         elif k in ("up", "ctrl-p") and self.queue and not self.editor.text:

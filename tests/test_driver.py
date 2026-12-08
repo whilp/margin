@@ -703,6 +703,33 @@ class Mapping(unittest.TestCase):
         self.assertNotIn("hunter2", "\n".join(self.d.area()[0]))
         self.d.key("key", "enter")
         self.assertEqual(self.be.answers, [("q1", "allow", {"Token?": "hunter2"})])
+        self.d.draw()
+        self.assertNotIn("hunter2", self.d.chat.out.getvalue())       # nor in the conversation
+
+    def test_a_request_answered_elsewhere_gives_back_the_draft(self):
+        self.d.pump()
+        self.d.editor.set("my draft")
+        self.perm("r1")
+        self.d.key("key", "tab")
+        self.d.key("text", "4")             # deny, and say what to do instead
+        self.d.key("text", "half a reason")
+        self.assertEqual((self.d.why, self.d.editor.text), ("r1", "half a reason"))
+        self.d.on({"kind": "permission_cancel", "id": "r1"})
+        self.assertEqual(self.d.editor.text, "my draft")
+
+    def test_ctrl_d_stops_only_when_pressed_twice(self):
+        self.d.key("key", "ctrl-d")
+        self.assertFalse(self.d.quit)
+        self.d.key("key", "ctrl-d")
+        self.assertTrue(self.d.quit)
+
+    def test_cancelling_a_request_behind_keeps_the_choice(self):
+        self.d.pump()
+        self.perm("r1")
+        self.perm("r2")
+        self.d.pick = 2
+        self.d.on({"kind": "permission_cancel", "id": "r2"})
+        self.assertEqual(self.d.pick, 2)
 
     def test_question_answered_from_the_margin(self):
         self.d.pump()

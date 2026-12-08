@@ -37,6 +37,7 @@ class Claude(Process):
     program = "claude"
     modes = ("manual", "acceptEdits", "auto", "plan")   # the --permission-mode choices /mode offers
     quiet_modes = ("manual", "default")
+    tui_exit = "Exit it (ctrl-d twice, or /exit)"
     commands = "/model, /compact, /cost, /effort and the rest that work headlessly"
     slash = ("clear", "compact", "context", "cost", "effort", "init", "model", "usage")   # until its init lists them all
 
