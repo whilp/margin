@@ -1,7 +1,7 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows } from "../mods/margin/doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, dropDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -72,6 +72,19 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("draft: none left", [drafts(d).length, d.comments.map((x) => x.status)], [0, ["queued", "queued"]]);
   eq("draft: a discarded draft's id is free again (it was never sent)", addComment(d, sel("x"), "now", (x) => ({ id: x.id })), "c3");
   eq("draft: with an ask it queues at once", d.comments.at(-1).status, "queued");
+}
+// drafts: your own words change until they go, and all of them go as one
+{
+  const d = { version: 1, comments: [] };
+  const id = addComment(d, { quote: "q", start: 0, end: 1 }, "first", null, 10);
+  eq("draft edit: changes the words", [editDraft(d, id, 0, "first, better"), d.comments[0].thread[0].text], [true, "first, better"]);
+  eq("draft edit: no such message", editDraft(d, id, 3, "x"), false);
+  eq("draft reply: stays a draft", [addToDraft(d, id, "and more", 20, [{ path: "/i.png", w: 2, h: 1 }]), d.comments[0].status, d.comments[0].thread.length], [true, "draft", 2]);
+  eq("draft ask: every message, one comment", draftAsk(d.comments[0]), { text: "first, better\n\nand more", images: [{ path: "/i.png", w: 2, h: 1 }] });
+  let got = null;
+  sendDrafts(d, (c, a) => (got = a, { id: c.id, text: a.text }));
+  eq("draft send: the ask has it all", [d.comments[0].status, d.comments[0].ask.text, got.images.length], ["queued", "first, better\n\nand more", 1]);
+  eq("draft edit: never once it is sent", [editDraft(d, id, 0, "late"), addToDraft(d, id, "late")], [false, false]);
 }
 // tables
 {

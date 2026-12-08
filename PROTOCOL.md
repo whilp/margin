@@ -45,6 +45,8 @@ A comment:
 - `status`, one of:
   - `draft`: the person wrote it but has not sent it. The driver ignores it;
     the mod queues it when they send it, or removes it when they discard it.
+    Until then the person may edit its messages or add more; its ask's
+    `text` is all of them, joined by blank lines.
   - `queued`: waiting for the driver. Has `ask`.
   - `sent`: the driver gave it to the agent. Has `asked` (the ask), `turn`
     (the turn id), `sent` (ms) and `backend` (the key of the backend it

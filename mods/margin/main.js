@@ -9,7 +9,7 @@ import {
   theme, settings, appHome, checking, nextCommand, pickFiles, shared, setShared,
 } from "herdr";
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans } from "./doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, dropDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
@@ -130,7 +130,7 @@ const HELP = [
   ["+ -", "grow to sentence, block; back"], ["⇧← ⇧→", "end in, out by a word"],
   ["/ n N", "find, next, previous"],
   ["Discuss"],
-  ["c ⏎", "comment on the selection"], ["⏎ in a comment", "keep it as a draft"], ["⌃⏎", "send it now; elsewhere, send every draft"], ["⌘v", "comment with the image you copied"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
+  ["c ⏎", "comment on the selection"], ["⏎ in a comment", "keep it as a draft"], ["r on a draft", "add to it (Edit on its card changes it)"], ["⌃⏎", "send it now; elsewhere, send every draft"], ["⌘v", "comment with the image you copied"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
   ["⇧r", "resend an interrupted message"], ["y a d", "allow, always allow, deny the first request"],
   ["1–9", "answer the first question"],
   ["Sections"],
@@ -151,6 +151,7 @@ export default class Margin extends View {
     this.data = { version: 1, comments: [] };
     this.sel = null;               // { start, end, quote } awaiting a comment
     this.replyTo = null;           // thread id with an open reply box
+    this.editMsg = null;           // {id, i}: the reply box edits that draft's message i instead
     this.hover = null;
     this.hoverChanged = null;   // the thread whose "Changed N passages" is under the mouse
     this.editing = false;
@@ -181,7 +182,7 @@ export default class Margin extends View {
 
     this.reply = TextareaState.new({ placeholder: "Reply…" });
     this.reply.set_auto_grow(1, 6);
-    this.reply.on("submit", (e, cx) => { if (!e.shift) this.submitReply(cx); });
+    this.reply.on("submit", (e, cx) => { if (!e.shift) this.submitReply(cx, Boolean(e.secondary)); });
     // Pictures pasted or dropped into a box, [{path, w, h}], sent with its words.
     this.attach = { draft: [], reply: [] };
     this.draft.on("paste_other", (_e, cx) => this.pasteImage("draft", cx));
@@ -715,12 +716,33 @@ export default class Margin extends View {
     cx.notify();
   }
 
-  submitReply(cx) {
+  // The draft message the reply box edits, or null.
+  editingAt(id) { return this.editMsg && this.editMsg.id === id && this.replyTo === id ? this.editMsg.i : null; }
+
+  // On a draft, the box adds to it or edits it, and it stays a draft; NOW
+  // (⌃⏎) sends it too. On any other thread the reply goes at once.
+  submitReply(cx, now = false) {
     const text = this.reply.value().trim(), id = this.replyTo, images = this.attach.reply;
     if ((!text && !images.length) || !id) return;
-    this.replyTo = null;
+    const at = this.editingAt(id), draft = this.data.comments.find((x) => x.id === id)?.status === "draft";
+    this.replyTo = null; this.editMsg = null;
     this.reply.set_value(""); this.attach.reply = [];
     this.handle.focus();
+    if (draft) {
+      cx.spawn(async (cx) => {
+        let kept = false;
+        const ok = await this.mutate((d) => {
+          kept = at !== null ? editDraft(d, id, at, text, images) : addToDraft(d, id, text, Date.now(), images);
+          if (kept && now) sendDrafts(d, (c, a) => this.message(c, a.text, false, a.images), [id]);
+          return kept;
+        }, cx);
+        if (!(ok && kept) && this.data.comments.some((x) => x.id === id)) {
+          this.replyTo = id; this.editMsg = at !== null ? { id, i: at } : null; this.reply.set_value(text); this.attach.reply = images;
+        }
+        cx.notify();
+      });
+      return;
+    }
     cx.spawn(async (cx) => {
       let kept = false;
       // A retry runs this again on fresh data. The thread may have changed
@@ -741,8 +763,20 @@ export default class Margin extends View {
 
   startReply(id) {
     const c = this.data.comments.find((x) => x.id === id);
-    if (!c || ["resolved", "queued", "sent", "draft"].includes(c.status)) return;   // a draft is edited, not replied to
-    this.open = id; this.replyTo = id; this.sel = null; this.composing = false;
+    if (!c || ["resolved", "queued", "sent"].includes(c.status)) return;
+    this.open = id; this.replyTo = id; this.editMsg = null; this.sel = null; this.composing = false;
+    this.reply.set_value(""); this.attach.reply = [];
+    this.reply.focus();
+  }
+
+  // Edits your last message on a draft, in the reply box.
+  startEdit(id) {
+    const c = this.data.comments.find((x) => x.id === id);
+    if (c?.status !== "draft") return;
+    const i = c.thread.findLastIndex((m) => !fromAgent(m));
+    if (i < 0) return;
+    this.open = id; this.replyTo = id; this.editMsg = { id, i }; this.sel = null; this.composing = false;
+    this.reply.set_value(c.thread[i].text ?? ""); this.attach.reply = [...(c.thread[i].images ?? [])];
     this.reply.focus();
   }
 
@@ -750,7 +784,7 @@ export default class Margin extends View {
   // answers each in its own thread, one after another.
   sendDrafts(cx, id = null) {
     cx.spawn(async (cx) => {
-      await this.mutate((d) => { sendDrafts(d, (c) => this.message(c, c.thread[0]?.text ?? "", false, c.thread[0]?.images), id ? [id] : null); }, cx);
+      await this.mutate((d) => { sendDrafts(d, (c, a) => this.message(c, a.text, false, a.images), id ? [id] : null); }, cx);
       cx.notify();
     });
   }
@@ -2023,7 +2057,7 @@ export default class Margin extends View {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().text_size(12).text_color(t.dim).child(badge).child("Point on the image")))
       .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(13).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
-      .children(c.thread.map(msg))
+      .children(c.thread.map((m, i) => (i === this.editingAt(c.id) ? null : msg(m, i))).filter(Boolean))
       .when(asks, (el) => el.child(div().pt(10).child(this.permCards(t, true))))
       .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().text_size(13).text_color(footer.color)
         .when(Boolean(footer.spin), (r) => r.child(div().flex_none().frames(["◐", "◓", "◑", "◒"], 160)))
@@ -2032,10 +2066,15 @@ export default class Margin extends View {
       .when(replying, (el) => el.child(v_flex().pt(8).gap(6)
         .when(this.attach.reply.length > 0, (r) => r.child(this.thumbs("reply", this.attach.reply, t, (i) => this.attach.reply.splice(i, 1))))
         .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.surface).text_size(14).text_color(tintsOf(t).text))
-        .child(h_flex().text_size(13).child(div().flex_1())
-          .child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.muted)))))
+        .child(h_flex().gap(12).text_size(13).child(div().flex_1())
+          .when(c.status === "draft", (r) => r
+            .child(link(`r-cancel-${c.id}`, "Cancel", () => { this.replyTo = null; this.editMsg = null; this.reply.set_value(""); this.attach.reply = []; this.handle.focus(); }))
+            .child(link(`r-keep-${c.id}`, this.editingAt(c.id) !== null ? "Save" : "Add", (cx) => this.submitReply(cx), t.muted))
+            .child(link(`r-now-${c.id}`, "Send now", (cx) => this.submitReply(cx, true), tintsOf(t).text)))
+          .when(c.status !== "draft", (r) => r.child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.muted))))))
       .when(!replying, (el) => el.child(h_flex().pt(6).gap(12).text_size(13).when(!active, (r) => r.opacity(0))
-        .when(c.status !== "resolved" && c.status !== "draft" && !waiting, (r) => r.child(link(`reply-${c.id}`, "Reply", () => this.startReply(c.id))))
+        .when(c.status === "draft", (r) => r.child(link(`edit-${c.id}`, "Edit", () => this.startEdit(c.id))))
+        .when(c.status !== "resolved" && !waiting, (r) => r.child(link(`reply-${c.id}`, "Reply", () => this.startReply(c.id))))
         // A draft was never sent: Discard throws it away.
         .child(c.status === "draft" ? link(`res-${c.id}`, "Discard", (cx) => this.discard(c.id, cx))
           : link(`res-${c.id}`, c.status === "resolved" ? "Reopen" : "Resolve", (cx) => this.resolve(c.id, c.status !== "resolved", cx)))

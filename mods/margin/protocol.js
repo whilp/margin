@@ -64,8 +64,33 @@ export function addComment(data, sel, text, ask, now = Date.now(), images = []) 
 export const drafts = (data) => data.comments.filter((c) => c.status === "draft");
 export function sendDrafts(data, ask, ids = null) {
   const go = drafts(data).filter((c) => !ids || ids.includes(c.id)).sort((p, q) => (p.created ?? 0) - (q.created ?? 0));
-  for (const c of go) queue(c, ask(c));
+  for (const c of go) queue(c, ask(c, draftAsk(c)));
   return go.length;
+}
+
+// What a draft says when it goes: every message you added to it, as one
+// comment ({text, images}).
+export function draftAsk(c) {
+  const mine = (c.thread ?? []).filter((m) => !fromAgent(m));
+  return { text: mine.map((m) => m.text).filter(Boolean).join("\n\n"), images: mine.flatMap((m) => m.images ?? []) };
+}
+
+// A draft's message I, with new words (and IMAGES); false when the thread
+// is not a draft, so a sent comment never changes under the agent.
+export function editDraft(data, id, i, text, images = []) {
+  const m = data.comments.find((x) => x.id === id && x.status === "draft")?.thread?.[i];
+  if (!m || fromAgent(m)) return false;
+  m.text = text;
+  if (images.length) m.images = images.map(imageOf); else delete m.images;
+  return true;
+}
+
+// One more message on a draft; it stays a draft.
+export function addToDraft(data, id, text, now = Date.now(), images = []) {
+  const c = data.comments.find((x) => x.id === id && x.status === "draft");
+  if (!c) return false;
+  c.thread.push(yours(text, now, images));
+  return true;
 }
 
 // A draft thrown away: it was never sent, so nothing keeps it.
