@@ -169,6 +169,15 @@ class Remote(unittest.TestCase):
         self.assertEqual(res[2]["output"], f"commented {own['id']}")
         self.assertIn("no thread c99", res[3]["output"])
 
+    def test_a_reconnect_replays_nothing(self):
+        self.run_turn()
+        before = self.threads()
+        self.be.start(self.d.session)          # Retry after a lost connection: the same conversation
+        time.sleep(1.2)                         # one long poll
+        for ev in self.be.read():
+            self.d.on(ev)
+        self.assertEqual((self.threads(), self.be.thread is not None), (before, True))
+
     def test_the_same_sync_twice_changes_nothing(self):
         self.run_turn()
         before = self.threads()

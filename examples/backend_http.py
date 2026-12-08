@@ -48,6 +48,7 @@ class HTTP(Backend):
         self.wake, self.waker = os.pipe()
         os.set_blocking(self.wake, False)
         self.running = False
+        self.after = 0             # the agent's event cursor: kept across a reconnect, so nothing replays
 
     def call(self, method, path, body=None):
         req = urllib.request.Request(self.url + path, method=method, data=json.dumps(body).encode() if body is not None else None,
@@ -59,7 +60,10 @@ class HTTP(Backend):
     def start(self, session):
         if not self.url:
             raise RuntimeError("no address: give the agent's URL as the tab's agent argument")
+        self.stop()                # never two pollers
         got = self.call("POST", "/sessions", {"session": session, "system": system_prompt(self.doc), "tools": [TOOL]})
+        if got["session"] != self.session:
+            self.after = 0         # a new conversation: its events from the start; the same one: only what's new
         self.session = got["session"]
         self.running = True
         self.thread = threading.Thread(target=self.poll, daemon=True)
@@ -69,17 +73,17 @@ class HTTP(Backend):
     def poll(self):
         """The I/O thread: waits on the agent's events, keeps them as
         Margin's, and wakes the driver through the pipe."""
-        after = 0
         while self.running:
             try:
-                got = self.call("GET", f"/sessions/{self.session}/events?after={after}")
-            except OSError as e:
+                got = self.call("GET", f"/sessions/{self.session}/events?after={self.after}")
+                evs = [e for ev in got.get("events", []) for e in translate(ev)]
+            except Exception as e:     # lost, or an answer we can't read: either way the agent is gone
                 if self.running:
                     self.running = False
                     self.push([{"kind": "exit", "code": 1, "error": f"Lost the agent at {self.url}: {e}"}])
                 return
-            after = got.get("next", after)
-            self.push([e for ev in got.get("events", []) for e in translate(ev)])
+            self.after = got.get("next", self.after)
+            self.push(evs)
 
     def push(self, evs):
         if evs:
@@ -119,7 +123,7 @@ class HTTP(Backend):
     def stop(self):
         self.running = False
         if self.thread:
-            self.thread.join(3)
+            self.thread.join(6)    # longer than one request's timeout
         self.thread = None
 
     def saved(self):
