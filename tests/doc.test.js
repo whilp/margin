@@ -83,8 +83,8 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("preview: diff, whole file, command", [previewLines({ preview: { kind: "diff", pairs: [["a", "b"]] } }),
     previewLines({ preview: { kind: "diff", whole: true, pairs: [["", "x\ny"]] } }), previewLines({ preview: { kind: "command", text: "ls" } }), previewLines({})],
     [["- a", "+ b"], ["x", "y"], ["ls"], []]);
-  eq("author: agent by name, old claude, you", [authorOf({ who: "agent", agent: "Codex" }), authorOf({ who: "claude" }), authorOf({ who: "agent" }), authorOf({ who: "you" }), fromAgent(undefined)],
-    ["Codex", "Claude", "Agent", "You", false]);
+  eq("author: agent by name, old claude, you, another person", [authorOf({ who: "agent", agent: "Codex" }), authorOf({ who: "claude" }), authorOf({ who: "agent" }), authorOf({ who: "you" }), authorOf({ who: "you", name: "jdoe" }), fromAgent(undefined)],
+    ["Codex", "Claude", "Agent", "You", "jdoe", false]);
 }
 // the driver's channel
 {
@@ -102,7 +102,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("contract: the ask the mod writes", askOf(C.ask_input), byId.c1.ask);
   eq("contract: an image ask", askOf(C.image_ask_input), byId.c7.ask);
   eq("contract: the threads file parses", parse(JSON.stringify(C.threads))?.comments.length, C.threads.comments.length);
-  eq("contract: authors", byId.c6.thread.map(authorOf), ["Codex", "Claude"]);
+  eq("contract: authors", byId.c6.thread.map(authorOf), ["Codex", "Claude", "jdoe"]);
   eq("contract: permission previews", C.state.permissions.map((p) => previewLines(p)), [["- teh", "+ the"], []]);
 }
 

@@ -129,7 +129,7 @@ def fmt(c, full=False):
         quote = quote[:77] + "..."
     lines = [f"{c['id']} [{c.get('status', 'answered')}] on \"{quote}\""]
     for m in c.get("thread", []):
-        lines.append(f"  {m.get('agent') or m['who']}: {m['text']}")
+        lines.append(f"  {m.get('agent') or m.get('name') or m['who']}: {m['text']}")
     return "\n".join(lines)
 
 

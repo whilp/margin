@@ -38,9 +38,10 @@ export function askOf({ doc, id, line, text, reply, quote, image }) {
 }
 
 // Who wrote a thread message. Agents write who "agent" with their name;
-// threads from before that say who "claude".
+// threads from before that say who "claude". A person other than you (in a
+// thread a backend brought in from elsewhere) is who "you" with a name.
 export const fromAgent = (m) => m?.who === "agent" || m?.who === "claude";
-export const authorOf = (m) => (fromAgent(m) ? m.agent ?? (m.who === "claude" ? "Claude" : "Agent") : "You");
+export const authorOf = (m) => (fromAgent(m) ? m.agent ?? (m.who === "claude" ? "Claude" : "Agent") : m?.name ?? "You");
 
 // A permission request's preview (state.json, see backend.py) as lines for
 // the margin card: a diff as "- old" / "+ new", a command or text as is.

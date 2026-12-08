@@ -33,7 +33,9 @@ A comment:
 - `created`: milliseconds since the epoch.
 - `thread`: the messages, oldest first. Each has `who` (`you` or
   `agent`), `text`, `at` (ms), and for the agent `agent` (its name) and
-  `edits` (passages it changed). `who: "claude"` is an older name for
+  `edits` (passages it changed). A `you` message from another person (a
+  backend may bring in threads people wrote elsewhere) has `name`, their
+  handle. `who: "claude"` is an older name for
   `agent`; read it, never write it.
 - `status`, one of:
   - `queued`: waiting for the driver. Has `ask`.
@@ -54,6 +56,9 @@ Who writes what:
 - The driver moves `queued` to `sent` and writes the turn's end.
 - The agent, through `margin.py`, starts threads (`answered`, its own
   message first), replies and resolves.
+- A backend whose agent lives elsewhere may bring in what people and the
+  agent wrote there: new threads (`answered` or `resolved`), messages in
+  threads (in time order), and resolves and reopens.
 
 ## The ask
 
