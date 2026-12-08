@@ -16,13 +16,20 @@ class Threads:
         self.doc = doc            # the document's absolute path
         self.agent = agent        # the agent's name, for what it says
         self.warn = warn          # warn(text): tell the person a write failed
+        self.cache = (None, None)  # (the file's text, its threads)
 
     def read(self):
-        """The threads, or None while the file is unreadable (the mod says so)."""
+        """The threads, or None while the file is unreadable (the mod says so).
+        Read-only: the same dict comes back until the file's text changes."""
+        raw = margin.read(margin.sidecar(self.doc))
+        if raw is not None and raw == self.cache[0]:
+            return self.cache[1]
         try:
-            return margin.load(self.doc)[1]
+            d = margin.load(self.doc)[1]
         except SystemExit:
-            return None
+            d = None
+        self.cache = (raw, d) if d is not None else (None, None)
+        return d
 
     def change(self, fn):
         try:
@@ -67,6 +74,8 @@ class Threads:
             for c in d["comments"]:
                 if c.get("id") == cid and c.get("turn") == turn:
                     c.update(status="error", error=why)
+                    return True
+            return False
         self.change(go)
 
     def answer(self, t, reason, text, error=None):
@@ -90,6 +99,8 @@ class Threads:
                         c["follow"] = t["edits"]
                     if error:
                         c["error"] = error
+                return True
+            return False          # resent or deleted meanwhile: write nothing
         self.change(go)
 
     def session(self, key):
@@ -106,4 +117,5 @@ class Threads:
             d.setdefault("sessions", {})[key] = session
             if "session" in d:            # an older file's: Claude's
                 d["sessions"].setdefault("claude", d.pop("session"))
+            return True
         self.change(go)

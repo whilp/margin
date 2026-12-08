@@ -575,6 +575,14 @@ class Mapping(unittest.TestCase):
         self.d.inbox()
         self.assertEqual(self.be.interrupts, 1)
 
+    def test_an_answer_for_a_resent_comment_writes_nothing(self):
+        self.d.pump()
+        tid = self.be.last()
+        self.d.record.change(lambda d: d["comments"][0].update(turn="other"))
+        before = os.stat(self.side).st_ino      # every write replaces the file
+        self.end([tid], text="Old answer.")
+        self.assertEqual(os.stat(self.side).st_ino, before)
+
     def test_mode(self):
         self.d.submit("/mode auto")
         self.assertEqual((self.be.mode, self.d.mode), ("auto", "auto"))
