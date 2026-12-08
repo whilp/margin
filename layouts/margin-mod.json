@@ -1,8 +1,8 @@
 {
   "id": "root",
   "type": "column",
-  "title": "Margin",
-  "preview": "layouts/margin.svg",
+  "title": "Margin (Claude mod)",
+  "preview": "layouts/margin-mod.svg",
   "theme": "pierre-dark-colorblind",
   "background": "canvas",
   "ui_font": "Geist",

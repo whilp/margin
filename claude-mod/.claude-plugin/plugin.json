@@ -1,0 +1,5 @@
+{
+  "name": "margin",
+  "version": "0.1.0",
+  "description": "Margin's adapter: hands comments from a Herdr Margin document to Claude as turns and writes back the answers and edits."
+}

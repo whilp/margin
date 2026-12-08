@@ -1,17 +1,21 @@
 // Margin: a Markdown document with comments in the right gutter, paired with
-// the Claude Code terminal below it. Select rendered text to comment; the
-// comment goes to Claude, which edits the file and answers in the margin.
+// an agent (Claude Code) in the terminal below it. Select rendered text to
+// comment; the comment goes to the agent, which edits the file and answers
+// in the margin. Margin and the agent talk through files (protocol.js).
 import { View, div, image } from "gpui-kit";
-import { randomUUID } from "crypto";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, InputState, Input, ScrollHandle } from "gpui-base";
 import {
-  props, panes, focused, run, hc, exec, readTextFile, writeTextFile, watchFolder,
+  props, panes, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "./doc.js";
-import { sidecarOf, parse, claudePrompt, ask } from "./protocol.js";
+import { threadsOf, agentOf, parse, parseAgent, merge, newAsk, stage, ask, FINAL } from "./protocol.js";
+import { claude } from "./agents.js";
 
-const CLAUDE = new Set(["claude-code", "claude"]);
+const MOD = "margin-mod";          // this mod's folder and pane name in Herdr
+const AGENT = claude;              // the backend each document pairs with
+const HELLO_MS = 30000;            // how long a new agent has to say hello
+const byAgent = (m) => Boolean(m?.who) && m.who !== "you";   // "claude" in older files
 const GUTTER = 300;
 const MEASURE = 720;
 
@@ -48,6 +52,7 @@ const KEYS = {
   "]": (v) => v.thread(1), "[": (v) => v.thread(-1),
   "o": (v) => { const c = v.current(); if (c) v.open = v.open === c.id ? null : c.id; },
   "r": (v) => { const c = v.current(); if (c) v.startReply(c.id); },
+  "shift-r": (v, cx) => { const c = v.current(); if (c) v.resend(c.id, cx); },
   "x": (v, cx) => { const c = v.current(); if (c) v.resolve(c.id, c.status !== "resolved", cx); },
   "e": (v, cx) => v.edit(true, cx),
   "t": (v, cx) => v.toggleTerminal(cx),
@@ -63,9 +68,9 @@ const HELP = [
   ["+ -", "grow to sentence, block; back"], ["⇧← ⇧→", "end in, out by a word"],
   ["/ n N", "find, next, previous"],
   ["Discuss"],
-  ["c ⏎", "comment on the selection"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
+  ["c ⏎", "comment on the selection"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"], ["⇧r", "send an interrupted one again"],
   ["Document"],
-  ["e", "edit the Markdown"], ["t", "Claude's terminal"], ["esc", "cancel, close"],
+  ["e", "edit the Markdown"], ["t", `${AGENT.label}'s terminal`], ["esc", "cancel, close"],
 ];
 
 // ---------------------------------------------------------------- view
@@ -92,7 +97,7 @@ export default class Margin extends View {
     this.find.on("change", (_e, cx) => { this.findQ = this.find.value(); this.findFrom(this.findAnchor ?? 0, 1, cx); });
     this.find.on("submit", (_e, cx) => this.endFind(true, cx));
     this.banner = null;
-    this.sending = false;
+    this.agent = parseAgent(null);   // what the backend last reported
     this.handle = cx.focus_handle();
     this.draft = TextareaState.new({ placeholder: "Comment…" });
     this.draft.set_auto_grow(1, 8);
@@ -106,10 +111,12 @@ export default class Margin extends View {
       field.on("blur", () => this.typing.delete(name));
     }
     if (!this.file) return;
-    this.side = sidecarOf(this.file);
+    this.side = threadsOf(this.file);
+    this.agentFile = agentOf(this.file);
     this.dir = this.file.replace(/\/[^/]*$/, "") || "/";
     this.name = this.file.split("/").pop();
-    this.script = `${appHome()}/mods/margin/margin.py`;
+    this.script = `${appHome()}/mods/${MOD}/margin.py`;
+    this.plugins = `${appHome()}/data/${MOD}/claude-mod`;
     this.load(cx);
     if (checking()) return;
     this.watch(cx);
@@ -121,9 +128,10 @@ export default class Margin extends View {
 
   load(cx) {
     cx.spawn(async (cx) => {
-      const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]);
+      const [src, raw, agent] = await Promise.all([readTextFile(this.file), readTextFile(this.side), readTextFile(this.agentFile)]);
       this.setSource(src, cx);
       this.readThreads(raw);
+      this.readAgent(agent, cx);
       cx.notify();
     });
   }
@@ -170,17 +178,33 @@ export default class Margin extends View {
       for (;;) {
         let paths;
         try { paths = await watchFolder(this.dir); } catch { paths = null; }
-        if (paths === null) { await new Promise((r) => cx.timer.after(2000, r)); paths = [this.file, this.side]; }
-        if (!paths?.some((p) => p === this.file || p === this.side || p === this.dir)) continue;
-        const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]).catch(() => [this.src, this.sideRaw]);
+        if (paths === null) { await new Promise((r) => cx.timer.after(2000, r)); paths = [this.dir]; }
+        const all = paths?.includes(this.dir);
+        if (!all && !paths?.some((p) => p === this.file || p === this.side || p === this.agentFile)) continue;
+        const [src, raw, agent] = await Promise.all([readTextFile(this.file), readTextFile(this.side), readTextFile(this.agentFile)])
+          .catch(() => [this.src, this.sideRaw, this.agentRaw]);
         this.setSource(src, cx);
         if (raw !== this.sideRaw) this.readThreads(raw);
+        if (agent !== this.agentRaw) this.readAgent(agent, cx);
         cx.notify();
       }
     });
   }
 
-  // Read-modify-write on the threads file, retried if Claude wrote in between.
+  // What the backend reports: hello, how each ask ended, threads it started.
+  // Ends and new threads go into the threads file, which only Margin writes.
+  readAgent(raw, cx) {
+    if (raw === null && this.agentRaw === undefined) this.agentRaw = null;
+    if (raw === null) return;
+    const agent = parseAgent(raw);
+    if (!Object.keys(agent.agent).length) return;   // half written: the next change brings the rest
+    this.agentRaw = raw;
+    this.agent = agent;
+    if (agent.agent.warning && agent.agent.warning !== this.warned) { this.warned = agent.agent.warning; this.banner = agent.agent.warning; }
+    if (merge(JSON.parse(JSON.stringify(this.data)), agent, this.src)) cx.spawn(async (cx) => { await this.mutate((d) => merge(d, this.agent, this.src)); cx.notify(); });
+  }
+
+  // Read-modify-write on the threads file, retried if someone wrote in between.
   async mutate(fn) {
     for (let i = 0; i < 4; i++) {
       const raw = await readTextFile(this.side);
@@ -204,7 +228,7 @@ export default class Margin extends View {
 
   self() {
     const ps = panes();
-    const mine = ps.filter((p) => p.mod === "margin");
+    const mine = ps.filter((p) => p.mod === MOD);
     const known = mine.find((p) => p.pane === this.pane);
     if (known) return known;
     // Mods aren't told their pane, so each Margin names its pane after its
@@ -219,47 +243,44 @@ export default class Margin extends View {
     return hit;
   }
 
-  claude() {
+  // The agent's terminal: the backend's pane in this tab.
+  agentPane() {
     const me = this.self();
     if (!me) return null;
-    return panes().find((p) => p.tab === me.tab && p.terminal && (CLAUDE.has(p.app) || p.program?.key === "claude")) ?? null;
+    return panes().find((p) => p.tab === me.tab && AGENT.isPane(p)) ?? null;
   }
 
-  // pane.split has no folder: start Claude beside the document. A session
-  // whose transcript exists resumes, so the conversation survives restarts;
-  // a new one gets an id we choose, which names its transcript.
-  startClaude(cx) {
+  // Whether the agent in the pane below has said hello since it started:
+  // until it does, comments can't reach it (not logged in, a trust
+  // question, a mod that didn't load).
+  connected() {
+    const a = this.agent.agent;
+    return a.state === "ready" && (a.at ?? 0) >= (this.startedAt ?? 0) - 5000;
+  }
+
+  // pane.split has no folder: start the agent beside the document, with the
+  // conversation it last reported if there is one.
+  startAgent(cx) {
     const me = this.self();
     if (!me || this.starting) return;
     this.starting = true;
-    this.startedAt = Date.now();
     cx.spawn(async (cx) => {
       try {
-        const old = this.data.session && await this.transcript(this.data.session);
-        const session = old ? this.data.session : randomUUID();
-        const argv = ["sh", "-c", 'cd "$0" && exec claude "$@"', this.dir, "-n", `margin: ${this.name}`,
-          ...(old ? ["--resume", session] : ["--session-id", session]),
-          "--append-system-prompt", claudePrompt(this.file, this.script),
-          "--allowedTools", `Bash(python3 ${this.script}:*)`];
-        run("pane.split", { pane: me.pane, direction: "down", argv });
-        this.transcriptPath = old || null;
-        if (!old) await this.mutate((d) => { d.session = session; });
+        const ok = await AGENT.check(exec);
+        if (!ok.ok) { this.banner = ok.problem; return; }
+        const argv = AGENT.argv({ file: this.file, name: this.name, resume: this.agent.agent.resume, plugins: this.plugins });
+        this.startedAt = Date.now();
+        run("pane.split", { pane: me.pane, direction: "down", argv: ["sh", "-c", 'cd "$0" && exec "$@"', this.dir, ...argv] });
       } finally {
         this.starting = false; cx.notify();
       }
     });
   }
 
-  // The transcript file Claude Code keeps for a session, if there is one.
-  async transcript(session) {
-    const r = await exec("sh", ["-c", 'ls -t "$HOME"/.claude/projects/*/"$1".jsonl 2>/dev/null | head -1', "margin", session]).catch(() => null);
-    return r?.stdout.trim() || null;
-  }
-
   toggleTerminal(cx) {
-    const me = this.self(), cl = this.claude();
+    const me = this.self(), cl = this.agentPane();
     if (!me) return;
-    if (!cl) { this.startClaude(cx); return; }
+    if (!cl) { this.startAgent(cx); return; }
     if (me.zoomed) this.openTerminal();
     else { run("pane.zoom", { pane: me.pane }); run("pane.focus", { pane: me.pane }); }
   }
@@ -277,106 +298,33 @@ export default class Margin extends View {
   }
 
   openTerminal() {
-    const me = this.self(), cl = this.claude();
+    const me = this.self(), cl = this.agentPane();
     if (!me || !cl) return;
     if (me.zoomed) { this.wantFit = Date.now(); run("pane.zoom", { pane: me.pane }); }
     run("pane.focus", { pane: cl.pane });
   }
 
-  // Runs every 600 ms: pairs the pane, keeps the terminal tucked away at
-  // first, and delivers queued comments once Claude can take them.
+  // Runs every 600 ms: pairs the pane, starts the agent, and tucks its
+  // terminal away once it has said hello (until then it may be asking
+  // something only the terminal can answer).
   tick(cx) {
     if (this.imagesChanged) { this.imagesChanged = false; cx.notify(); }
     const me = this.self();
     if (!me) return;
-    const cl = this.claude();
+    const cl = this.agentPane();
     // Whenever the pane has the keyboard and no field of ours wants it, the
     // document takes it (zooming or a reload can drop it on the floor).
     if (me.focused && !this.editing && !this.typing.size && !this.handle.is_focused()) this.handle.focus();
     const others = panes().filter((p) => p.tab === me.tab && p.pane !== me.pane);
-    if (!cl && !others.length && !this.autostarted) { this.autostarted = true; this.startClaude(cx); }
-    if (cl && this.startedAt && !this.tucked) {
+    if (!cl && !others.length && !this.autostarted) { this.autostarted = true; this.startAgent(cx); }
+    if (cl && this.startedAt && !this.tucked && this.connected()) {
       this.tucked = true;
       if (!me.zoomed && cl.status !== "blocked") run("pane.zoom", { pane: me.pane });
     }
-    if (cl && cl.pane !== this.clPane) { this.clPane = cl.pane; this.transcriptPath = null; }
-    // One message at a time, and only to a Claude at rest: text typed while
-    // it works lands mid-turn, where its answer can't be told apart.
-    const atRest = cl && (cl.status === "idle" || cl.status === "done");
-    const f = this.inflight;
-    if (f && cl?.status === "working") f.worked = true;
-    if (f && (f.worked ? atRest && !this.data.comments.some((c) => c.status === "sent") : Date.now() - f.at > 45000)) this.inflight = null;
-    if (atRest && !this.sending && !this.inflight && !this.harvesting) this.flush(cl, cx);
-    // A turn ended: take Claude's answer from its transcript.
-    if (atRest && !this.harvesting && this.data.comments.some((c) => c.status === "sent" && c.asked)
-      && Date.now() - (this.harvestedAt ?? 0) > 1200) this.harvest(cx);
+    const silent = cl && this.startedAt && !this.connected() && Date.now() - this.startedAt > HELLO_MS;
+    if (silent !== Boolean(this.silent)) { this.silent = silent; cx.notify(); }
     if (this.editing && this.dirty && !this.saving && !this.conflict && Date.now() - this.editedAt > 700) this.save(cx);
-    if (this.persistAnchors && !this.sending) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}); cx.notify(); }); }
-  }
-
-  flush(cl, cx) {
-    const next = this.data.comments.find((c) => c.pending);
-    if (!next) return;
-    this.sending = true;
-    this.inflight = { id: next.id, at: Date.now(), worked: false };
-    cx.spawn(async (cx) => {
-      try {
-        const msg = next.pending;
-        const r = await hc(["send", cl.terminal, msg]).catch(() => ({ code: 1 }));
-        if (r.code !== 0) { this.inflight = null; return; }
-        await this.mutate((d) => { const c = d.comments.find((x) => x.id === next.id); if (c) { c.asked = msg; delete c.pending; c.status = "sent"; c.sent = Date.now(); } });
-      } finally {
-        this.sending = false; cx.notify();
-      }
-    });
-  }
-
-  // Claude Code records every turn in a JSONL transcript. The session id we
-  // gave it names the file; for a Claude we didn't start, find the file
-  // holding our message.
-  async locate(asked) {
-    if (this.transcriptPath) return this.transcriptPath;
-    let path = this.data.session ? await this.transcript(this.data.session) : null;
-    if (!path) {
-      const r = await exec("sh", ["-c", 'grep -lF -- "$1" "$HOME"/.claude/projects/*/*.jsonl 2>/dev/null | xargs -r ls -t | head -1',
-        "margin", asked.split("]")[0]]).catch(() => null);
-      path = r?.stdout.trim() || null;
-    }
-    this.transcriptPath = path;
-    return path;
-  }
-
-  // Transcripts outgrow what a mod can read (an image Claude looks at is
-  // inlined), so margin.py reads them.
-  harvest(cx) {
-    this.harvesting = true;
-    const f = this.inflight;
-    cx.spawn(async (cx) => {
-      try {
-        const open = this.data.comments.filter((c) => c.status === "sent" && c.asked);
-        const path = await this.locate(open[0].asked);
-        if (!path) return;
-        const asked = Object.fromEntries(open.map((c) => [c.id, c.asked]));
-        const r = await exec("python3", [this.script, "answers", path, this.file, JSON.stringify(asked)], { timeout: 20000 }).catch(() => null);
-        let answers = {};
-        try { answers = JSON.parse(r?.stdout || "{}"); } catch { /* none */ }
-        if (!Object.keys(answers).length) return;
-        await this.mutate((d) => {
-          for (const c of d.comments) {
-            const a = answers[c.id];
-            if (!a || c.status !== "sent") continue;
-            const already = c.thread.some((m) => m.who === "claude" && m.at >= (c.sent ?? 0));
-            if (!already) c.thread.push({ who: "claude", text: a.text, at: Date.now(), ...(a.edits.length ? { edits: a.edits.length } : {}) });
-            if (a.edits.length) c.follow = a.edits;
-            c.status = "answered";
-          }
-        });
-      } finally {
-        // The turn our message started has ended and been read: the next can go.
-        if (f && f === this.inflight && f.worked) this.inflight = null;
-        this.harvesting = false; this.harvestedAt = Date.now(); cx.notify();
-      }
-    });
+    if (this.persistAnchors) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}); cx.notify(); }); }
   }
 
   message(c, text, reply) {
@@ -417,7 +365,7 @@ export default class Margin extends View {
         const c = { id: `c${n}`, quote: sel.quote, start: sel.start, end: sel.end, status: "queued", created: Date.now(),
           thread: [{ who: "you", text, at: Date.now() }] };
         if (sel.point) c.point = { x: Math.round(sel.point.x * 1000) / 1000, y: Math.round(sel.point.y * 1000) / 1000 };
-        c.pending = this.message(c, text, false);
+        c.ask = newAsk(c, this.message(c, text, false));
         d.comments.push(c);
       });
       cx.notify();
@@ -437,7 +385,8 @@ export default class Margin extends View {
         if (!c) return;
         c.thread.push({ who: "you", text, at: Date.now() });
         c.status = "queued";
-        c.pending = this.message(c, text, true);
+        delete c.why; delete c.whyText; delete c.lastAsk;
+        c.ask = newAsk(c, this.message(c, text, true));
       });
       cx.notify();
     });
@@ -445,14 +394,32 @@ export default class Margin extends View {
 
   startReply(id) {
     const c = this.data.comments.find((x) => x.id === id);
-    if (!c || c.status === "resolved" || c.status === "queued" || c.status === "sent") return;
+    if (!c || c.status === "resolved" || c.ask) return;
     this.open = id; this.replyTo = id; this.sel = null; this.composing = false;
     this.reply.focus();
   }
 
   resolve(id, resolved, cx) {
     cx.spawn(async (cx) => {
-      await this.mutate((d) => { const c = d.comments.find((x) => x.id === id); if (c) { c.status = resolved ? "resolved" : "answered"; delete c.pending; } });
+      // Resolving a thread still waiting for the agent takes the message back
+      // (if the agent hasn't taken it yet).
+      await this.mutate((d) => { const c = d.comments.find((x) => x.id === id); if (c) { c.status = resolved ? "resolved" : "answered"; delete c.ask; delete c.why; delete c.whyText; } });
+      cx.notify();
+    });
+  }
+
+  // An interrupted message goes again, as a new ask.
+  resend(id, cx) {
+    const c = this.data.comments.find((x) => x.id === id);
+    if (!c || c.status !== "interrupted" || !c.lastAsk?.text) return;
+    cx.spawn(async (cx) => {
+      await this.mutate((d) => {
+        const c = d.comments.find((x) => x.id === id);
+        if (!c?.lastAsk?.text) return;
+        c.ask = newAsk(c, c.lastAsk.text);
+        c.status = "queued";
+        delete c.why; delete c.whyText; delete c.lastAsk;
+      });
       cx.notify();
     });
   }
@@ -695,7 +662,7 @@ export default class Margin extends View {
   }
 
   async loadImage(it) {
-    const r = await exec("python3", [this.script, "image", it.abs, `${appHome()}/data/margin/img`]).catch(() => null);
+    const r = await exec("python3", [this.script, "image", it.abs, `${appHome()}/data/${MOD}/img`]).catch(() => null);
     try { Object.assign(it, JSON.parse(r?.stdout ?? ""), { loading: false, missing: false }); }
     catch { Object.assign(it, { loading: false, missing: true }); }
     this.imagesChanged = true;
@@ -737,11 +704,11 @@ export default class Margin extends View {
       });
     const body = it.remote ? div().p(12).text_size(12).text_color(t.dim).child(`Remote image: ${img.src}`)
       : it.missing ? div().p(12).text_size(12).text_color(t.dim).child(`Can't show ${img.src}`)
-      : it.loading ? div() : image(`data/margin/img/${it.file}`).size_full();
+      : it.loading ? div() : image(`data/${MOD}/img/${it.file}`).size_full();
     return v_flex().id(`bw-${i}`).w_full().py(8).gap(6)
       .on_size_change((size, cx) => this.measure(this.bh, i, size.height / (Number(settings()?.zoom ?? 1) || 1), cx))
       .child(box.child(body)
-        .children(live.map((c, n) => pin(c.id, c.point, String(n + 1), c.id === this.hover || c.id === this.open, c.thread.at(-1)?.who === "claude" ? t.done : t.accent)))
+        .children(live.map((c, n) => pin(c.id, c.point, String(n + 1), c.id === this.hover || c.id === this.open, byAgent(c.thread.at(-1)) ? t.done : t.accent)))
         .when(Boolean(this.sel?.point && this.sel.start >= b.start && this.sel.start <= b.end), (el) => el.child(pin("new", this.sel.point, "+", true, t.working))))
       .when(Boolean(img.alt), (el) => el.child(div().text_size(12.5).text_color(t.dim).child(img.alt)));
   }
@@ -798,8 +765,8 @@ export default class Margin extends View {
     const files = await pickFiles({ prompt: "Open a Markdown document" });
     if (!files?.length) return;
     const me = this.self();
-    run("layout.switch", { name: "margin" });
-    run("tab.new", { mod: "margin", props: { file: files[0] } });
+    run("layout.switch", { name: MOD });
+    run("tab.new", { mod: MOD, props: { file: files[0] } });
     if (me) run("pane.close", { pane: me.pane });
   }
 
@@ -849,13 +816,15 @@ export default class Margin extends View {
   }
 
   bar(t) {
-    const cl = this.claude(), me = this.self();
+    const cl = this.agentPane(), me = this.self(), L = AGENT.label;
     const st = cl?.status ?? null;
-    const state = !cl ? ["Claude isn't running", t.dim]
-      : st === "working" ? ["Claude is working", t.working]
-      : st === "blocked" ? ["Claude needs you", t.blocked]
-      : st === "done" ? ["Claude is done", t.done]
-      : ["Claude is ready", t.idle];
+    const state = !cl ? [this.starting ? `Starting ${L}…` : `${L} isn't running`, t.dim]
+      : st === "blocked" ? [`${L} needs you`, t.blocked]
+      : this.silent ? [`${L} isn't connected`, t.blocked]
+      : st === "working" ? [`${L} is working`, t.working]
+      : !this.connected() ? [`${L} is starting`, t.dim]
+      : st === "done" ? [`${L} is done`, t.done]
+      : [`${L} is ready`, t.idle];
     const open = this.data.comments.filter((c) => c.status !== "resolved").length;
     const btn = (id, label, on) => div().id(id).px(8).py(3).rounded(5).cursor_pointer().text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
@@ -1010,11 +979,29 @@ export default class Margin extends View {
         .child(div().id("c-send").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.submitComment(cx)).child("Comment")));
   }
 
+  // The line under a thread saying where its message is: waiting for the
+  // agent, taken, being worked on, or how it ended if not with an answer.
+  footer(c, t) {
+    const cl = this.agentPane(), L = AGENT.label, blocked = cl?.status === "blocked";
+    if (c.status === "interrupted") {
+      const why = { aborted: "Interrupted", refused: `${L} declined to answer`, failed: c.whyText ?? `${L} stopped before it answered` }[c.why] ?? "Interrupted";
+      return [why, t.muted];
+    }
+    const at = stage(c, this.agent);
+    if (!at) return c.detached ? ["The passage was rewritten", t.dim] : null;
+    if (blocked) return [`${L} needs you`, t.blocked];
+    if (!cl) return [this.starting ? `Starting ${L}…` : `Waiting for ${L} to start · t starts it`, t.dim];
+    if (at === "working") return [`${L} is working…`, t.working];
+    if (this.silent) return [`${L} isn't connected: comments can't reach it`, t.blocked];
+    if (at === "submitted") return cl.status === "working" ? [`Queued behind what ${L} is doing`, t.dim] : [`Handed to ${L}…`, t.dim];
+    return [!this.connected() ? `Waiting for ${L} to start…` : `Sending to ${L}…`, t.dim];
+  }
+
   // Settled threads fold to one line so the gutter stays near its passages;
   // the newest answer and anything waiting stay open.
   folded(c) {
     if (this.open === c.id || this.replyTo === c.id) return false;
-    if (c.status === "queued" || c.status === "sent") return false;
+    if (c.ask || c.status === "interrupted") return false;
     if ((this.sel && this.composing) || this.replyTo || this.open) return true;
     const newest = this.data.comments.filter((x) => x.status === "answered").sort((p, q) => (q.thread.at(-1)?.at ?? 0) - (p.thread.at(-1)?.at ?? 0))[0];
     return newest?.id !== c.id || c.status === "resolved";
@@ -1025,7 +1012,7 @@ export default class Margin extends View {
     if (!c.point) return null;
     const same = this.data.comments.filter((x) => x.point && (this.showResolved || x.status !== "resolved") && x.quote === c.quote);
     return div().flex_none().size(16).rounded(8).flex().items_center().justify_center().text_size(10).text_color("#0a0a0a")
-      .bg(c.thread.at(-1)?.who === "claude" ? t.done : t.accent).child(String(same.indexOf(c) + 1));
+      .bg(byAgent(c.thread.at(-1)) ? t.done : t.accent).child(String(same.indexOf(c) + 1));
   }
 
   card(c, t) {
@@ -1033,49 +1020,47 @@ export default class Margin extends View {
     if (this.folded(c)) {
       const last = c.thread[c.thread.length - 1];
       return h_flex().id(`card-${c.id}`).px(10).py(7).gap(8).rounded(8).items_center().cursor_pointer()
-        .bg(c.id === this.hover ? t.raised : t.surface).border_l(2).border_color(last?.who === "claude" ? t.done : t.input)
+        .bg(c.id === this.hover ? t.raised : t.surface).border_l(2).border_color(byAgent(last) ? t.done : t.input)
         .when(c.status === "resolved", (el) => el.opacity(0.6))
         .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
         .when(Boolean(badge), (el) => el.child(badge))
-        .child(div().flex_none().text_size(11).text_color(last?.who === "claude" ? t.accent : t.dim).child(last?.who === "claude" ? "Claude" : "You"))
+        .child(div().flex_none().text_size(11).text_color(byAgent(last) ? t.accent : t.dim).child(byAgent(last) ? AGENT.label : "You"))
         .child(div().flex_1().min_w(0).truncate().text_size(12.5).text_color(t.muted).child(oneLine(last?.text ?? "", 140)))
         .when(c.thread.length > 2, (el) => el.child(div().flex_none().text_size(11).text_color(t.dim).child(String(c.thread.length))));
     }
-    const cl = this.claude();
     const replying = this.replyTo === c.id;
     const last = c.thread[c.thread.length - 1];
-    const waiting = c.status === "queued" || c.status === "sent";
-    const footer = c.status === "queued" ? [cl ? (cl.status === "blocked" ? "Waiting · Claude needs you" : "Sending to Claude…") : "Waiting for Claude to start", cl?.status === "blocked" ? t.blocked : t.dim]
-      : c.status === "sent" ? (cl?.status === "blocked" ? ["Claude needs you", t.blocked] : cl?.status === "working" ? ["Claude is working…", t.working] : ["Sent to Claude", t.dim])
-      : c.detached ? ["The passage was rewritten", t.dim]
-      : null;
+    const waiting = Boolean(c.ask);
+    const footer = this.footer(c, t);
     // Earlier turns shrink to one line so the latest exchange is what you
     // read; click one to read it whole.
     const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(12)
       .on_click((_e, cx) => { this.expanded.add(c.id); cx.notify(); })
-      .child(div().flex_none().text_size(11).text_color(m.who === "claude" ? t.accent : t.dim).child(m.who === "claude" ? "Claude" : "You"))
+      .child(div().flex_none().text_size(11).text_color(byAgent(m) ? t.accent : t.dim).child(byAgent(m) ? AGENT.label : "You"))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(m.text.replace(/[*_`#>]/g, ""), 160)));
     const msg = (m, i) => i < c.thread.length - 2 && !this.expanded.has(c.id) ? old(m, i) : v_flex().gap(2).pt(i ? 8 : 0)
-      .child(div().text_size(11).text_color(m.who === "claude" ? t.accent : t.dim).child(m.who === "claude" ? "Claude" : "You"))
+      .child(div().text_size(11).text_color(byAgent(m) ? t.accent : t.dim).child(byAgent(m) ? AGENT.label : "You"))
       .child(div().text_size(13).line_height(1.5).text_color(c.status === "resolved" ? t.muted : t.foreground).whitespace_normal()
-        .child(m.who === "claude" ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))
+        .child(byAgent(m) ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))
       .when(Boolean(m.edits), (el) => el.child(div().pt(3).text_size(11).text_color(t.dim).child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
     const link = (id, label, on, color) => div().id(id).cursor_pointer().text_color(color ?? t.dim).hover((s) => s.text_color(t.foreground))
       .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
     return v_flex().id(`card-${c.id}`).p(10).rounded(8).bg(c.id === this.hover || replying ? t.raised : t.surface)
-      .border_l(2).border_color(waiting ? t.working : last?.who === "claude" ? t.done : t.input)
+      .border_l(2).border_color(waiting ? t.working : byAgent(last) ? t.done : t.input)
       .when(c.status === "resolved", (el) => el.opacity(0.6))
       .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().text_size(11).text_color(t.dim).child(badge).child("Point on the image")))
       .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(12).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
       .children(c.thread.map(msg))
+      .when(Boolean(last?.note), (el) => el.child(div().pt(3).text_size(11).text_color(t.dim).child(last.note)))
       .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().text_size(11.5).text_color(footer[1])
         .when(footer[1] === t.working, (r) => r.child(div().frames(["◐", "◓", "◑", "◒"], 160)))
         .child(div().child(footer[0]))
-        .when(footer[1] === t.blocked, (r) => r.child(link(`open-${c.id}`, "Open terminal", () => this.openTerminal(), t.accent)))))
+        .when(footer[1] === t.blocked, (r) => r.child(link(`open-${c.id}`, "Open terminal", () => this.openTerminal(), t.accent)))
+        .when(c.status === "interrupted" && Boolean(c.lastAsk?.text), (r) => r.child(link(`resend-${c.id}`, "Resend", (cx) => this.resend(c.id, cx), t.accent)))))
       .when(replying, (el) => el.child(v_flex().pt(8).gap(6)
         .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.background).text_size(13).text_color(t.foreground))
         .child(h_flex().gap(10).text_size(11).text_color(t.dim).child(div().flex_1().child("⏎ send · esc"))
