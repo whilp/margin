@@ -121,7 +121,7 @@ status line while it works (`esc` interrupts), and an input line:
   the conversation back. Comments made meanwhile wait. There is never a
   second process on the session.
 
-Herdr sees the driver as Claude: it reports working / blocked / done / idle
+Herdr sees the driver as the agent (Claude, or whichever backend runs): it reports working / blocked / done / idle
 over OSC 7501, so the sidebar dots, sounds, notifications, `hc wait` and
 `hc interrupt` (Esc) all behave as they do with Claude's own TUI. Between
 turns that run back to back (a queued comment or message) it stays
@@ -189,7 +189,7 @@ the model it last used, so a `/model` switch stays. The footer shows the model.
   turns on a lock file beside it, and an unreadable file is never
   overwritten. It also keeps each backend's session id, so the conversation resumes
   after restarts.
-- **The channel**, `~/.config/herdr-app/data/margin/run/<doc>-<hash>/`:
+- **The channel**, `data/margin/run/<doc>-<hash>/` in the Herdr app's home (`~/.config/herdr-app`, or `$HERDR_APP_HOME`):
   the driver writes `state.json` (what it's doing, its pane's terminal id,
   every permission request waiting, any start error); the mod drops
   `inbox/*.json` there (permission answers with any question answers,
@@ -211,14 +211,13 @@ the model it last used, so a `/model` switch stays. The footer shows the model.
 
 ### Other agents
 
-The driver talks to the agent through the interface in `backend.py`, which
-documents every call and event: `start(session)`, `send({turn, text | ask})`,
-`interrupt()`, `answer(request, decision, message, answers)`, `read()`
-returning neutral events (`turn_start` / `turn_end` with turn ids, `text`,
-`tool` with any edit's `path` and `pairs`, `tool_done`, `permission` with a
-`preview` and any `questions`, `exit`, …), `stop()`; and, with safe
-defaults, `tui`, `set_mode`, `known`, `history`, `recall`, `cleanup` (what
-a killed driver left running) and `label`. `Process` there is the base for
+The driver talks to the agent through the interface in `backend.py`,
+which documents every call and event; read it there rather than here.
+In short: `start`, `send` (a typed message, one comment, or a batch),
+`interrupt`, `answer`, `read` (neutral events), `alive` and `stop`, plus
+calls with safe defaults. A remote agent with no shell here gets the
+`margin` tool and sends thread-sync events (`examples/backend_http.py`).
+`Process` there is the base for
 an agent run as a local child speaking JSON lines. `asks.py` words a
 comment as plain text and reads it back; any backend may use it.
 

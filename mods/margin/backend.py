@@ -19,8 +19,11 @@ writes the threads file itself (tests/test_remote.py, examples/).
 Calls the driver makes:
 
   start(session)                start or resume that conversation; raises when it can't
-                                (start_error words why). Any call may raise: the driver
-                                takes that as the agent stopping, never crashes
+                                (start_error words why). Any call may raise: one that
+                                acts (start, send, interrupt, answer, read, margin_done,
+                                set_mode, stop) is the agent stopping; one that only
+                                reads (alive, saved, known, recall, label...) falls back
+                                to a default. The driver never crashes
   send(msg) -> bool             one message, bound to a turn id the driver made:
                                   {turn, text}  typed by the person
                                   {turn, ask}   a margin comment, as data (below)
@@ -40,7 +43,9 @@ Calls the driver makes:
                                 none, read() runs every pass (0.1 s busy, 0.4 s
                                 idle); a remote agent with an I/O thread can
                                 hand back an os.pipe() it writes a byte to.
-  alive(), stop()               stop() waits: never two agents on one session
+  alive()                       REQUIRED in practice: the default, False, makes the
+                                driver start() again before every message
+  stop()                        waits: never two agents on one session
   pid() -> int | None           a local process, if there is one (optional)
   tui(session) -> argv | None   its own interactive program for the
                                 conversation (optional); run with env()
@@ -55,7 +60,9 @@ Calls the driver makes:
                                 and its edits that succeeded (as tool's edit)
   saved() -> dict               what a later driver needs to end this agent if
                                 this driver is killed (a local child's pid, a
-                                remote run's id); kept in state.json, opaque
+                                remote run's id); kept in state.json, opaque.
+                                Called on every state write, like label(), effort()
+                                and mode_label(): keep them cheap
   cleanup(saved, session)       after a crash: end what the dead driver left
                                 running; SAVED is what its saved() returned
   label(model) -> str           a model id as people read it
@@ -65,7 +72,13 @@ Calls the driver makes:
   start_error(e) -> str         why start() failed, in words
   new_session() -> id | None    an id for a new conversation, if the agent takes ours
   margin_done(id, ok, output)   the result of the agent's margin event ID: OUTPUT is
-                                what margin.py would print (ok) or why it failed
+                                what margin.py would print (ok) or why it failed. A
+                                margin event replayed with the same ID is not run
+                                again: its first result is sent again
+
+One Backend subclass per file: load() takes the first it finds. Class
+attributes the driver reads: app, name, program, modes, quiet_modes,
+tui_exit, commands, slash (see Backend below).
 
 A backend is made with (cwd, doc, script, mode, allow, args): the folder,
 the document, margin.py's path, the permission mode (None: the agent's
@@ -88,13 +101,21 @@ Events are dicts with a "kind":
   turn_end {turns: [turn ids] | None, reason: done|interrupted|error, text, error?, cost?, local}
                                       a turn_end naming nothing of ours never
                                       touches the threads file; turns None (a
-                                      backend without turn ids): it ends ours
+                                      backend without turn ids): it ends ours.
+                                      local: a turn that never reached the model
+                                      (a /command answered by the agent's program)
   text_delta {text}, text {text}      streamed text, then the finished block
   thinking_delta {text}, thinking {text}
                                       streamed thinking, then the finished thought
                                       (text may be empty: thinking it does not show)
-  user {text, head?, quote?}          history only: what the person said
+  user {text, head?, quote?, comment?, images?}
+                                      history only: what the person said (COMMENT: the
+                                      thread id, whose passage the pane shows)
   tool {id, name, title, edit?: {path, pairs, whole}, input_size?, outside?}
+                                      edit: a change to a file, PATH absolute (Backend.path)
+                                      and PAIRS [(old, new)] (whole: new is the whole file).
+                                      A complete tool without edit is diffed: what it
+                                      changed in the document counts as edits
                                       input_size: the call's input is still streaming
                                       (that many characters so far); the same id comes
                                       again, the last time complete
@@ -103,6 +124,7 @@ Events are dicts with a "kind":
                                       counted for the running turn
   tool_done {id, ok, output}
   permission {id, tool, tool_id, title, input, always, preview?, questions?}
+                                      tool_id: the tool event it is for, if any
   permission_cancel {id}
   usage {context?, window?, output?, cost?}
                                       tokens in the context window, its size, output
@@ -114,10 +136,13 @@ Events are dicts with a "kind":
                                       answers with margin_done(id, ...)
   thread {ref, quote, messages, status?}
                                       a thread started elsewhere, on the first exact match
-                                      of QUOTE; REF is the other side's id for it; status
-                                      answered (default) or resolved
+                                      of QUOTE; REF (required) is the other side's id for
+                                      it; status answered (default) or resolved. A thread
+                                      the agent started with the margin tool already has
+                                      a Margin id: name it by id (with its ref) instead
   message {ref | id, message}         a message added elsewhere to the thread named by REF
-                                      (or by ID, Margin's own, for a thread started here)
+                                      (or by ID, Margin's own, for a thread started here;
+                                      a REF given with it is kept, so later events may use it)
   resolve {ref | id, message?}, reopen {ref | id}
                                       a thread resolved, with a last word, or reopened
                                       elsewhere
@@ -129,7 +154,8 @@ Events are dicts with a "kind":
 
 The driver cleans every string in an event of escapes and control
 characters before it draws or stores it, so a backend passes text as the
-agent wrote it.
+agent wrote it. (margin and thread-sync events are stored as sent, so their
+quotes still match the document; they are cleaned where the pane draws them.)
 
 A preview is {kind: diff, path, pairs, whole} | {kind: command, text} |
 {kind: text, text}. A question is {question, header, multi, other,

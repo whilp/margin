@@ -59,7 +59,10 @@ A comment:
     `changed` counts edits that landed first. The mod offers Resend,
     which copies `asked` back to `ask` and sets `queued`.
   - `resolved`: closed. A turn that ends after this leaves it resolved.
-    `was` keeps an `interrupted` or `error` status it had, for a reopen.
+    `was` keeps an `interrupted` or `error` status it had, for a reopen;
+    resolved while its turn runs, `was` is `sent` and the driver writes
+    the turn's real end there, so a reopen brings back how it ended.
+    This holds for one comment and for a batch alike.
 - A batch in flight: every comment in it is `sent` with the same `turn`.
   The agent answers each thread with `margin.py reply` during the turn. At
   the turn's end, a comment it answered is `answered` whatever ended the
@@ -78,8 +81,8 @@ A comment:
 Who writes what:
 
 - The mod adds comments and replies (status `queued`, with `ask`; a
-  queued comment drops any earlier `turn`, `asked`, `sent`, `error` and
-  `changed`), resolves and reopens, resends, and moves anchors. A `draft`
+  queued comment drops any earlier `turn`, `asked`, `sent`, `error`,
+  `changed` and `batch`), resolves and reopens, resends, and moves anchors. A `draft`
   takes no reply and is never resolved: it is sent or discarded. These changes are pure functions
   in `protocol.js`, tested in `tests/doc.test.js`.
 - The driver moves `queued` to `sent` and writes the turn's end.
@@ -145,7 +148,9 @@ order (a file that doesn't parse yet is left for 2 s, in case it is
 still being written):
 
 - `{type: "permission", id, decision: allow | always | deny, answers?, message?}`.
-  `message` is what the agent should do instead (with deny).
+  Any other decision, or `always` where the request doesn't offer it, is
+  ignored. `message` is what the agent should do instead (with deny; the
+  mod doesn't send it today, the pane does).
   `answers` maps each question to a label (or a list for a multi-choice
   question).
 - `{type: "interrupt", turn?}`: stop the turn. With `turn`, only that
