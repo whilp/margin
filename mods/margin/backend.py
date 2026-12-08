@@ -25,7 +25,8 @@ Calls the driver makes:
   alive(), stop()               stop() waits: never two agents on one session
   pid() -> int | None           a local process, if there is one (optional)
   tui(session) -> argv | None   its own interactive program for the
-                                conversation (optional)
+                                conversation (optional); run with env()
+  env() -> dict                 the environment for its processes
   set_mode(mode) -> bool        change the permission mode (one of `modes`)
   known(session) -> bool        it has a record of SESSION (resume, not start)
   history(session) -> [event]   that record as user / text / tool / tool_done events
@@ -125,6 +126,11 @@ class Backend:
     def tui(self, session):
         return None
 
+    def env(self):
+        """The environment for the agent's processes: margin.py signs what
+        it writes with MARGIN_AGENT."""
+        return dict(os.environ, MARGIN_AGENT=self.name)
+
     def set_mode(self, mode):
         return False
 
@@ -160,7 +166,7 @@ class Process(Backend):
         self.stderr = []         # the last lines it wrote that were not events
         self.proc = subprocess.Popen(argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE if stderr else subprocess.DEVNULL, start_new_session=True,
-                                     env=dict(os.environ, MARGIN_AGENT=self.name))
+                                     env=self.env())
         for f in self.fds():
             os.set_blocking(f.fileno(), False)
 

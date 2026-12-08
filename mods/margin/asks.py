@@ -35,7 +35,7 @@ def render(ask):
     """A margin ask (backend.py documents its fields) as the message the agent
     reads. The bracketed header line tells it which document and
     thread; the person's text follows whole, newlines and all. Quotes in
-    the passage are escaped, so said() reads it back exactly."""
+    the passage are escaped, so unrender() reads it back exactly."""
     at = f"[margin {ask.get('doc', '')} {ask.get('id', '')} · line {ask.get('line', 1)}]"
     text = str(ask.get("text", "")).strip()
     if ask.get("kind") == "reply":
@@ -53,7 +53,7 @@ def render(ask):
 HEADER = re.compile(r'\[margin \S+ (\S+) · line \d+\] (?:on "((?:[^"\\]|\\.)*)"|(reply)|on image (\S+)[^:\n]*): (.*)$', re.S)
 
 
-def said(text):
+def unrender(text):
     """A message the person sent, read back from the record; a margin
     comment (render's wording) is shown as one."""
     m = HEADER.match(text)

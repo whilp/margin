@@ -161,7 +161,7 @@ class Driver(Pane):
         return True
 
     def new_turn(self, tid, cid=None):
-        return {"id": tid, "comment": cid, "about": cid and short(self.record.quote(cid)), "texts": [], "tools": {}, "edits": [], "count": 0, "started": time.time(), "activity": None, "out": 0}
+        return {"id": tid, "comment": cid, "about": cid and first_words(self.record.quote(cid)), "texts": [], "tools": {}, "edits": [], "count": 0, "started": time.time(), "activity": None, "out": 0}
 
     def begin(self, text=None, cid=None, ask=None, tid=None):
         """Sends one message as a new turn: TEXT typed by the person, or
@@ -381,7 +381,7 @@ class Driver(Pane):
         restore_tty(self.tty)
         self.chat.write(f"\r\nOpening {self.backend.name}'s own screen. Exit it (ctrl-d twice, or /exit) to come back to Margin.\r\n")
         try:
-            subprocess.run(argv, cwd=os.path.dirname(self.doc))
+            subprocess.run(argv, cwd=os.path.dirname(self.doc), env=self.backend.env())
         except OSError as e:
             print(f"Couldn't start it: {e}")
         finally:
@@ -560,7 +560,7 @@ class Driver(Pane):
                     pass
 
 
-def short(quote, n=6):
+def first_words(quote, n=6):
     """The first few words of a passage, to name its thread."""
     ws = (quote or "").split()
     return " ".join(ws[:n]) + ("…" if len(ws) > n else "") if ws else None

@@ -38,7 +38,8 @@ class Threads:
             self.warn(f"Couldn't update the threads file: {e}")
             return None
 
-    def said(self, text, **more):
+    def entry(self, text, **more):
+        """What the agent says in a thread (margin.said's shape, our agent's name)."""
         return dict({"who": "agent", "agent": self.agent, "text": text, "at": margin.now()}, **more)
 
     def quote(self, cid):
@@ -87,7 +88,7 @@ class Threads:
                 if c.get("id") != t["comment"] or c.get("turn") != t["id"]:
                     continue
                 if reason == "done":
-                    c["thread"] = c.get("thread", []) + [self.said(text or "(No answer.)", **({"edits": t["count"]} if t["count"] else {}))]
+                    c["thread"] = c.get("thread", []) + [self.entry(text or "(No answer.)", **({"edits": t["count"]} if t["count"] else {}))]
                     if t["edits"]:
                         c["follow"] = t["edits"]
                     if c.get("status") != "resolved":

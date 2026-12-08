@@ -20,7 +20,7 @@ import os
 import re
 import uuid
 
-from asks import render, said, short, system_prompt
+from asks import render, short, system_prompt, unrender
 from backend import Process
 
 EDIT_TOOLS = ("Edit", "MultiEdit", "Write")
@@ -118,13 +118,13 @@ class Claude(Process):
             self.sent[msg["turn"]] = text
         return ok
 
-    def ask(self, request):
+    def control_request(self, request):
         """A control request of ours (interrupt, mode)."""
         self.ids += 1
         return self.write({"type": "control_request", "request_id": f"margin-{self.ids}", "request": request})
 
     def interrupt(self):
-        return self.ask({"subtype": "interrupt"})
+        return self.control_request({"subtype": "interrupt"})
 
     def set_mode(self, mode):
         """Changes the permission mode of the running session, and of the
@@ -132,7 +132,7 @@ class Claude(Process):
         if mode not in self.modes:
             return False
         self.mode = mode
-        return not self.alive() or self.ask({"subtype": "set_permission_mode", "mode": mode})
+        return not self.alive() or self.control_request({"subtype": "set_permission_mode", "mode": mode})
 
     def answer(self, req, decision, message=None, answers=None):
         """decision: allow, always (allow and keep Claude's suggested rule) or
@@ -213,7 +213,7 @@ class Claude(Process):
                         if words.startswith("[Request interrupted"):
                             out.append({"kind": "notice", "text": "Interrupted."})
                         elif words and not words.startswith("<"):
-                            out.append(said(words))
+                            out.append(unrender(words))
                         if isinstance(content, str):
                             continue
                     e = {k: v for k, v in e.items() if k not in ("parent_tool_use_id", "isReplay")}
