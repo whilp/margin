@@ -244,7 +244,15 @@ export default class Margin extends View {
     return data;
   }
 
-  reanchor() { if (this.src !== null) for (const c of this.data.comments) anchor(this.src, c); }
+  // Each thread back on its quote. One that moved (text above it changed,
+  // here or outside) is saved on the next tick, so the file never keeps
+  // stale offsets for the driver, a backend or a later remap to trust.
+  reanchor() {
+    if (this.src === null) return;
+    let moved = false;
+    for (const c of this.data.comments) moved = anchor(this.src, c) || moved;
+    if (moved && !checking()) this.persistAnchors = true;
+  }
 
   watch(cx) {
     cx.spawn(async (cx) => {

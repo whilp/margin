@@ -117,7 +117,14 @@ export function nearest(src, text, at) {
   return best;
 }
 
+// Puts thread C on its quote in SRC. True when that moved it (its start,
+// end or quote changed), so the threads file needs the new place.
 export function anchor(src, c) {
+  const was = [c.start, c.end, c.quote];
+  place(src, c);
+  return c.start !== was[0] || c.end !== was[1] || c.quote !== was[2];
+}
+function place(src, c) {
   if (src.slice(c.start, c.end) === c.quote) { c.detached = false; return; }
   const best = nearest(src, c.quote, c.start);
   if (best >= 0) { c.start = best; c.end = best + c.quote.length; c.detached = false; return; }

@@ -49,6 +49,15 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   const w = "Hello, world. It's “quoted” (x).";
   eq("words drop trailing punctuation", texts(w, words(splitBlocks(w)[0])), ["Hello", "world", "It's", "quoted", "x"]);
 }
+// anchor says when it moved a thread, so the mod saves the new place
+{
+  const src = "Intro.\n\nGoverned endpoints.";
+  const c = { quote: "Governed", start: 30, end: 38 };          // stale: rows above it were deleted
+  eq("anchor: a moved quote is found and reported", [anchor(src, c), c.start, c.end], [true, 8, 16]);
+  eq("anchor: in place, nothing to save", anchor(src, c), false);
+  const gone = { quote: "Hadoop", start: 3, end: 9 };
+  eq("anchor: a lost quote detaches once", [anchor(src, gone), gone.detached, anchor(src, gone)], [true, true, false]);
+}
 // drafts: kept unsent, then sent one or all, oldest first; a draft can be thrown away
 {
   const d = { version: 1, comments: [] };
