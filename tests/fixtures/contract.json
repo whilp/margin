@@ -1,0 +1,47 @@
+{
+  "about": "The files Margin's mod (JS) and driver (Python) share, by example. PROTOCOL.md explains each field. tests/doc.test.js and tests/test_contract.py both load this file, so a renamed field fails both suites.",
+  "doc": "The cat sat on teh mat.\n\n![a cat](cat.png)\n",
+  "ask_input": {"doc": "doc.md", "id": "c1", "line": 1, "text": "fix this\n- and keep the cat", "quote": "teh mat"},
+  "image_ask_input": {"doc": "doc.md", "id": "c7", "line": 3, "text": "what is here?", "quote": "![a cat](cat.png)",
+                      "image": {"path": "/w/cat.png", "w": 640, "h": 480, "point": {"x": 0.25, "y": 0.5}}},
+  "threads": {
+    "version": 1,
+    "session": "3f1e3c2a-1111-4222-8333-444455556666",
+    "comments": [
+      {"id": "c1", "quote": "teh mat", "start": 15, "end": 22, "status": "queued", "created": 1, "thread": [{"who": "you", "text": "fix this\n- and keep the cat", "at": 1}],
+       "ask": {"kind": "comment", "doc": "doc.md", "id": "c1", "line": 1, "text": "fix this\n- and keep the cat", "quote": "teh mat"}},
+      {"id": "c2", "quote": "cat", "start": 4, "end": 7, "status": "sent", "created": 2, "thread": [{"who": "you", "text": "why a cat?", "at": 2}],
+       "asked": {"kind": "comment", "doc": "doc.md", "id": "c2", "line": 1, "text": "why a cat?", "quote": "cat"}, "turn": "T2", "sent": 3},
+      {"id": "c3", "quote": "sat", "start": 8, "end": 11, "status": "answered", "created": 3,
+       "thread": [{"who": "you", "text": "sits?", "at": 3}, {"who": "agent", "agent": "Claude", "text": "Changed it to **sits**.", "at": 4, "edits": 1}],
+       "asked": {"kind": "comment", "doc": "doc.md", "id": "c3", "line": 1, "text": "sits?", "quote": "sat"}, "turn": "T3", "sent": 4, "follow": ["sits"]},
+      {"id": "c4", "quote": "The", "start": 0, "end": 3, "status": "interrupted", "created": 4, "thread": [{"who": "you", "text": "A?", "at": 4}],
+       "asked": {"kind": "comment", "doc": "doc.md", "id": "c4", "line": 1, "text": "A?", "quote": "The"}, "turn": "T4", "sent": 5, "changed": 1, "follow": ["A"]},
+      {"id": "c5", "quote": "on", "start": 12, "end": 14, "status": "error", "created": 5, "thread": [{"who": "you", "text": "in?", "at": 5}],
+       "asked": {"kind": "comment", "doc": "doc.md", "id": "c5", "line": 1, "text": "in?", "quote": "on"}, "turn": "T5", "sent": 6, "error": "Claude stopped (exit code 1)."},
+      {"id": "c6", "quote": "mat", "start": 19, "end": 22, "status": "resolved", "created": 6,
+       "thread": [{"who": "agent", "agent": "Codex", "text": "A thread of my own.", "at": 6}, {"who": "claude", "text": "From an older Margin.", "at": 7}]},
+      {"id": "c7", "quote": "![a cat](cat.png)", "start": 25, "end": 42, "status": "queued", "created": 7, "point": {"x": 0.25, "y": 0.5},
+       "thread": [{"who": "you", "text": "what is here?", "at": 7}],
+       "ask": {"kind": "comment", "doc": "doc.md", "id": "c7", "line": 3, "text": "what is here?", "quote": "![a cat](cat.png)",
+               "image": {"path": "/w/cat.png", "w": 640, "h": 480, "point": {"x": 0.25, "y": 0.5}}}}
+    ]
+  },
+  "state": {
+    "pid": 4242, "child": 4243, "terminal": "t_1", "backend": "Claude", "app": "claude-code", "session": "3f1e3c2a-1111-4222-8333-444455556666",
+    "state": "blocked", "turn": "T2", "comment": "c2", "activity": null, "since": 1700000000000,
+    "permissions": [
+      {"id": "p1", "title": "Edit(doc.md)", "tool": "Edit", "always": true, "preview": {"kind": "diff", "path": "/w/doc.md", "pairs": [["teh", "the"]], "whole": false}, "questions": null},
+      {"id": "p2", "title": "a question", "tool": "AskUserQuestion", "always": false, "preview": null,
+       "questions": [{"question": "Which?", "header": "Pick", "multi": false, "options": [{"label": "A", "description": "a"}, {"label": "B", "description": ""}]}]}
+    ],
+    "mode": "auto", "error": null, "model": "claude-opus-5-5", "cost": 0.12, "queued": 0, "at": 1700000000001
+  },
+  "inbox": [
+    {"type": "permission", "id": "p1", "decision": "allow"},
+    {"type": "permission", "id": "p2", "decision": "allow", "answers": {"Which?": "A"}},
+    {"type": "interrupt"},
+    {"type": "retry"},
+    {"type": "tui"}
+  ]
+}

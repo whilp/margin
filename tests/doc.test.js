@@ -92,5 +92,19 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("channel: named for the document, unique per path", [a.startsWith("/h/data/m/run/my_notes.md-"), a !== b, a === channelOf("/h/data/m/run", "/w/my notes.md")], [true, true, true]);
 }
 
+// the contract with the driver (tests/fixtures/contract.json; test_contract.py reads the same file)
+{
+  const url = new URL("./fixtures/contract.json", import.meta.url);
+  const C = typeof fetch !== "undefined" && url.protocol.startsWith("http")
+    ? await (await fetch(url)).json()
+    : JSON.parse((await import("node:fs")).readFileSync(url, "utf8"));
+  const byId = Object.fromEntries(C.threads.comments.map((c) => [c.id, c]));
+  eq("contract: the ask the mod writes", askOf(C.ask_input), byId.c1.ask);
+  eq("contract: an image ask", askOf(C.image_ask_input), byId.c7.ask);
+  eq("contract: the threads file parses", parse(JSON.stringify(C.threads))?.comments.length, C.threads.comments.length);
+  eq("contract: authors", byId.c6.thread.map(authorOf), ["Codex", "Claude"]);
+  eq("contract: permission previews", C.state.permissions.map((p) => previewLines(p)), [["- teh", "+ the"], []]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 if (typeof document !== "undefined") document.body.textContent = out; else console.log(out);

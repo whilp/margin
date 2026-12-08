@@ -1,0 +1,98 @@
+# Margin's files: the contract between the mod and the driver
+
+The mod (`mods/margin/main.js`, JavaScript in Herdr) and the driver
+(`mods/margin/driver.py`, Python in the pane below) never call each other.
+They share three things: the threads file, `state.json` and the inbox.
+`tests/fixtures/contract.json` holds one example of each. Both test suites
+load it (`tests/doc.test.js`, `tests/test_contract.py`), so a field that one
+side renames fails both. Change this file, the fixture and both sides
+together.
+
+What the driver says to the agent is a different contract: see
+`mods/margin/backend.py`.
+
+## The threads file
+
+`.<doc>.comments.json`, beside the document. It is the queue and the
+record. Every writer compares before it replaces. The Python writers
+(`threads.py` through `margin.py`) also take turns on `<file>.lock`. An
+unreadable file is never overwritten.
+
+Top level: `version` (1), `session` (the agent's conversation id, so it
+resumes after restarts), `comments` (oldest first).
+
+A comment:
+
+- `id`: `c<n>`, the next number after the highest in the file.
+- `quote`, `start`, `end`: the passage, as source text and offsets in
+  UTF-16 code units. The mod moves them as the document changes.
+- `point`: `{x, y}`, fractions of an image's size, for a comment on a
+  point in an image.
+- `created`: milliseconds since the epoch.
+- `thread`: the messages, oldest first. Each has `who` (`you` or
+  `agent`), `text`, `at` (ms), and for the agent `agent` (its name) and
+  `edits` (passages it changed). `who: "claude"` is an older name for
+  `agent`; read it, never write it.
+- `status`, one of:
+  - `queued`: waiting for the driver. Has `ask`.
+  - `sent`: the driver gave it to the agent. Has `asked` (the ask), `turn`
+    (the turn id) and `sent` (ms).
+  - `answered`: the turn ended well. The answer is the last message.
+  - `interrupted`, `error`: the turn ended early. `error` says why;
+    `changed` counts edits that landed first. The mod offers Resend,
+    which copies `asked` back to `ask` and sets `queued`.
+  - `resolved`: closed. A turn that ends after this leaves it resolved.
+- `follow`: the new text of each edit the turn made to the document, so
+  the mod can move the thread to the rewritten passage.
+
+Who writes what:
+
+- The mod adds comments and replies (status `queued`, with `ask`),
+  resolves and reopens, resends, and moves anchors.
+- The driver moves `queued` to `sent` and writes the turn's end.
+- The agent, through `margin.py`, starts threads (`answered`, its own
+  message first), replies and resolves.
+
+## The ask
+
+The comment as data, never worded for one agent (`protocol.js` `askOf`):
+`{kind: comment | reply, doc, id, line, text, quote?, image?}`. `doc` is
+the file name, `line` the passage's first line, `quote` the passage (not on
+a reply), `image` `{path, w, h, point?}`. Text and quote are whole, newlines
+and all; only the backend's wording shortens anything.
+
+## The channel
+
+`<Herdr app home>/data/margin/run/<doc>-<hash>/` (`protocol.js`
+`channelOf`). The mod watches it.
+
+`state.json`, written by the driver whenever it changes and removed when the
+driver stops cleanly:
+
+- `pid`, `child`: the driver's process and the agent's local process (or
+  null). `terminal`: Herdr's id for the pane's terminal, so the mod finds
+  its own pane.
+- `backend`, `app`: the agent's name and its Herdr app name. `session`.
+- `state`: `ready`, `working`, `blocked` (a permission waits), `down` (the
+  agent can't start; see `error`), `tui` (the agent's own screen has the
+  pane).
+- `turn`, `comment`, `activity`, `since`: the turn running, the comment it
+  answers, what it is doing, when it started (ms).
+- `permissions`: every request waiting, oldest first:
+  `{id, title, tool, always, preview, questions}`. `preview` and
+  `questions` are as in `backend.py`.
+- `mode`, `model`, `cost`, `queued` (typed messages waiting), `error`,
+  `at`.
+
+`inbox/*.json`, written by the mod, read and deleted by the driver in name
+order:
+
+- `{type: "permission", id, decision: allow | always | deny, answers?}`.
+  `answers` maps each question to a label (or a list for a multi-choice
+  question).
+- `{type: "interrupt"}`: stop the turn.
+- `{type: "retry"}`: forget start failures and try the agent again.
+- `{type: "tui"}`: hand the pane to the agent's own screen.
+
+Other files there: `lock` (one driver per document), `mode` (the mode set
+with `/mode`), `history` (the pane's input history).

@@ -128,6 +128,8 @@ session (for an edit, usually `acceptEdits`).
 
 ## How it fits together
 
+`PROTOCOL.md` is the full list of fields in the files below.
+
 - **`.<name>.comments.json`**, beside the document, is the queue and the
   record. The mod adds a comment with status `queued` and an `ask`: the
   comment as data (`kind` comment or reply, `doc`, `id`, `line`, `quote`,

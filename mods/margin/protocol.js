@@ -1,6 +1,7 @@
 // What Margin and its driver agree on: the threads file beside the
 // document, where the driver keeps its state, and the shape of a comment
-// handed to the agent. margin.py and driver.py follow the same rules.
+// handed to the agent. margin.py and driver.py follow the same rules;
+// PROTOCOL.md lists every field.
 
 // The threads live beside the document in .<name>.comments.json.
 export const sidecarOf = (file) => file.replace(/([^/]+)$/, ".$1.comments.json");
