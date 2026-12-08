@@ -40,11 +40,83 @@ def current_question(p):
 
 
 class Pane:
-    """Needs the Driver's chat, editor, backend, turn, perms, queue and
-    friends; calls back submit's targets (begin, handoff, set_mode,
-    interrupt, decide)."""
+    """The pane's live area and keys, and the permission prompt: every
+    request waiting, which one has the keyboard, and answering them.
+    Needs the Driver's chat, editor, backend, turn, queue and friends;
+    calls back submit's targets (begin, handoff, set_mode, interrupt)."""
 
     GUARD = 0.4                   # seconds a new permission prompt ignores keys
+
+    def init_prompt(self):
+        self.perms = {}           # request id -> permission request waiting on the person, oldest first
+        self.asks = {}            # request id -> resolve(said) for its place in the conversation
+        self.perm_keys = False    # the keyboard answers the request, not the draft
+        self.perm_at = 0          # when the request now shown appeared: keys before GUARD are dropped
+        self.pick = 0             # the highlighted choice in it
+        self.why = None           # the request whose words are typed in the editor
+        self.why_kind = "deny"    # what they are: deny's reason, or a question's answer
+        self.why_draft = ""       # the draft they set aside to type them
+
+    def perm_focus(self):
+        """The request the pane's prompt shows: the oldest one waiting."""
+        return next(iter(self.perms.values()), None)
+
+    def add_perm(self, ev):
+        """A permission request: it waits in line, and shows in the conversation."""
+        first = not self.perms
+        ev = dict(ev, title=ev.get("title") or ev.get("tool") or "something", chosen=[], picked=set())
+        self.perms[ev["id"]] = ev
+        self.asks[ev["id"]] = self.chat.ask(ev, self.backend.name, lambda w, ev=ev: self.perm_detail(ev, w))
+        if first:
+            self.show_perm()
+
+    def cancel_perm(self, rid):
+        """The agent withdrew request RID; the prompt changes only if it showed it."""
+        shown = self.perm_focus()
+        if self.perms.pop(rid, None):
+            self.resolve(rid, "Withdrawn.")
+            if shown and shown["id"] == rid:
+                self.show_perm()
+
+    def resolve(self, rid, said):
+        done = self.asks.pop(rid, None)
+        if done:
+            done(said)
+        if self.why == rid:           # its words were being typed: the draft comes back
+            self.why = None
+            self.editor.set(self.why_draft)
+
+    def clear_perms(self, said):
+        for rid in list(self.perms):
+            self.resolve(rid, said)
+        self.perms.clear()
+
+    def decide(self, decision, where, answers=None, message=None, rid=None):
+        """Answers request RID (default: the one shown). A question is only
+        allowed with an answer to each of its questions."""
+        p = self.perms.get(rid) if rid else self.perm_focus()
+        if not p:
+            return False
+        if p.get("questions") and decision != "deny" and not (answers and all(q["question"] in answers for q in p["questions"])):
+            return False
+        shown = p is self.perm_focus()
+        del self.perms[p["id"]]
+        self.backend.answer(p, decision, message=message, answers=answers)
+        said = {"allow": "Allowed", "always": "Allowed for the rest of this session", "deny": "Denied"}[decision]
+        if p.get("questions"):
+            said = "Skipped" if decision == "deny" else "Answered"
+        if p.get("questions") and answers:
+            secret = {q["question"] for q in p["questions"] if q.get("secret")}
+            said += ": " + "; ".join("•••" if q in secret else ", ".join(a) if isinstance(a, list) else str(a) for q, a in answers.items())
+        said += " from the margin." if where == "margin" else "."
+        if message:
+            said += f" {message}"
+        self.resolve(p["id"], said)
+        if shown:
+            self.show_perm()
+        self.sync()
+        return True
+
 
     def perm_detail(self, ev, w):
         """What a permission request would do, as rows W cells wide."""

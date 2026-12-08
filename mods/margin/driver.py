@@ -69,20 +69,13 @@ class Driver(Pane):
         # One at a time: ours from the moment its message is sent until a
         # turn_end names it, or the agent's own (id None) while nothing of ours is.
         self.turn = None
-        self.perms = {}           # request id -> permission request waiting on the person, oldest first
-        self.perm_keys = False    # the keyboard answers the request, not the draft
-        self.perm_at = 0          # when the request now shown appeared: keys before GUARD are dropped
-        self.pick = 0             # the highlighted choice in it
+        self.init_prompt()
         self.mode = None          # the agent's permission mode
         self.queue = []           # what the person typed while a turn ran
         self.commands = []        # the agent's /commands, for tab completion
         self.comp = None          # tab completion in progress: {start, items, i, text}
         self.model = self.cost = self.error = None
         self.context = self.window = None   # tokens in the context window, and its size
-        self.asks = {}            # request id -> resolve(said) for its place in the conversation
-        self.why = None           # the request whose words are typed in the editor
-        self.why_kind = "deny"    # what they are: deny's reason, or a question's answer
-        self.why_draft = ""       # the draft they set aside to type them
         self.handing = False      # the agent's own TUI has the terminal
         self.status = None        # last OSC state sent
         self.written = None       # last state.json written
@@ -99,10 +92,6 @@ class Driver(Pane):
                 self.session = backend.new_session()
                 if self.session:
                     self.record.keep_session(self.backend_key, self.session)
-
-    def perm_focus(self):
-        """The request the pane's prompt shows: the oldest one waiting."""
-        return next(iter(self.perms.values()), None)
 
     def orphan(self):
         """Whatever an earlier driver left running when it was killed
@@ -260,18 +249,9 @@ class Driver(Pane):
                 self.landed(t, edit)
             self.chat.tool_done(ev["id"], ev["ok"], ev.get("output", ""))
         elif k == "permission":
-            first = not self.perms
-            ev = dict(ev, title=ev.get("title") or ev.get("tool") or "something", chosen=[], picked=set())
-            self.perms[ev["id"]] = ev
-            self.asks[ev["id"]] = self.chat.ask(ev, self.backend.name, lambda w, ev=ev: self.perm_detail(ev, w))
-            if first:
-                self.show_perm()
+            self.add_perm(ev)
         elif k == "permission_cancel":
-            shown = self.perm_focus()
-            if self.perms.pop(ev["id"], None):
-                self.resolve(ev["id"], "Withdrawn.")
-                if shown and shown["id"] == ev["id"]:
-                    self.show_perm()
+            self.cancel_perm(ev["id"])
         elif k == "usage":
             self.context = ev.get("context", self.context)
             if ev.get("cost") is not None:
@@ -322,19 +302,6 @@ class Driver(Pane):
             except OSError:
                 pass
 
-    def resolve(self, rid, said):
-        done = self.asks.pop(rid, None)
-        if done:
-            done(said)
-        if self.why == rid:           # its words were being typed: the draft comes back
-            self.why = None
-            self.editor.set(self.why_draft)
-
-    def clear_perms(self, said):
-        for rid in list(self.perms):
-            self.resolve(rid, said)
-        self.perms.clear()
-
     def finish(self, ev):
         """A turn ended. It answers the comments whose turn ids it names; a
         turn that names none of ours (the agent's own) answers nothing."""
@@ -364,32 +331,6 @@ class Driver(Pane):
         self.sync(done=ev["reason"] == "done")
 
     # ------------------------------------------------------------ the person
-
-    def decide(self, decision, where, answers=None, message=None, rid=None):
-        """Answers request RID (default: the one shown). A question is only
-        allowed with an answer to each of its questions."""
-        p = self.perms.get(rid) if rid else self.perm_focus()
-        if not p:
-            return False
-        if p.get("questions") and decision != "deny" and not (answers and all(q["question"] in answers for q in p["questions"])):
-            return False
-        shown = p is self.perm_focus()
-        del self.perms[p["id"]]
-        self.backend.answer(p, decision, message=message, answers=answers)
-        said = {"allow": "Allowed", "always": "Allowed for the rest of this session", "deny": "Denied"}[decision]
-        if p.get("questions"):
-            said = "Skipped" if decision == "deny" else "Answered"
-        if p.get("questions") and answers:
-            secret = {q["question"] for q in p["questions"] if q.get("secret")}
-            said += ": " + "; ".join("•••" if q in secret else ", ".join(a) if isinstance(a, list) else str(a) for q, a in answers.items())
-        said += " from the margin." if where == "margin" else "."
-        if message:
-            said += f" {message}"
-        self.resolve(p["id"], said)
-        if shown:
-            self.show_perm()
-        self.sync()
-        return True
 
     def set_mode(self, mode):
         modes = self.backend.modes
