@@ -62,7 +62,7 @@ function tintsOf(t) {
 const KEYS = {
   "j": (v) => v.go(v.cursor + 1), "down": (v) => v.go(v.cursor + 1), "ctrl-n": (v) => v.go(v.cursor + 1),
   "k": (v) => v.go(v.cursor - 1), "up": (v) => v.go(v.cursor - 1), "ctrl-p": (v) => v.go(v.cursor - 1),
-  "space": (v) => v.page(1), "pagedown": (v) => v.page(1), "ctrl-d": (v) => v.page(1), "ctrl-v": (v) => v.page(1),
+  "space": (v) => v.page(1), "pagedown": (v) => v.page(1), "ctrl-d": (v) => v.page(1),
   "shift-space": (v) => v.page(-1), "pageup": (v) => v.page(-1), "ctrl-u": (v) => v.page(-1), "alt-v": (v) => v.page(-1),
   "g": (v) => v.go(0, "top"), "home": (v) => v.go(0, "top"), "alt-<": (v) => v.go(0, "top"), "alt-shift-<": (v) => v.go(0, "top"), "alt-shift-,": (v) => v.go(0, "top"),
   "shift-g": (v) => v.go(v.blocks.length - 1), "end": (v) => v.go(v.blocks.length - 1),
@@ -82,13 +82,14 @@ const KEYS = {
   "alt-shift-left": (v) => v.growStart(-1), "alt-shift-right": (v) => v.growStart(1),
   "shift-v": (v) => v.selectBlock(),
   "c": (v) => v.compose(), "enter": (v) => v.compose(),
-  "cmd-v": (v, cx) => v.docPaste(cx), "ctrl-v": (v, cx) => v.docPaste(cx),
+  // ctrl-v pastes a picture, or pages down (Emacs) when the clipboard holds text.
+  "cmd-v": (v, cx) => v.docPaste(cx), "ctrl-v": (v, cx) => v.docPaste(cx, () => v.page(1)),
   "/": (v) => v.startFind(), "ctrl-f": (v) => v.startFind(),
   "n": (v) => v.findFrom((v.sel?.start ?? 0) + 1, 1), "shift-n": (v) => v.findFrom((v.sel?.start ?? 1) - 1, -1),
   "]": (v) => v.thread(1), "[": (v) => v.thread(-1),
   "o": (v) => { const c = v.current(); if (c) v.open = v.open === c.id ? null : c.id; },
   "r": (v) => { const c = v.current(); if (c) v.startReply(c.id); },
-  "x": (v, cx) => { const c = v.current(); if (c) v.resolve(c.id, c.status !== "resolved", cx); },
+  "x": (v, cx) => { const c = v.current(); if (c && c.status !== "draft") v.resolve(c.id, c.status !== "resolved", cx); },
   "e": (v, cx) => v.edit(true, cx),
   "t": (v, cx) => v.toggleTerminal(cx),
   "shift-o": (v, cx) => v.reopen(cx),
@@ -199,7 +200,16 @@ export default class Margin extends View {
 
   load(cx) {
     cx.spawn(async (cx) => {
-      const [src, raw, folds] = await Promise.all([readTextFile(this.file), readTextFile(this.side), readTextFile(this.foldsFile())]);
+      let src, raw, folds;
+      try {
+        [src, raw, folds] = await Promise.all([readTextFile(this.file), readTextFile(this.side), readTextFile(this.foldsFile()).catch(() => null)]);
+      } catch (e) {     // unreadable (not missing: that is null), maybe for a moment: say so and look again
+        this.banner = `Margin can’t read ${this.file.split("/").pop()}: ${e}`;
+        cx.timer.after(2000, (cx) => this.load(cx));
+        cx.notify();
+        return;
+      }
+      if (this.banner?.startsWith("Margin can’t read")) this.banner = null;
       try { this.folds = new Set(JSON.parse(folds ?? "{}")[this.file] ?? []); } catch { this.folds = new Set(); }
       this.setSource(src, cx);
       this.readThreads(raw);
@@ -306,7 +316,9 @@ export default class Margin extends View {
   async mutate(fn, cx) {
     for (let i = 0; i < 8; i++) {
       if (i) await new Promise((r) => cx.timer.after(25 * i, r));
-      const raw = await readTextFile(this.side).catch(() => null);
+      // A read that fails is not a missing file (null): writing then would drop every thread.
+      let raw;
+      try { raw = await readTextFile(this.side); } catch { continue; }
       const data = parse(raw);
       if (!data) { this.readThreads(raw); return false; }
       this.adopt(data);
@@ -372,28 +384,24 @@ export default class Margin extends View {
   // pane.split has no folder: the driver starts beside the document. The
   // driver keeps each backend's conversation id in the threads file, so the
   // conversation survives restarts.
-  startAgent(cx) {
+  // FORCE: start even within 8 s of the last start (the driver that
+  // started then has died, so there is nothing to race).
+  startAgent(cx, force = false) {
     const me = this.self();
     // Starting twice would race two drivers for one session (the driver's
     // lock turns the second away, but not before it shows up).
-    if (!me || this.starting || Date.now() - (this.startedAt ?? 0) < 8000) return;
-    this.starting = true;
+    if (!me || (!force && Date.now() - (this.startedAt ?? 0) < 8000)) return;
     this.startedAt = Date.now();
     this.before = new Set(panes().filter((p) => p.tab === me.tab).map((p) => p.pane));
-    cx.spawn(async (cx) => {
-      try {
-        const extra = props()?.agent_args ?? [];
-        const mode = props()?.permission_mode;
-        const backend = props()?.backend;
-        const allow = (props()?.allow ?? []).flatMap((c) => ["--allow", String(c)]);
-        const argv = ["sh", "-c", 'cd "$0" && exec python3 -B "$@"', this.dir, `${this.home}/driver.py`, this.file,
-          "--channel", this.channel, "--script", this.script,
-          ...(mode ? ["--mode", mode] : []), ...(backend ? ["--backend", backend] : []), ...allow, ...(extra.length ? ["--", ...extra] : [])];
-        run("pane.split", { pane: me.pane, direction: "down", argv });
-      } finally {
-        this.starting = false; cx.notify();
-      }
-    });
+    const extra = props()?.agent_args ?? [];
+    const mode = props()?.permission_mode;
+    const backend = props()?.backend;
+    const allow = (props()?.allow ?? []).flatMap((c) => ["--allow", String(c)]);
+    const argv = ["sh", "-c", 'cd "$0" && exec python3 -B "$@"', this.dir, `${this.home}/driver.py`, this.file,
+      "--channel", this.channel, "--script", this.script,
+      ...(mode ? ["--mode", mode] : []), ...(backend ? ["--backend", backend] : []), ...allow, ...(extra.length ? ["--", ...extra] : [])];
+    run("pane.split", { pane: me.pane, direction: "down", argv });
+    cx.notify();
   }
 
   // The mod talks to the driver by dropping a file in its inbox.
@@ -612,7 +620,7 @@ export default class Margin extends View {
       this.ownPane = null;
       if (Date.now() - (this.restartedAt ?? 0) > 30000) {
         this.restartedAt = Date.now();
-        cx.timer.after(800, (cx) => this.startAgent(cx));
+        cx.timer.after(800, (cx) => this.startAgent(cx, true));
       } else this.banner = `${this.agentName()}'s terminal keeps stopping; press t to start it again.`;
       cx.notify();
     });
@@ -695,7 +703,7 @@ export default class Margin extends View {
 
   startReply(id) {
     const c = this.data.comments.find((x) => x.id === id);
-    if (!c || c.status === "resolved" || c.status === "queued" || c.status === "sent") return;
+    if (!c || ["resolved", "queued", "sent", "draft"].includes(c.status)) return;   // a draft is edited, not replied to
     this.open = id; this.replyTo = id; this.sel = null; this.composing = false;
     this.reply.focus();
   }
@@ -881,7 +889,7 @@ export default class Margin extends View {
     this.foldWrite = (this.foldWrite ?? Promise.resolve()).then(async () => {
       for (let tries = 0; tries < 3; tries++) {
         const raw = await readTextFile(file);
-        let all = {}; try { all = JSON.parse(raw ?? "{}") ?? {}; } catch { all = {}; }
+        let all; try { all = JSON.parse(raw ?? "{}") ?? {}; } catch { return; }   // someone's hand edit: leave it be
         if (keep.length) all[me] = keep; else delete all[me];
         try { await writeTextFile(file, JSON.stringify(all, null, 1) + "\n", raw); return; } catch { /* another tab wrote: read again */ }
       }
@@ -1070,7 +1078,9 @@ export default class Margin extends View {
   // copy there (re-copied when the file changes) and reports its size.
   imageFor(src) {
     if (/^[a-z]+:/i.test(src)) return { remote: true };
-    const abs = src.startsWith("/") ? src : `${this.dir}/${decodeURI(src)}`;
+    let path = src;
+    try { path = decodeURI(src); } catch { /* a bare % (100%.png): the name as written */ }
+    const abs = src.startsWith("/") ? src : `${this.dir}/${path}`;
     let it = this.images.get(abs);
     if (!it) {
       it = { abs, loading: true };
@@ -1110,8 +1120,9 @@ export default class Margin extends View {
   attachTo(box, im) { if (!this.attach[box].some((x) => x.path === im.path)) this.attach[box].push(im); }
 
   // ⌘V on the document: an image starts a comment with it on the selection.
-  docPaste(cx) {
-    if (cx.read_from_clipboard?.() !== undefined) return;
+  // ELSE runs when the clipboard holds text, not a picture.
+  docPaste(cx, otherwise = null) {
+    if (cx.read_from_clipboard?.() !== undefined) { otherwise?.(); return; }
     // The comment box opens only once there is a picture to put in it.
     cx.spawn(async (cx) => {
       const im = await this.keepImage(["paste"], this.imageDir, "c");

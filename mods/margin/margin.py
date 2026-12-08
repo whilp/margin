@@ -61,6 +61,9 @@ def parse(raw):
     if not isinstance(data, dict) or not isinstance(data.setdefault("comments", []), list) \
             or not all(isinstance(c, dict) and isinstance(c.get("id"), str) for c in data["comments"]):
         raise ValueError("not a threads file")
+    for c in data["comments"]:      # the same rule as protocol.js: a comment without a thread has none yet
+        if not isinstance(c.get("thread"), list):
+            c["thread"] = []
     data.setdefault("version", 1)
     return data
 
