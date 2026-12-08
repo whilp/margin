@@ -421,6 +421,7 @@ class Driver:
         if not self.sent:
             self.clear_perms("Withdrawn: the turn ended.")
             self.chat.end_stream()
+            self.chat.end_tools("Interrupted" if ev["reason"] == "interrupted" else "Stopped")
         if ev.get("cost") is not None:
             self.cost = ev["cost"]
         lead = f"  {GREY}└{RESET}  "
@@ -897,6 +898,7 @@ class Driver:
             if ev["kind"] in ("user", "text", "tool", "tool_done"):
                 self.on(ev)
         self.chat.end_stream()
+        self.chat.end_tools("No result")
         self.chat.note("Earlier conversation above.", GREY, lead=f"{GREY}─── {RESET}")
 
     # ------------------------------------------------------------ main loop

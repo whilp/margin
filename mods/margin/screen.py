@@ -712,11 +712,9 @@ class Tool(Block):
     def anim(self, chat):
         return int(time.monotonic() * 2) % 2 if self.state == "running" else None
 
-    def done(self, ok, output, edit=None):
+    def done(self, ok, output):
         self.state = "ok" if ok else "error"
         self.output = plain(output or "")
-        if edit:
-            self.edit = edit
         self.touch()
 
     def is_folded(self, chat):
@@ -919,11 +917,18 @@ class Chat:
             return resolve
         return self.add(Ask(req, agent, preview)).resolve
 
-    def tool_done(self, tid, ok, output, edit=None):
+    def tool_done(self, tid, ok, output):
         t = self.tools.pop(tid, None)
         if t:
-            t.done(ok, output, edit)
+            t.done(ok, output)
         return t
+
+    def end_tools(self, why):
+        """Tool calls that will never get a result (the turn was stopped,
+        the agent died, the record ends): no longer running."""
+        for t in self.tools.values():
+            t.done(False, why)
+        self.tools.clear()
 
     def toggle_all(self):
         self.verbose = not self.verbose

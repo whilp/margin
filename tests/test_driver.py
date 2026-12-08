@@ -371,6 +371,13 @@ class Mapping(unittest.TestCase):
         c2 = self.threads()["c2"]
         self.assertEqual((c2["status"], c2["error"]), ("error", "boom"))
 
+    def test_a_stopped_turn_ends_its_running_tools(self):
+        self.d.pump()
+        self.d.on({"kind": "tool", "id": "t9", "name": "Bash", "title": "Bash(sleep 100)"})
+        self.end([self.be.last()], reason="interrupted", text="")
+        self.assertEqual(self.d.chat.tools, {})
+        self.assertEqual(next(b.state for b in self.d.chat.blocks if getattr(b, "id", None) == "t9"), "error")
+
     def test_nothing_is_sent_when_marking_sent_fails(self):
         self.d.change = lambda fn: None
         self.d.pump()
