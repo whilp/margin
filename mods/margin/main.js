@@ -542,6 +542,9 @@ export default class Margin extends View {
       this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.base; this.editedAt = Date.now(); cx.notify(); });
       this.base = this.src;   // what the editor started from: saves expect the file to still say this
       this.editing = true;
+      // The caret starts where you were reading: the selection, else the block.
+      const at = this.sel?.start ?? this.blocks[this.cursor]?.start ?? 0;
+      this.editor.set_selected_range({ start: at, end: at });
       this.sel = null; this.replyTo = null;
       this.editor.focus();
     } else {
