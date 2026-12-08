@@ -731,7 +731,13 @@ export default class Margin extends View {
       while (j + 1 < this.blocks.length && tops[j + 1] + (this.bh[j + 1] ?? 0) <= tops[this.cursor] + vh - 24) j++;
       const above = tops[this.cursor] < Math.abs(this.scroll.offset().y);
       this.scroll.scroll_to_item(above ? this.cursor : j);
-    } else this.scroll.scroll_to_item(this.cursor);
+    } else {
+      // Where this leaves the view, for revealCard in the frame it lands.
+      const vh = this.scroll.viewport_size().height, off = Math.abs(this.scroll.offset().y), tops = this.tops();
+      const bt = tops[this.cursor] ?? 0, bb = bt + (this.bh[this.cursor] ?? 0);
+      this.landing = bb > off + vh ? bb - vh : bt < off ? bt : off;
+      this.scroll.scroll_to_item(this.cursor);
+    }
   }
 
   tops() { const out = []; let y = 18; for (let i = 0; i < this.blocks.length; i++) { out.push(y); y += this.bh[i] ?? 0; } return out; }
@@ -1214,6 +1220,7 @@ export default class Margin extends View {
     if (items.length) pos[0] = Math.max(0, pos[0]);
     for (let i = 1; i < items.length; i++) pos[i] = Math.max(pos[i], pos[i - 1] + h(items[i - 1]));
     let bottom = items.length ? pos.at(-1) + h(items.at(-1)) : 0;
+    this.revealCard(items[focus], pos[focus], h, tops);
     if (!items.length && !this.data.comments.length && !this.sel && !this.hints) {
       // First visit: the empty margin says how to start, then never again.
       items.push({ key: "hint", el: () => v_flex().gap(4).px(12).py(2).border_l(2).border_color(t.border).text_size(12).text_color(t.dim)
@@ -1237,11 +1244,32 @@ export default class Margin extends View {
       .text_size(15).text_color(tintsOf(t).text)
       .on_size_change((size, cx) => { const w = size.width / zoom; if (Math.abs((this.docW ?? 0) - w) > 0.5) { this.docW = w; cx.notify(); } })
       .children(docRows)
-      .child(row("tail", div().flex_1().max_w(MEASURE).pb(160)
+      .child(row("tail", div().flex_1().max_w(MEASURE).pb(Math.max(160, bottom - y + 40))
         .when(resolved > 0, (el) => el.child(div().id("resolved").pt(28).text_size(12).text_color(t.dim).cursor_pointer()
           .hover((s) => s.text_color(t.muted)).on_click((_e, cx) => { this.showResolved = !this.showResolved; cx.notify(); })
           .child(this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`)))))
       .child(div().absolute().top(0).left(gutterX).w(GUTTER).h(Math.max(y, bottom)).children(cards));
+  }
+
+  // The card you work with grows (sent, answered, a request) or changes:
+  // when its passage is on screen but the card runs past the bottom (the
+  // terminal below makes that common), scroll just enough to show it,
+  // never so far that the passage leaves the top.
+  revealCard(it, top, h, tops) {
+    if (!it || !it.el || it.block === undefined) return;
+    const sig = `${it.key}:${Math.round(h(it))}`;
+    const now = Math.abs(this.scroll.offset().y), off = this.landing ?? now;
+    this.landing = null;
+    if (sig === this.revealed) return;
+    const vh = this.scroll.viewport_size().height;
+    const bTop = tops[it.block] ?? 0, bBottom = bTop + (this.bh[it.block] ?? 0);
+    if (!vh || bBottom <= off || bTop >= off + vh) return;    // not looking at it
+    this.revealed = sig;
+    const want = Math.min(top + h(it), bTop + vh - 12);
+    if (want <= off + vh || off < now) return;                // fits, or moving up: the passage comes first
+    let k = this.blocks.findIndex((_b, j) => (tops[j] ?? 0) + (this.bh[j] ?? 0) >= want);
+    if (k < 0) k = this.blocks.length;      // the tail, padded to fit the gutter
+    this.scroll.scroll_to_item(k);
   }
 
   // A block with jump labels written over the first letters of its words,
