@@ -8,7 +8,7 @@ import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph } from "./doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove } from "./doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, queueReply, resend, setResolved, unread, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
@@ -86,6 +86,15 @@ const KEYS = {
   "y": (v) => v.permitKey("allow"), "a": (v) => v.permitKey("always"), "d": (v) => v.permitKey("deny"),
   "shift-r": (v, cx) => { const c = v.current(); if (c) v.resend(c.id, cx); },
   "?": (v) => { v.help = !v.help; }, "shift-/": (v) => { v.help = !v.help; },
+  "z": (v) => { v.zPending = true; },
+};
+
+// z and a second key fold sections by heading, as in vim.
+const FOLD_KEYS = {
+  "a": (v) => v.foldHere("toggle"), "c": (v) => v.foldHere("close"), "o": (v) => v.foldHere("open"),
+  "shift-m": (v) => v.foldDepth(0), "shift-r": (v) => v.foldDepth(Infinity),
+  "m": (v) => v.foldDepth(-1, true), "r": (v) => v.foldDepth(1, true),
+  ..."123456".split("").reduce((o, n) => ({ ...o, [n]: (v) => v.foldDepth(Number(n)) }), {}),
 };
 
 const HELP = [
@@ -100,6 +109,9 @@ const HELP = [
   ["c ⏎", "comment on the selection"], ["⌘v", "comment with the image you copied"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
   ["⇧r", "resend an interrupted message"], ["y a d", "allow, always allow, deny the first request"],
   ["1–9", "answer the first question"],
+  ["Sections"],
+  ["za", "fold, unfold this section"], ["zc zo", "fold, unfold it"], ["zM zR", "fold, unfold everything"],
+  ["zm zr", "show a heading level less, more"], ["z1–6", "show headings down to that level"],
   ["Document"],
   ["e", "edit the Markdown"], ["t", "the agent’s terminal"], ["⇧t", "the agent’s own screen (its TUI)"], ["esc", "cancel, close"],
 ];
@@ -120,6 +132,8 @@ export default class Margin extends View {
     this.bh = []; this.ch = {}; this.expanded = new Set(); this.more = new Set();
     this.images = new Map();       // absolute path -> { file, w, h } copied where Herdr can draw it
     this.cursor = 0;               // the block the keyboard is on
+    this.folds = new Set();        // folded headings, by headingKeys()
+    this.depth = null;             // the heading level zm, zr and z1–6 last showed down to
     this.composing = false;        // the composer is open on this.sel
     this.findQ = ""; this.finding = false; this.help = false;
     this.typing = new Set();       // text fields holding the keyboard
@@ -170,7 +184,8 @@ export default class Margin extends View {
 
   load(cx) {
     cx.spawn(async (cx) => {
-      const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]);
+      const [src, raw, folds] = await Promise.all([readTextFile(this.file), readTextFile(this.side), readTextFile(this.foldsFile())]);
+      try { this.folds = new Set(JSON.parse(folds ?? "{}")[this.file] ?? []); } catch { this.folds = new Set(); }
       this.setSource(src, cx);
       this.readThreads(raw);
       cx.notify();
@@ -717,6 +732,11 @@ export default class Margin extends View {
     if (k === "ctrl-s" || k === "cmd-s") { this.save(cx); return cx.stop_propagation(); }
     if (this.editing || this.fieldOpen() || !this.blocks.length) return;
     if (this.sel?.point && this.nudge(k)) { this.kb = true; cx.stop_propagation(); return cx.notify(); }
+    if (this.zPending) {
+      this.zPending = false;
+      if (k !== "escape" && FOLD_KEYS[k]) { this.kb = true; FOLD_KEYS[k](this); }
+      cx.stop_propagation(); return cx.notify();
+    }
     const act = KEYS[k];
     if (!act) return;
     this.kb = true;
@@ -728,7 +748,14 @@ export default class Margin extends View {
   // ------------------------------------------------------------ keyboard
 
   go(i, how) {
-    this.cursor = Math.max(0, Math.min(this.blocks.length - 1, i));
+    const dir = i < this.cursor ? -1 : 1;
+    i = Math.max(0, Math.min(this.blocks.length - 1, i));
+    // Folded blocks are passed over: on in the direction of travel, else back.
+    const hid = this.foldInfo().by;
+    let j = i; while (hid[j] >= 0 && j + dir >= 0 && j + dir < this.blocks.length) j += dir;
+    if (hid[j] >= 0) { j = i; while (hid[j] >= 0 && j - dir >= 0 && j - dir < this.blocks.length) j -= dir; }
+    if (hid[j] >= 0) j = hid[j];
+    this.cursor = j;
     if (how === "top") {
       // Bring the block to the top: reveal the last block that still fits
       // on screen below it.
@@ -746,6 +773,84 @@ export default class Margin extends View {
     }
   }
 
+  // ------------------------------------------------------------ folds
+
+  foldsFile() { return `${appHome()}/data/${MOD}/folds.json`; }
+
+  // Which folded heading hides each block (-1: shown), worked out again
+  // only when the text or the folds change.
+  foldInfo() {
+    const sig = [...this.folds].join("\n");
+    if (this._fold?.blocks === this.blocks && this._fold.sig === sig) return this._fold;
+    const keys = headingKeys(this.blocks);
+    return (this._fold = { blocks: this.blocks, sig, keys, by: foldedBy(this.blocks, keys, this.folds) });
+  }
+
+  setFolds(next) {
+    this.folds = next;
+    const by = this.foldInfo().by;
+    if (by[this.cursor] >= 0) this.cursor = by[this.cursor];
+    const file = this.foldsFile(), me = this.file, keep = [...next];
+    if (checking()) return;
+    // Remembered per document, one write at a time so the last change wins;
+    // a missing or broken file starts afresh.
+    this.foldWrite = (this.foldWrite ?? Promise.resolve()).then(async () => {
+      for (let tries = 0; tries < 3; tries++) {
+        const raw = await readTextFile(file);
+        let all = {}; try { all = JSON.parse(raw ?? "{}") ?? {}; } catch { all = {}; }
+        if (keep.length) all[me] = keep; else delete all[me];
+        try { await writeTextFile(file, JSON.stringify(all, null, 1) + "\n", raw); return; } catch { /* another tab wrote: read again */ }
+      }
+    }).catch(() => {});
+  }
+
+  // Fold or unfold heading I (a heading block); the key list's za, zc, zo.
+  fold(i, how) {
+    const k = this.foldInfo().keys[i];
+    if (!k) return;
+    const next = new Set(this.folds), shut = how === "toggle" ? !next.has(k) : how === "close";
+    if (shut) next.add(k); else next.delete(k);
+    this.setFolds(next);
+  }
+
+  // The keyboard's section: its heading, or the heading above the block.
+  // Closing from inside a section lands on its heading.
+  foldHere(how) {
+    let h = sectionOf(this.blocks, this.cursor);
+    if (h < 0) return;
+    // zc on a heading already folded folds the section around it.
+    if (how === "close" && this.folds.has(this.foldInfo().keys[h])) h = headingsAbove(this.blocks, h)[0] ?? h;
+    this.fold(h, how);
+    if (how === "open") return;
+    const by = this.foldInfo().by;
+    this.cursor = by[h] >= 0 ? by[h] : h;
+    this.go(this.cursor);
+  }
+
+  // Show headings down to level N: every heading at N folds, the rest open.
+  // 0 folds everything to the top level there is; Infinity opens all.
+  foldDepth(n, step) {
+    const levels = this.blocks.map((b) => headingLevel(b.text)).filter(Boolean);
+    if (!levels.length) return;
+    const top = Math.min(...levels), deep = Math.max(...levels);
+    if (step) n += this.depth ?? deep + 1;
+    if (n > deep) { this.depth = null; this.setFolds(new Set()); return; }
+    n = Math.max(top, n);
+    this.depth = n;
+    const keys = this.foldInfo().keys;
+    this.setFolds(new Set(this.blocks.map((b, i) => (headingLevel(b.text) >= n ? keys[i] : null)).filter(Boolean)));
+    this.go(this.cursor);
+  }
+
+  // Open whatever folds hide block I (a thread, a find, a question).
+  reveal(i) {
+    const keys = this.foldInfo().keys;
+    const shut = headingsAbove(this.blocks, i).map((j) => keys[j]).filter((k) => this.folds.has(k));
+    if (!shut.length) return;
+    const next = new Set(this.folds); for (const k of shut) next.delete(k);
+    this.setFolds(next);
+  }
+
   tops() { const out = []; let y = 18; for (let i = 0; i < this.blocks.length; i++) { out.push(y); y += this.bh[i] ?? 0; } return out; }
 
   page(dir) {
@@ -760,6 +865,7 @@ export default class Margin extends View {
     this.sel = { start, end, quote: this.src.slice(start, end) };
     this.composing = false;
     const i = this.blockAt(start);
+    if (i >= 0) this.reveal(i);
     if (i >= 0 && i !== this.cursor) this.go(i);
   }
 
@@ -781,7 +887,7 @@ export default class Margin extends View {
   hintsFor(mode, ch) {
     const vh = this.scroll.viewport_size().height, y = Math.abs(this.scroll.offset().y), tops = this.tops();
     const seen = [];
-    this.blocks.forEach((b, i) => { const top = tops[i], bot = top + (this.bh[i] ?? 0); if (bot > y && top < y + vh) seen.push(...visibleWords(b)); });
+    this.blocks.forEach((b, i) => { const top = tops[i], bot = top + (this.bh[i] ?? 0); if (bot > y && top < y + vh && this.foldInfo().by[i] < 0) seen.push(...visibleWords(b)); });
     const hits = seen.filter((w) => this.src[w.start].toLowerCase() === ch);
     if (!hits.length) return null;
     const from = this.sel ? (mode === "extend" ? this.sel.end : this.sel.start) : this.blocks[this.cursor].start;
@@ -1035,6 +1141,7 @@ export default class Margin extends View {
     else next = dir > 0 ? (live.find((c) => c.start >= here) ?? live[0]) : ([...live].reverse().find((c) => c.start < here) ?? live.at(-1));
     this.open = next.id; this.hover = next.id;
     const i = this.blockAt(next.start);
+    this.reveal(i);
     this.go(i);
   }
 
@@ -1171,6 +1278,7 @@ export default class Margin extends View {
     if (!c || this.editing || this.fieldOpen()) return;
     this.open = c.id;
     const i = this.blockAt(c.start);
+    this.reveal(i);
     this.go(i);
   }
 
@@ -1256,7 +1364,12 @@ export default class Margin extends View {
     const zoom = Number(settings()?.zoom ?? 1) || 1;
     const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
     const tinted = live.filter((c) => c.id === this.hover || c.id === this.replyTo || !this.folded(c));
+    // Folded sections take no room; their threads wait on the folded heading.
+    const { keys, by } = this.foldInfo();
+    by.forEach((h, i) => { if (h >= 0) this.bh[i] = 0; });
+    const shown = live.filter((c) => by[this.blockAt(c.start)] < 0);
     const rows = this.blocks.map((b, i) => {
+      if (by[i] >= 0) return null;
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
@@ -1283,15 +1396,22 @@ export default class Margin extends View {
         const s = Math.max(this.sel.start, b.start), e = Math.min(this.sel.end, b.end);
         if (e > s) text = text.highlight_range(s - b.start, e - b.start, tintsOf(t).pending);
       }
+      // A folded heading ends in a quiet ⋯ (and how many threads it holds); a click opens it.
+      const shut = keys[i] && this.folds.has(keys[i]);
+      const hidden = shut ? live.filter((c) => by[this.blockAt(c.start)] === i).length : 0;
+      const body = !shut ? text : h_flex().items_center().gap(10).child(div().min_w(0).child(text))
+        .child(div().id(`unfold-${i}`).flex_none().text_size(14).text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
+          .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.fold(i, "open"); cx.notify(); })
+          .child(hidden ? `⋯ ${hidden} ${hidden === 1 ? "thread" : "threads"}` : "⋯"));
       // A heading sits closer to the text it leads than to the text above it.
-      return div().id(`bw-${i}`).w_full().pt(i && /^#{1,6}\s/.test(b.text) ? 18 : 5).pb(5).line_height(1.45)
-        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(text);
+      return div().id(`bw-${i}`).w_full().pt(i && headingLevel(b.text) ? 18 : 5).pb(5).line_height(1.45)
+        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(body);
     });
     // The gutter: each card beside its passage, pushed down past the one above.
     const tops = []; let y = 0;
     for (let i = 0; i < this.blocks.length; i++) { tops.push(y + 18); y += this.bh[i] ?? 0; }
     y += 18;
-    const items = live.map((c) => ({ key: c.id, at: c.start, block: this.blockAt(c.start), el: () => this.card(c, t) }));
+    const items = shown.map((c) => ({ key: c.id, at: c.start, block: this.blockAt(c.start), el: () => this.card(c, t) }));
     if (this.sel && this.composing) items.push({ key: "composer", at: this.sel.start, block: this.blockAt(this.sel.start), el: () => this.composer(t), first: true });
     items.sort((p, q) => p.block - q.block || (q.first ? 1 : 0) - (p.first ? 1 : 0) || p.at - q.at);
     // The card you're working with sits exactly beside its passage; the
@@ -1325,11 +1445,13 @@ export default class Margin extends View {
     const gutterX = (W - contentW) / 2 + contentW - GUTTER;
     const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(28)
       .child(h_flex().flex_1().min_w(0).max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
-    const docRows = rows.map((r, i) => row(`row-${i}`, div().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
+    const docRows = rows.map((r, i) => !r ? row(`row-${i}`, div().flex_1().h(0)) : row(`row-${i}`, div().id(`bd-${i}`).relative().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
       // The keyboard's block: a faint wash behind it, not a bar beside it.
       .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface))
       // A click puts the keyboard's block where you clicked, so ⌘V, a drop or e acts there.
       .on_mouse_down("left", (_e, cx) => { if (this.cursor !== i || this.kb) { this.cursor = i; this.kb = false; cx.notify(); } })
+      .when(Boolean(keys[i]), (el) => el.on_hover((h, cx) => { const next = h ? i : this.hoverHead === i ? null : this.hoverHead; if (next !== this.hoverHead) { this.hoverHead = next; cx.notify(); } })
+        .child(this.foldMark(i, t)))
       .child(r))
       .when(i === 0, (el) => el.pt(18)));
     return div().id("doc").relative().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
@@ -1338,6 +1460,18 @@ export default class Margin extends View {
       .children(docRows)
       .child(row("tail", div().flex_1().max_w(MEASURE).pb(Math.max(160, bottom - y + 40))))
       .child(div().absolute().top(0).left(gutterX).w(GUTTER).h(Math.max(y, bottom)).children(cards));
+  }
+
+  // In the left margin of heading I: ▸ when folded (always), ▾ while the
+  // mouse is on the heading or the keyboard is on it. Clicking either folds.
+  foldMark(i, t) {
+    const shut = this.folds.has(this.foldInfo().keys[i]);
+    const seen = shut || this.hoverHead === i || (this.kb && this.cursor === i);
+    return h_flex().id(`fold-${i}`).absolute().left(-14).top(i ? 18 : 5).w(20).h(Math.max(20, (this.bh[i] ?? 40) - (i ? 23 : 10)))
+      .items_center().justify_center().cursor_pointer().text_size(13).text_color(t.dim).hover((s) => s.text_color(t.foreground))
+      .when(!seen, (el) => el.opacity(0))
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cursor = i; this.fold(i, "toggle"); cx.notify(); })
+      .child(shut ? "▸" : "▾");
   }
 
   // The card you work with grows (sent, answered, a request) or changes:

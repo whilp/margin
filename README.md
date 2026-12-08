@@ -54,14 +54,20 @@ tucks it away; `t` shows it.
 | `⇧r` | resend a message that was interrupted or failed |
 | `y` `a` `d` | allow, always allow (this session), deny the first thing Claude asks to do |
 | `1`–`9` | answer Claude's question: an option, Other… (type an answer), or Done on a multi-choice one |
+| `za` `zc` `zo` | fold, close, open the section under a heading (inside a section, its heading) |
+| `zM` `zR`, `zm` `zr`, `z1`–`z6` | fold, open every section; one heading level less, more; show headings down to that level |
 | `e` (ctrl-e) | edit the Markdown source; saves as you type; `esc` returns |
 | `t` (ctrl-`) | show or hide Claude's terminal |
 | `⇧t` (F2) | hand the conversation to Claude Code's own TUI in that terminal |
 | `?` | this list; `esc` cancels anything |
 
 With the mouse: select rendered text to comment (it snaps to whole words),
-click a point in an image, click a folded thread to open it, hover a thread
-to see the passage and the text Claude changed. Cards carry the one thing to
+click a point in an image, click a folded thread to open it, click the ▸ left
+of a heading (or its ⋯) to fold or open its section, hover a thread
+to see the passage and the text Claude changed. A folded heading counts the
+threads inside it; jumping to one (`]`, find, a question from Claude) opens
+the sections around it. Folds are kept per document in
+`data/margin/folds.json`. Cards carry the one thing to
 do next: **Stop** while Claude works on that comment, **Resend** after an
 interrupt or error, **Start** when nothing is running.
 
