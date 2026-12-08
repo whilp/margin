@@ -13,7 +13,8 @@ directly, and can start its own threads.
 ./install.sh
 ```
 
-It copies `mods/margin`, `layouts/margin.json` and
+It copies `mods/margin` (`main.js`, `doc.js`, `protocol.js`, `margin.py`,
+`mod.json`), `layouts/margin.json` and
 `themes/pierre-dark-colorblind.json` into `~/.config/herdr-app` and merges
 `keys.json` into yours (it never replaces a key you already use).
 
@@ -36,7 +37,7 @@ Everything works from the keyboard; the mouse does the same things.
 | `⇧f`, a letter, a label | stretch the selection to that word |
 | `w` `b` (`alt-f` `alt-b`) | select the next, previous word |
 | `+` `-` | grow the selection to the sentence, then the block; walk it back |
-| `v`, then `h` `l` / `←` `→` | select a sentence, move to the previous or next one |
+| `v`, then `h` `l` / `←` `→` | select a sentence, move to the previous or next one; on an image, put a point in its middle |
 | `⇧←` `⇧→` (`alt-⇧←` `alt-⇧→`) | shrink or grow the selection's end (start) by a word |
 | `⇧v` | select the whole block |
 | `/` text `⏎`, `n` `N` | find and select a passage, next, previous |
@@ -50,6 +51,19 @@ Everything works from the keyboard; the mouse does the same things.
 With the mouse: select rendered text to comment (it snaps to whole words), click a folded thread to
 open it, hover a thread to see the passage and the text Claude changed.
 
+Images: a block that is only an image (`![alt](path)`) is drawn, and you can
+comment on a point in it. Click where you mean (or `v`, then the arrows or
+`h` `j` `k` `l` to move the point, shift for fine steps) and write. Claude
+gets the image's path, its size and the point as percentages, and looks at it
+with its Read tool. Numbered pins mark each thread's point.
+
+## Claude needs no setup
+
+Nothing to configure on the Claude Code side: no hooks, no MCP server, no
+settings. Herdr already knows Claude's state, Margin starts Claude itself with
+an appended system prompt that explains the message format, and the answers
+come from the transcript Claude Code writes anyway.
+
 ## How it fits together
 
 Each layer already owns one truth; Margin only joins them.
@@ -57,10 +71,13 @@ Each layer already owns one truth; Margin only joins them.
 - **herdr-core owns live state and the terminal.** Claude Code reports
   working / blocked / done / idle over OSC 7501, so the tab, sidebar, sounds
   and notifications are right with no help, and Margin reads the same status.
-  Comments go in with `hc send`, never while Claude is blocked on a question.
+  Comments go in with `hc send`, one per turn and only while Claude is at
+  rest, so each answer belongs to one comment; the rest wait in the margin.
 - **Claude Code's transcript owns the conversation.** Margin starts Claude
-  with a `--session-id` it chooses (and `--resume`s it later), so it knows the
-  transcript file. When a turn settles it reads that turn: the final message
+  with a `--session-id` it chooses (and `--resume`s it whenever that
+  transcript exists), so it knows the transcript file. When a turn settles,
+  `margin.py answers` reads that turn (transcripts grow past what a mod can
+  read once Claude looks at an image): the final message
   becomes the margin reply, and every Edit to the document gives the exact new
   text, which highlights on hover and keeps the thread on rewritten passages.
   Claude needs no reply protocol; it just answers. The terminal stays a full
@@ -69,4 +86,18 @@ Each layer already owns one truth; Margin only joins them.
   either side show live.
 - **`.<name>.comments.json`** holds only what nothing else knows: which
   passage each thread is on, the person's words, and the session id.
-  `margin.py comment` lets Claude start a thread of its own.
+  `margin.py comment` lets Claude start a thread of its own. Both sides
+  write it compare-and-swap, and an unreadable file is never overwritten.
+- **Editing**: `e` saves as you type, against the text you started from; if
+  the file changed underneath (Claude edited it), Margin stops and asks:
+  keep yours or take theirs.
+
+## Code
+
+- `mods/margin/doc.js`: the text model, pure: blocks, sentences, words,
+  images, jump labels, and where each comment sits as the text moves.
+- `mods/margin/protocol.js`: the threads file and the message format.
+- `mods/margin/main.js`: the view, keys, pairing with Claude.
+- `mods/margin/margin.py`: transcript answers, image copies, and the
+  commands Claude uses.
+- `tests/run.sh`: margin.py tests with python3, the JS modules in headless Chrome.

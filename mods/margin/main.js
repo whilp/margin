@@ -16,7 +16,7 @@ const GUTTER = 300;
 const MEASURE = 720;
 
 // Pierre dark, protanopia/deuteranopia: tints the theme has no names for.
-const TINT = { mark: "#19283c", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad", hintDone: "#0b5cad66" };
+const TINT = { mark: "#19283c", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad" };
 
 // One key, one verb. Movement is j/k and the arrows; selection grows from a
 // sentence; c comments; / finds and selects; ] and [ walk the threads.
@@ -60,7 +60,7 @@ const HELP = [
   ["Select"],
   ["f a ·", "jump to a word starting with a"], ["⇧f a ·", "stretch the selection to it"],
   ["w b", "next, previous word"], ["v h l", "a sentence, previous, next"],
-  ["+ −", "grow to sentence, block; back"], ["⇧← ⇧→", "end in, out by a word"],
+  ["+ -", "grow to sentence, block; back"], ["⇧← ⇧→", "end in, out by a word"],
   ["/ n N", "find, next, previous"],
   ["Discuss"],
   ["c ⏎", "comment on the selection"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
@@ -260,15 +260,13 @@ export default class Margin extends View {
     const me = this.self(), cl = this.claude();
     if (!me) return;
     if (!cl) { this.startClaude(cx); return; }
-    if (me.zoomed) { this.fitTerminal(me); run("pane.zoom", { pane: me.pane }); run("pane.focus", { pane: cl.pane }); }
+    if (me.zoomed) this.openTerminal();
     else { run("pane.zoom", { pane: me.pane }); run("pane.focus", { pane: me.pane }); }
   }
 
   // Each time the terminal opens, the document gets about two thirds of the
   // height: measured once the pane is unzoomed, so it holds after reloads
   // and after someone drags the divider somewhere silly.
-  fitTerminal(_me) { this.wantFit = Date.now(); }
-
   fitNow(h) {
     const me = this.self();
     if (!this.wantFit || !this.height || !me || me.zoomed) return;
@@ -281,7 +279,7 @@ export default class Margin extends View {
   openTerminal() {
     const me = this.self(), cl = this.claude();
     if (!me || !cl) return;
-    if (me.zoomed) { this.fitTerminal(me); run("pane.zoom", { pane: me.pane }); }
+    if (me.zoomed) { this.wantFit = Date.now(); run("pane.zoom", { pane: me.pane }); }
     run("pane.focus", { pane: cl.pane });
   }
 
@@ -295,7 +293,6 @@ export default class Margin extends View {
     // Whenever the pane has the keyboard and no field of ours wants it, the
     // document takes it (zooming or a reload can drop it on the floor).
     if (me.focused && !this.editing && !this.typing.size && !this.handle.is_focused()) this.handle.focus();
-    this.wasFocused = me.focused;
     const others = panes().filter((p) => p.tab === me.tab && p.pane !== me.pane);
     if (!cl && !others.length && !this.autostarted) { this.autostarted = true; this.startClaude(cx); }
     if (cl && this.startedAt && !this.tucked) {
@@ -526,7 +523,6 @@ export default class Margin extends View {
     else if (c === "edit") this.edit(!this.editing, cx);
     else if (c === "save") this.save(cx);
     else if (c === "terminal") this.toggleTerminal(cx);
-    else if (c === "resolved") this.showResolved = !this.showResolved;
   }
 
   key(e, cx) {
@@ -962,7 +958,7 @@ export default class Margin extends View {
     const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(28)
       .child(h_flex().flex_1().max_w(MEASURE + GUTTER + 36).gap(36).child(body).child(div().w(GUTTER).flex_none())).when(Boolean(extra), extra);
     const docRows = rows.map((r, i) => row(`row-${i}`, div().flex_1().min_w(0).max_w(MEASURE).ml(-14).pl(12).border_l(2)
-      .border_color(this.kb && i === this.cursor && !this.editing ? "#1f3e5e" : "#00000000").child(r))
+      .border_color(this.kb && i === this.cursor && !this.editing ? TINT.markHot : "#00000000").child(r))
       .when(i === 0, (el) => el.pt(18)));
     return div().id("doc").relative().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
       .text_size(15).text_color("#d4d4d4")
