@@ -361,7 +361,7 @@ class Mapping(unittest.TestCase):
         self.d.on({"kind": "text", "text": "A background task finished."})
         self.end([], text="Background task finished.")
         self.assertEqual(self.threads()["c1"]["status"], "sent")
-        self.assertIs(self.d.turn, self.d.sent[tid])            # still waiting for ours
+        self.assertEqual(self.d.turn["id"], tid)            # still waiting for ours
         self.d.pump()
         self.assertEqual(len(self.be.sent), 1)
         self.end([tid], text="Fixed.")

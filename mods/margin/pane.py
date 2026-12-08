@@ -78,7 +78,7 @@ class Pane:
             self.handoff()
         elif cmd == "/mode" or cmd.startswith("/mode "):
             self.set_mode(cmd[5:].strip())
-        elif self.turn or self.sent or self.perms:
+        elif self.turn or self.perms:
             self.queue.append(text)
             self.note(f"Queued; it goes to {self.backend.name} when this turn ends.")
         else:

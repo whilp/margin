@@ -63,8 +63,10 @@ class Driver(Pane):
         self.chat = chat or Chat()
         self.keys = Keys()
         self.editor = Editor(os.path.join(channel, "history"))
-        self.turn = None          # the turn running: {id, comment, texts, tools, edits, started, activity}
-        self.sent = {}            # turn id -> turn, for each message sent and not yet ended
+        # The turn running: {id, comment, texts, tools, edits, started, activity}.
+        # One at a time: ours from the moment its message is sent until a
+        # turn_end names it, or the agent's own (id None) while nothing of ours is.
+        self.turn = None
         self.perms = {}           # request id -> permission request waiting on the person, oldest first
         self.perm_keys = False    # the keyboard answers the request, not the draft
         self.perm_at = 0          # when the request now shown appeared: keys before GUARD are dropped
@@ -165,10 +167,7 @@ class Driver(Pane):
             if cid:
                 self.record.fail(cid, tid, why)
             return False
-        t = self.new_turn(tid, cid)
-        self.sent[tid] = t
-        if not self.turn:
-            self.turn = t
+        self.turn = self.new_turn(tid, cid)
         if ask:
             self.chat.you(*echo(ask, self.record.quote(cid)))
         else:
@@ -177,7 +176,7 @@ class Driver(Pane):
 
     def pump(self):
         """Starts the next turn: what the person typed first, then the oldest queued comment."""
-        if self.turn or self.sent or self.perms or self.handing:
+        if self.turn or self.perms or self.handing:
             return
         if self.queue:
             self.begin(self.queue.pop(0))
@@ -200,10 +199,7 @@ class Driver(Pane):
         elif k == "mode":
             self.mode = ev.get("mode") or self.mode
         elif k == "turn_start":
-            tid = ev.get("turn")
-            if tid in self.sent:
-                self.turn = self.sent[tid]
-            elif not self.turn:
+            if not self.turn:
                 self.turn = self.new_turn(None)     # the agent's own turn: pane only
         elif k == "text_delta":
             if t:
@@ -258,8 +254,8 @@ class Driver(Pane):
                 self.failures.append(time.time())
             why = ev.get("error") or f"{self.backend.name} stopped (exit code {ev['code']})."
             self.clear_perms(f"Withdrawn: {self.backend.name} stopped.")
-            if self.turn or self.sent:
-                self.finish({"kind": "turn_end", "reason": "error", "error": why, "text": "", "turns": list(self.sent)})
+            if self.turn:
+                self.finish({"kind": "turn_end", "reason": "error", "error": why, "text": "", "turns": [self.turn["id"]]})
             if young or ev["code"]:
                 self.error = why
                 self.note(why, MINUS)
@@ -279,19 +275,12 @@ class Driver(Pane):
     def finish(self, ev):
         """A turn ended. It answers the comments whose turn ids it names; a
         turn that names none of ours (the agent's own) answers nothing."""
-        turns = ev.get("turns")
-        if turns is None:         # a backend without turn ids: the oldest message sent
-            turns = list(self.sent)[:1]
-        ours = [self.sent.pop(x) for x in turns if x in self.sent]
-        t = ours[-1] if ours else self.turn
-        if ours and self.turn and self.turn["id"] is None:
-            # Our message joined the agent's own turn: what it said belongs to ours too.
-            for o in ours:
-                o["texts"] = self.turn["texts"] + o["texts"]
-                o["count"] += self.turn["count"]
-                o["edits"] = self.turn["edits"] + o["edits"]
-        self.turn = next(iter(self.sent.values()), None)
-        if not self.sent:
+        turns, t = ev.get("turns"), self.turn
+        # Ours, if it names our turn (a backend without turn ids names none: then any end is ours).
+        mine = t if t and t["id"] is not None and (turns is None or t["id"] in turns) else None
+        if mine or (t and t["id"] is None):
+            self.turn = None
+        if not self.turn:
             self.clear_perms("Withdrawn: the turn ended.")
             self.chat.end_stream()
             self.chat.end_tools("Interrupted" if ev["reason"] == "interrupted" else "Stopped")
@@ -307,9 +296,8 @@ class Driver(Pane):
         took = time.time() - t["started"] if t else 0
         if took > 60:
             self.chat.note(f"✻ Worked for {elapsed(took)}", GREY, gap=False, lead="  ")
-        for o in ours:
-            if o["comment"]:
-                self.record.answer(o, ev["reason"], ev.get("text") or (o["texts"][-1] if o["texts"] else ""), ev.get("error"))
+        if mine and mine["comment"]:
+            self.record.answer(mine, ev["reason"], ev.get("text") or (mine["texts"][-1] if mine["texts"] else ""), ev.get("error"))
         self.status = None   # a finished turn always reports, even done after done
         self.sync(done=ev["reason"] == "done")
 
@@ -368,7 +356,7 @@ class Driver(Pane):
         """Gives the terminal to the agent's own TUI on the same conversation,
         and takes it back when that exits. The headless process stops first:
         two processes on one session silently lose turns."""
-        if self.turn or self.sent or self.perms:
+        if self.turn or self.perms:
             self.note("Wait for the turn to end (esc interrupts it), then try again.")
             return
         # The TUI keeps the mode the session has now ("Always" may have changed it),
@@ -433,7 +421,7 @@ class Driver(Pane):
         """state.json: what the mod shows. permissions lists every request
         waiting, oldest first, with its preview and questions as data."""
         p = self.perm_focus()
-        busy = self.turn or self.sent
+        busy = self.turn
         st = "tui" if self.handing else "blocked" if p else "working" if busy else "down" if self.error and not self.backend.alive() else "ready"
         t = self.turn
         perms = [{k: x.get(k) for k in ("id", "title", "tool", "always", "preview", "questions")} for x in self.perms.values()]
@@ -552,7 +540,6 @@ class Driver(Pane):
             self.backend.stop()
         finally:
             self.turn = None
-            self.sent.clear()
             self.perms.clear()
             try:
                 os.unlink(os.path.join(self.channel, "state.json"))
