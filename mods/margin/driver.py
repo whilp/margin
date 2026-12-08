@@ -430,15 +430,12 @@ class Driver(Pane):
         """state.json: what the mod shows. permissions lists every request
         waiting, oldest first, with its preview and questions as data."""
         p = self.perm_focus()
-        busy = self.turn
-        st = "tui" if self.handing else "blocked" if p else "working" if busy else "down" if self.error and not self.backend.alive() else "ready"
+        st = "tui" if self.handing else "blocked" if p else "working" if self.turn else "down" if self.error and not self.backend.alive() else "ready"
         t = self.turn
         perms = [{k: x.get(k) for k in ("id", "title", "tool", "always", "preview", "questions")} for x in self.perms.values()]
-        return {"pid": os.getpid(), "child": self.backend.pid(), "terminal": self.terminal, "backend": self.backend.name, "app": self.backend.app,
-                "session": self.session, "state": st, "turn": t and t["id"],
-                "comment": t and t["comment"], "activity": t and t["activity"], "since": t and int(t["started"] * 1000),
-                "permissions": perms, "mode": self.mode,
-                "error": self.error, "model": self.model, "cost": self.cost, "queued": len(self.queue)}
+        return {"pid": os.getpid(), "child": self.backend.pid(), "terminal": self.terminal, "backend": self.backend.name,
+                "state": st, "comment": t and t["comment"], "activity": t and t["activity"],
+                "permissions": perms, "error": self.error}
 
     def sync(self, done=False):
         """Herdr's status and state.json, when either changed."""

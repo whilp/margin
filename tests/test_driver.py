@@ -577,7 +577,7 @@ class Mapping(unittest.TestCase):
 
     def test_mode(self):
         self.d.submit("/mode auto")
-        self.assertEqual((self.be.mode, self.d.mode, self.state()["mode"]), ("auto", "auto", "auto"))
+        self.assertEqual((self.be.mode, self.d.mode), ("auto", "auto"))
         self.assertEqual(open(os.path.join(self.dir, "chan", "mode")).read(), "auto")
         self.d.submit("/mode nope")
         self.assertEqual(self.be.mode, "auto")

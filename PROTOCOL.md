@@ -74,17 +74,18 @@ driver stops cleanly:
 - `pid`, `child`: the driver's process and the agent's local process (or
   null). `terminal`: Herdr's id for the pane's terminal, so the mod finds
   its own pane.
-- `backend`, `app`: the agent's name and its Herdr app name. `session`.
+- `backend`: the agent's name.
 - `state`: `ready`, `working`, `blocked` (a permission waits), `down` (the
   agent can't start; see `error`), `tui` (the agent's own screen has the
   pane).
-- `turn`, `comment`, `activity`, `since`: the turn running, the comment it
-  answers, what it is doing, when it started (ms).
+- `comment`, `activity`: the comment the running turn answers (null for a
+  typed message), and what it is doing.
 - `permissions`: every request waiting, oldest first:
   `{id, title, tool, always, preview, questions}`. `preview` and
   `questions` are as in `backend.py`.
-- `mode`, `model`, `cost`, `queued` (typed messages waiting), `error`,
-  `at`.
+- `error`: why the agent is down. `at`: when this was written (ms).
+
+The pane shows the rest (model, mode, cost, queue); the mod does not need it.
 
 `inbox/*.json`, written by the mod, read and deleted by the driver in name
 order:

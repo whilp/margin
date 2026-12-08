@@ -28,14 +28,14 @@
     ]
   },
   "state": {
-    "pid": 4242, "child": 4243, "terminal": "t_1", "backend": "Claude", "app": "claude-code", "session": "3f1e3c2a-1111-4222-8333-444455556666",
-    "state": "blocked", "turn": "T2", "comment": "c2", "activity": null, "since": 1700000000000,
+    "pid": 4242, "child": 4243, "terminal": "t_1", "backend": "Claude",
+    "state": "blocked", "comment": "c2", "activity": null,
     "permissions": [
       {"id": "p1", "title": "Edit(doc.md)", "tool": "Edit", "always": true, "preview": {"kind": "diff", "path": "/w/doc.md", "pairs": [["teh", "the"]], "whole": false}, "questions": null},
       {"id": "p2", "title": "a question", "tool": "AskUserQuestion", "always": false, "preview": null,
        "questions": [{"question": "Which?", "header": "Pick", "multi": false, "options": [{"label": "A", "description": "a"}, {"label": "B", "description": ""}]}]}
     ],
-    "mode": "auto", "error": null, "model": "claude-opus-5-5", "cost": 0.12, "queued": 0, "at": 1700000000001
+    "error": null, "at": 1700000000001
   },
   "inbox": [
     {"type": "permission", "id": "p1", "decision": "allow"},
