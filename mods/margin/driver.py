@@ -525,7 +525,8 @@ class Driver(Pane):
                 self.key(kind, val)
                 if self.quit:
                     break
-            if any(k.data == "agent" for k, _ in ready) or (fds and not self.backend.alive()):
+            # A backend with nothing to wait on (a remote one without a wakeup pipe) is read every pass.
+            if not fds or any(k.data == "agent" for k, _ in ready) or not self.backend.alive():
                 for ev in self.backend.read():
                     self.on(ev)
             if time.time() - last_poll > 0.3:

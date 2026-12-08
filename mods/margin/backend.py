@@ -17,10 +17,15 @@ Calls the driver makes:
   answer(request, decision, message=None, answers=None)
                                 a permission request: allow / always / deny;
                                 ANSWERS {question: label | [labels]} for questions
-  read() -> [event]             what it said since last time (fds() are readable)
-  fds(), alive(), stop()        stop() waits: never two agents on one session
-  pid() -> int | None           a local process, if there is one
-  tui(session) -> argv | None   its own interactive program for the conversation
+  read() -> [event]             what it said since last time; never blocks
+  fds() -> [file]               what the driver waits on before read(). With
+                                none, read() runs every pass (0.1 s busy, 0.4 s
+                                idle); a remote agent with an I/O thread can
+                                hand back an os.pipe() it writes a byte to.
+  alive(), stop()               stop() waits: never two agents on one session
+  pid() -> int | None           a local process, if there is one (optional)
+  tui(session) -> argv | None   its own interactive program for the
+                                conversation (optional)
   set_mode(mode) -> bool        change the permission mode (one of `modes`)
   known(session) -> bool        it has a record of SESSION (resume, not start)
   history(session) -> [event]   that record as user / text / tool / tool_done events
@@ -196,12 +201,17 @@ class Process(Backend):
 
     def cleanup(self, previous, session):
         """A child a killed driver left running (its own process group
-        outlives the driver). If it is still on this session, it goes
-        before ours starts: two agents on one session lose turns."""
+        outlives the driver). If it is still ours, it goes before ours
+        starts: two agents on one session lose turns. Ours: its command
+        line names this session, or it is our program, a process group
+        leader (as spawn makes it), working in our folder."""
         try:
             pid = int((previous or {}).get("child") or 0)
             with open(f"/proc/{pid}/cmdline", "rb") as f:
-                mine = pid and session.encode() in f.read()
+                cmd = f.read()
+            mine = pid and ((session and session.encode() in cmd) or
+                            (self.program and self.program.encode() in cmd and os.getpgid(pid) == pid
+                             and os.path.realpath(f"/proc/{pid}/cwd") == os.path.realpath(self.cwd)))
         except (OSError, ValueError, TypeError):
             return
         if not mine:
@@ -211,7 +221,14 @@ class Process(Backend):
                 os.killpg(pid, sig)
             except OSError:
                 return
-            time.sleep(1.5)
+            for _ in range(15):
+                time.sleep(0.1)
+                try:
+                    with open(f"/proc/{pid}/stat") as f:
+                        if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                            return    # dead, not yet reaped
+                except (OSError, IndexError):
+                    return            # gone
 
 
 def load(name, **kw):

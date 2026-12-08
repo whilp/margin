@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 import unittest.mock
+import subprocess
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
@@ -280,6 +282,25 @@ class Loading(unittest.TestCase):
         self.assertEqual(Driver(doc, os.path.join(d, "ch"), None, claude, FakeScreen()).session, "old-claude")
         codex = backend.load("codex", cwd=d)
         self.assertIsNone(Driver(doc, os.path.join(d, "ch"), None, codex, FakeScreen()).session)   # Codex makes its own
+
+    def test_cleanup_ends_a_left_codex_but_not_a_stranger(self):
+        d = tempfile.mkdtemp()
+        prog = os.path.join(d, "codex")          # a stand-in named like the program, with no session in its args
+        open(prog, "w").write("import time\ntime.sleep(30)\n")
+        left = subprocess.Popen([sys.executable, prog, "app-server"], cwd=d, start_new_session=True)
+        other = subprocess.Popen(["sleep", "30"], cwd=d, start_new_session=True)
+        try:
+            time.sleep(0.2)
+            self.assertIsNone(left.poll())
+            c = backend.load("codex", cwd=d)
+            c.cleanup({"child": other.pid}, "codex:x")
+            self.assertIsNone(other.poll())
+            c.cleanup({"child": left.pid}, "codex:x")
+            self.assertIsNotNone(left.wait(5))
+        finally:
+            for p in (left, other):
+                p.kill()
+                p.wait()
 
     def test_claude_trusts_its_own_script(self):
         c = backend.load("claude", cwd="/w", doc="/w/d.md", script="/m/margin.py")
