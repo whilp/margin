@@ -296,7 +296,7 @@ class Mapping(unittest.TestCase):
         self.side = margin.sidecar(self.doc)
         self.write({"version": 1, "session": "s1", "comments": [
             self.comment("c1", "queued", ask={"kind": "comment", "doc": "doc.md", "id": "c1", "line": 1, "quote": "teh mat", "text": "fix"}),
-            self.comment("c2", "queued", pending='[margin doc.md c2 · line 1] on "cat": why a cat?')]})
+            self.comment("c2", "queued", ask={"kind": "comment", "doc": "doc.md", "id": "c2", "line": 1, "quote": "cat", "text": "why a cat?"})]})
         self.be = FakeBackend()
         self.d = Driver(self.doc, os.path.join(self.dir, "chan"), "s1", self.be, FakeScreen())
         self.d.GUARD = 0
@@ -350,7 +350,7 @@ class Mapping(unittest.TestCase):
         self.assertEqual((c1["thread"][-1]["who"], c1["thread"][-1]["agent"]), ("agent", "Fake"))
         self.d.pump()
         self.assertEqual((len(self.be.sent), self.threads()["c2"]["status"]), (2, "sent"))
-        self.assertEqual(self.be.sent[-1]["text"], '[margin doc.md c2 · line 1] on "cat": why a cat?')   # an older mod's pending
+        self.assertEqual(self.be.sent[-1]["ask"]["text"], "why a cat?")
 
     def test_the_agents_own_turn_never_lands_on_a_comment(self):
         self.d.pump()
@@ -418,8 +418,8 @@ class Mapping(unittest.TestCase):
         self.perm("p1")
         self.perm("p2")
         st = self.state()
-        self.assertEqual((st["state"], [p["id"] for p in st["permissions"]], st["permission"]["id"]), ("blocked", ["p1", "p2"], "p1"))
-        self.assertEqual(st["permissions"][1]["detail"], "- a\n+ b")
+        self.assertEqual((st["state"], [p["id"] for p in st["permissions"]]), ("blocked", ["p1", "p2"]))
+        self.assertEqual(st["permissions"][1]["preview"]["pairs"], [["a", "b"]])
         box = os.path.join(self.dir, "chan", "inbox")
         json.dump({"type": "permission", "id": "p2", "decision": "deny"}, open(os.path.join(box, "1.json"), "w"))
         json.dump({"type": "permission", "id": "p2", "decision": "allow"}, open(os.path.join(box, "2.json"), "w"))
@@ -472,7 +472,7 @@ class Mapping(unittest.TestCase):
         self.d.pump()
         self.perm("q1", tool="AskUserQuestion", title="a question", always=False, preview=None,
                   questions=[{"question": "Which?", "header": "", "multi": False, "options": [{"label": "A"}]}])
-        self.assertTrue(self.state()["permissions"][0]["question"])
+        self.assertEqual(self.state()["permissions"][0]["questions"][0]["question"], "Which?")
         json.dump({"type": "permission", "id": "q1", "decision": "allow", "answers": {"Which?": "A"}},
                   open(os.path.join(self.dir, "chan", "inbox", "1.json"), "w"))
         self.d.inbox()
@@ -504,35 +504,6 @@ class Mapping(unittest.TestCase):
         self.d.shutdown()
         self.assertFalse(os.path.exists(os.path.join(self.dir, "chan", "state.json")))
         self.assertIn("\x1b]7501;state=clear", self.d.chat.out.getvalue())
-
-
-class Input(unittest.TestCase):
-    def test_keys_and_paste(self):
-        got = screen.keys("ab\x1b[A\r\x1b[200~line1\nline2\x1b[201~\x1b\x03")
-        self.assertEqual(got, [("text", "ab"), ("key", "up"), ("key", "enter"), ("text", "line1\nline2"),
-                               ("key", "escape"), ("key", "ctrl-c")])
-
-    def test_editor_newlines_history_and_words(self):
-        e = screen.Editor()
-        e.insert("one two\\")
-        self.assertIsNone(e.key("enter"))
-        e.insert("three")
-        self.assertEqual(e.text, "one two\nthree")
-        e.key("ctrl-w")
-        self.assertEqual(e.text, "one two\n")
-        self.assertEqual(e.key("enter"), "submit")
-        self.assertEqual(e.take(), "one two\n")
-        e.insert("draft")
-        e.key("up")
-        self.assertEqual(e.text, "one two\n")
-        e.key("down")
-        self.assertEqual(e.text, "draft")
-
-    def test_wrap_keeps_escapes_and_width(self):
-        line = f"{screen.BOLD}word{screen.RESET} " * 30
-        rows = screen.wrap(line, 20, "  ")
-        self.assertTrue(all(screen.cells(r) <= 20 for r in rows))
-        self.assertEqual(screen.cells("日本"), 4)
 
 
 if __name__ == "__main__":

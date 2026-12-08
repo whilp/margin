@@ -6,11 +6,11 @@ import { View, div, image } from "gpui-kit";
 import { randomUUID } from "crypto";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, InputState, Input, ScrollHandle } from "gpui-base";
 import {
-  props, panes, focused, run, hc, exec, readTextFile, writeTextFile, watchFolder,
+  props, panes, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "./doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf } from "./protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
@@ -271,7 +271,7 @@ export default class Margin extends View {
   agentName() { if (this.drv?.backend) this.lastName = this.drv.backend; return this.lastName ?? "Claude"; }
 
   // Every permission request the driver waits on, oldest first.
-  perms() { const d = this.drv; return d?.permissions ?? (d?.permission ? [d.permission] : []); }
+  perms() { return this.drv?.permissions ?? []; }
 
   // pane.split has no folder: the driver starts beside the document. The
   // session id lives in the threads file, so the conversation survives
@@ -319,7 +319,7 @@ export default class Margin extends View {
   permitKey(decision) {
     const p = this.driver() && this.perms().find((x) => !this.answered.has(x.id));
     if (!p || Date.now() - (this.seenAt[p.id] ?? Date.now()) < 400) return;
-    if (p.question && decision !== "deny") return;   // a question needs its answer: click it
+    if (p.questions?.length && decision !== "deny") return;   // a question needs its answer: click it
     if (decision === "always" && !p.always) return;
     this.permit(p, decision);
   }
@@ -487,7 +487,6 @@ export default class Margin extends View {
         if (!c) return;
         c.thread.push({ who: "you", text, at: Date.now() });
         c.status = "queued";
-        delete c.pending;
         c.ask = this.message(c, text, true);
       });
       cx.notify();
@@ -499,9 +498,8 @@ export default class Margin extends View {
     cx.spawn(async (cx) => {
       await this.mutate((d) => {
         const c = d.comments.find((x) => x.id === id);
-        if (c?.asked && !c.ask && !c.pending && c.status !== "queued") {
-          if (typeof c.asked === "string") c.pending = c.asked; else c.ask = c.asked;
-          c.status = "queued"; delete c.error; delete c.changed;
+        if (c?.asked && !c.ask && c.status !== "queued") {
+          c.ask = c.asked; c.status = "queued"; delete c.error; delete c.changed;
         }
       });
       cx.notify();
@@ -517,7 +515,7 @@ export default class Margin extends View {
 
   resolve(id, resolved, cx) {
     cx.spawn(async (cx) => {
-      await this.mutate((d) => { const c = d.comments.find((x) => x.id === id); if (c) { c.status = resolved ? "resolved" : "answered"; delete c.pending; delete c.ask; } });
+      await this.mutate((d) => { const c = d.comments.find((x) => x.id === id); if (c) { c.status = resolved ? "resolved" : "answered"; delete c.ask; } });
       cx.notify();
     });
   }
@@ -967,7 +965,7 @@ export default class Margin extends View {
 
   permCard(t, p, i) {
     const d = this.driver(), n = this.agentName();
-    const cid = p.comment ?? d?.comment;
+    const cid = d?.comment;
     const on = cid ? this.data.comments.find((c) => c.id === cid) : null;
     const sent = this.answered.has(p.id);
     const btn = (id, label, key, on, strong) => h_flex().id(id).gap(6).items_center().px(10).py(4).rounded(6).cursor_pointer()
@@ -983,19 +981,19 @@ export default class Margin extends View {
           const chosen = q.multi ? (got[q.question] ?? []).includes(o.label) : got[q.question] === o.label;
           return btn(`perm-${p.id}-${qi}-${oi}`, (chosen && q.multi ? "✓ " : "") + o.label, null, () => this.pickAnswer(p, q, o.label), chosen);
         })));
-    const multi = (p.questions ?? []).some((q) => q.multi);
+    const multi = (p.questions ?? []).some((q) => q.multi), asking = Boolean(p.questions?.length), lines = asking ? [] : previewLines(p);
     return v_flex().id(`perm-${p.id}`).p(12).gap(8).rounded(10).bg(t.popover).border_1().border_color(t.blocked)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .child(h_flex().gap(8).items_center()
         .child(div().size(7).rounded(4).bg(t.blocked))
         .child(div().flex_1().text_size(12).text_color(t.blocked).child(`${n} needs you${on ? ` · ${on.id}` : ""}`)))
-      .when(!p.question, (el) => el.child(div().text_size(13).text_color(t.foreground).child(`Allow ${p.title}?`)))
-      .when(Boolean(p.detail) && !p.question, (el) => el.child(div().max_h(160).overflow_hidden().px(8).py(6).rounded(6).bg(t.background)
+      .when(!asking, (el) => el.child(div().text_size(13).text_color(t.foreground).child(`Allow ${p.title}?`)))
+      .when(lines.length > 0, (el) => el.child(div().max_h(160).overflow_hidden().px(8).py(6).rounded(6).bg(t.background)
         .font_family("JetBrains Mono").text_size(11.5).text_color(t.muted).whitespace_normal()
-        .children(p.detail.slice(0, 600).split("\n").slice(0, 10).map((l) => div()
+        .children(lines.map((l) => div()
           .text_color(l.startsWith("- ") ? t.ansi1 : l.startsWith("+ ") ? t.ansi2 : t.muted).child(l || " ")))))
       .child(sent ? div().text_size(12).text_color(t.dim).child("Sent…")
-        : p.question
+        : asking
         ? v_flex().gap(10).children((p.questions ?? []).map(question))
           .child(h_flex().gap(8).text_size(12)
             .when(multi, (el) => el.child(btn(`perm-${p.id}-done`, "Send", null, () => this.permit(p, "allow", this.picks[p.id] ?? {}), true)))

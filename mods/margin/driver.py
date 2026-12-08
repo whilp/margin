@@ -205,10 +205,10 @@ class Driver:
     def new_turn(self, tid, cid=None):
         return {"id": tid, "comment": cid, "texts": [], "tools": {}, "edits": [], "count": 0, "started": time.time(), "activity": None, "out": 0}
 
-    def begin(self, text=None, cid=None, echo=None, ask=None, tid=None):
-        """ECHO: (head, quote, said) to show for a comment instead of TEXT."""
-        """Sends one message as a new turn. A comment's turn id was already
-        written to its thread (pump), so a crash can still find its answer."""
+    def begin(self, text=None, cid=None, ask=None, tid=None):
+        """Sends one message as a new turn: TEXT typed by the person, or
+        ASK for comment CID. A comment's turn id was already written to its
+        thread (pump), so a crash can still find its answer."""
         tid = tid or str(uuid.uuid4())
         msg = {"turn": tid, "ask": ask} if ask else {"turn": tid, "text": text}
         if not self.ensure() or not self.backend.send(msg):
@@ -220,8 +220,10 @@ class Driver:
         self.sent[tid] = t
         if not self.turn:
             self.turn = t
-        head, quote, said = echo or (None, None, text or "")
-        self.chat.you(said, head, quote)
+        if ask:
+            self.chat.you(*echo(ask))
+        else:
+            self.chat.you(text)
         return True
 
     def pump(self):
@@ -232,34 +234,21 @@ class Driver:
             self.begin(self.queue.pop(0))
             return
         d = self.threads()
-        nxt = next((c for c in d["comments"] if c.get("status") == "queued" and (c.get("ask") or c.get("pending"))), None) if d else None
+        nxt = next((c for c in d["comments"] if c.get("status") == "queued" and c.get("ask")), None) if d else None
         if not nxt or (self.error and len(self.failures) >= 3):
             return
-        ask = nxt.get("ask") or {"kind": "text", "text": nxt["pending"]}    # pending: an older mod's pre-worded text
-        tid = str(uuid.uuid4())
+        ask, tid = nxt["ask"], str(uuid.uuid4())
 
         def sent(d):
             for c in d["comments"]:
-                if c.get("id") == nxt["id"] and c.get("status") == "queued" and (c.get("ask") or {"kind": "text", "text": c.get("pending")}) == ask:
+                if c.get("id") == nxt["id"] and c.get("status") == "queued" and c.get("ask") == ask:
                     c.update(status="sent", asked=ask, turn=tid, sent=margin.now())
-                    for k in ("pending", "ask", "error"):
-                        c.pop(k, None)
+                    c.pop("ask", None)
+                    c.pop("error", None)
                     return True
             return False
-        if self.change(sent) is not True:
-            return                # not marked as sent (changed, or unwritable): send nothing
-        mine = [m for m in nxt.get("thread", []) if m.get("who") == "you"]
-        quote = " ".join(nxt.get("quote", "").split())
-        if nxt.get("point"):
-            img = quote.rsplit("(", 1)[-1].rstrip(")").split()[0] if "](" in quote else "the image"
-            quote = f"{img}, at {round(nxt['point']['x'] * 100)}% across, {round(nxt['point']['y'] * 100)}% down"
-        reply = len(mine) > 1
-        echo = (f"{nxt['id']} · {'reply' if reply else 'comment'}", None if reply else quote,
-                mine[-1]["text"] if mine else ask.get("text", ""))
-        if ask.get("kind") == "text":
-            self.begin(ask["text"], nxt["id"], echo, tid=tid)
-        else:
-            self.begin(None, nxt["id"], echo, ask=ask, tid=tid)
+        if self.change(sent) is True:     # not marked as sent (changed, or unwritable): send nothing
+            self.begin(cid=nxt["id"], ask=ask, tid=tid)
 
     def on(self, ev):
         k, t = ev["kind"], self.turn
@@ -582,7 +571,6 @@ class Driver:
         p["chosen"].append(sorted(p["picked"]) if decision == "done" else label)
         p["picked"] = set()
         self.pick = 0
-        last = p["chosen"][-1]
         if len(p["chosen"]) == len(p["questions"]):
             self.decide("allow", "pane", answers={x["question"]: a for x, a in zip(p["questions"], p["chosen"])})
 
@@ -699,23 +687,19 @@ class Driver:
                 self.handoff()
             elif msg.get("type") == "retry":
                 self.failures, self.error = [], None
-            elif msg.get("type") == "say" and msg.get("text"):
-                self.submit(msg["text"])
 
     def state(self):
         """state.json: what the mod shows. permissions lists every request
-        waiting, oldest first; permission is the first (older mods read it)."""
+        waiting, oldest first, with its preview and questions as data."""
         p = self.perm_focus()
         busy = self.turn or self.sent
         st = "tui" if self.handing else "blocked" if p else "working" if busy else "down" if self.error and not self.backend.alive() else "ready"
         t = self.turn
-        perms = [{"id": x["id"], "title": x["title"], "tool": x["tool"], "always": x.get("always", False), "detail": perm_text(x),
-                  "preview": x.get("preview"), "question": bool(x.get("questions")), "questions": x.get("questions"),
-                  "comment": t and t["comment"]} for x in self.perms.values()]
+        perms = [{k: x.get(k) for k in ("id", "title", "tool", "always", "preview", "questions")} for x in self.perms.values()]
         return {"pid": os.getpid(), "child": self.backend.pid(), "terminal": self.terminal, "backend": self.backend.name, "app": self.backend.app,
                 "session": self.session, "state": st, "turn": t and t["id"],
                 "comment": t and t["comment"], "activity": t and t["activity"], "since": t and int(t["started"] * 1000),
-                "permissions": perms, "permission": perms[0] if perms else None, "mode": self.mode,
+                "permissions": perms, "mode": self.mode,
                 "error": self.error, "model": self.model, "cost": self.cost, "queued": len(self.queue)}
 
     def sync(self, done=False):
@@ -946,6 +930,17 @@ class Driver:
                     pass
 
 
+def echo(ask):
+    """How the pane shows a comment it sends: (text, head, quote)."""
+    head = f"{ask.get('id', '')} · {'reply' if ask.get('kind') == 'reply' else 'comment'}"
+    img, quote = ask.get("image"), ask.get("quote")
+    if img:
+        quote = os.path.basename(img.get("path", "")) or "the image"
+        if img.get("point"):
+            quote += f", at {round(img['point']['x'] * 100)}% across, {round(img['point']['y'] * 100)}% down"
+    return ask.get("text", ""), head, None if ask.get("kind") == "reply" else quote
+
+
 def current_question(p):
     """The question of request P waiting on an answer (the last once all have one)."""
     return p["questions"][min(len(p["chosen"]), len(p["questions"]) - 1)]
@@ -953,18 +948,6 @@ def current_question(p):
 
 class Stop(Exception):
     """SIGTERM or SIGHUP: the pane closed or someone asked us to stop."""
-
-
-def perm_text(p):
-    """A request's preview as plain text for the margin card."""
-    if p.get("questions"):
-        return "\n".join(f"{q['question']} ({' / '.join(o['label'] for o in q['options'])})" for q in p["questions"])
-    pv = p.get("preview") or {}
-    if pv.get("kind") == "diff":
-        if pv.get("whole"):
-            return "".join(n for _, n in pv["pairs"])[:600]
-        return "\n".join(f"- {o}\n+ {n}" for o, n in pv["pairs"])[:600]
-    return str(pv.get("text") or "")[:600]
 
 
 def raw_tty():

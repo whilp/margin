@@ -134,6 +134,22 @@ class EditorKeys(unittest.TestCase):
         e.insert("a\r\nb\x1b[31m\tc")
         self.assertEqual(e.text, "a\nb[31m    c")
 
+    def test_editor_newlines_history_and_words(self):
+        e = screen.Editor()
+        e.insert("one two\\")
+        self.assertIsNone(e.key("enter"))
+        e.insert("three")
+        self.assertEqual(e.text, "one two\nthree")
+        e.key("ctrl-w")
+        self.assertEqual(e.text, "one two\n")
+        self.assertEqual(e.key("enter"), "submit")
+        self.assertEqual(e.take(), "one two\n")
+        e.insert("draft")
+        e.key("up")
+        self.assertEqual(e.text, "one two\n")
+        e.key("down")
+        self.assertEqual(e.text, "draft")
+
     def test_layout_scrolls_around_caret(self):
         e = Editor()
         e.insert("\n".join(str(i) for i in range(20)))

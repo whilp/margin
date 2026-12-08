@@ -40,3 +40,13 @@ export function askOf({ doc, id, line, text, reply, quote, image }) {
 // threads from before that say who "claude".
 export const fromAgent = (m) => m?.who === "agent" || m?.who === "claude";
 export const authorOf = (m) => (fromAgent(m) ? m.agent ?? "Claude" : "You");
+
+// A permission request's preview (state.json, see backend.py) as lines for
+// the margin card: a diff as "- old" / "+ new", a command or text as is.
+export function previewLines(p, max = 10) {
+  const pv = p?.preview;
+  let text = "";
+  if (pv?.kind === "diff") text = pv.whole ? pv.pairs.map(([, n]) => n).join("") : pv.pairs.map(([o, n]) => `- ${o}\n+ ${n}`).join("\n");
+  else if (pv?.text) text = String(pv.text);
+  return text ? text.slice(0, 600).split("\n").slice(0, max) : [];
+}

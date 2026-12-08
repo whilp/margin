@@ -442,7 +442,7 @@ class Editor:
         for line in self.text.split("\n"):
             chunk, w = "", 0
             for i, ch in enumerate(line + " "):
-                cw = max(chw(ch), 0)
+                cw = chw(ch)
                 if w + cw > width:
                     rows.append(chunk)
                     chunk, w = "", 0
@@ -689,9 +689,9 @@ class You(Block):
 class Agent(Block):
     """The agent's text, streamed in as it is written."""
 
-    def __init__(self, text="", live=False):
+    def __init__(self, text=""):
         super().__init__()
-        self.text, self.live = text, live
+        self.text = text
 
     def render(self, width, chat):
         body = markdown(self.text, width - 2) or [""]
@@ -706,7 +706,7 @@ class Tool(Block):
     def __init__(self, tid, title, edit=None, base=None):
         super().__init__()
         self.id, self.title, self.edit, self.base = tid, title, edit, base
-        self.state, self.output, self.started = "running", "", time.monotonic()
+        self.state, self.output = "running", ""
         self.ask = None          # a permission request for this call: {"preview": fn, "said": str|None}
 
     def anim(self, chat):
@@ -830,9 +830,6 @@ class Chat:
         except OSError:
             return 80, 24
 
-    def width(self):
-        return max(20, self.size()[0]) - 1
-
     def write(self, s):
         try:
             self.out.write(s)
@@ -880,7 +877,7 @@ class Chat:
     def delta(self, text):
         """Streamed text from the agent: appended to the open block."""
         if self.stream is None:
-            self.stream = self.add(Agent("", live=True))
+            self.stream = self.add(Agent(""))
         self.stream.text += plain(text)
         self.stream.touch()
 
@@ -888,17 +885,14 @@ class Chat:
         """The agent's finished text block; replaces what was streamed for it."""
         text = plain(text)
         if self.stream is not None:
-            self.stream.text, self.stream.live = text, False
+            self.stream.text = text
             self.stream.touch()
             self.stream = None
             return
         self.add(Agent(text))
 
     def end_stream(self):
-        if self.stream is not None:
-            self.stream.live = False
-            self.stream.touch()
-            self.stream = None
+        self.stream = None
 
     def tool(self, tid, title, edit=None, base=None):
         return self.add(Tool(tid, plain(title).replace("\n", " "), edit, base))

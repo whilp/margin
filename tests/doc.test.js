@@ -1,7 +1,7 @@
 // Tests for the pure modules. Run with tests/run.sh (headless Chrome; any
 // ES module runtime works: they import nothing from Herdr).
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "../mods/margin/doc.js";
-import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf } from "../mods/margin/protocol.js";
+import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines } from "../mods/margin/protocol.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -80,6 +80,9 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
     { kind: "reply", doc: "d.md", id: "c1", line: 3, text: "ok" });
   eq("ask: image point", askOf({ doc: "d.md", id: "c2", line: 5, text: "this?", quote: "![](p.png)", image: { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } } }).image,
     { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } });
+  eq("preview: diff, whole file, command", [previewLines({ preview: { kind: "diff", pairs: [["a", "b"]] } }),
+    previewLines({ preview: { kind: "diff", whole: true, pairs: [["", "x\ny"]] } }), previewLines({ preview: { kind: "command", text: "ls" } }), previewLines({})],
+    [["- a", "+ b"], ["x", "y"], ["ls"], []]);
   eq("author: agent by name, old claude, you", [authorOf({ who: "agent", agent: "Codex" }), authorOf({ who: "claude" }), authorOf({ who: "you" }), fromAgent(undefined)],
     ["Codex", "Claude", "You", false]);
 }
