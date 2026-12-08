@@ -268,7 +268,8 @@ export default class Margin extends View {
       try {
         const ok = await AGENT.check(exec);
         if (!ok.ok) { this.banner = ok.problem; return; }
-        const argv = AGENT.argv({ file: this.file, name: this.name, resume: this.agent.agent.resume, plugins: this.plugins });
+        const argv = AGENT.argv({ file: this.file, name: this.name, resume: this.agent.agent.resume, plugins: this.plugins,
+          args: [].concat(props()?.agentArgs ?? []) });
         this.startedAt = Date.now();
         run("pane.split", { pane: me.pane, direction: "down", argv: ["sh", "-c", 'cd "$0" && exec "$@"', this.dir, ...argv] });
       } finally {
@@ -993,6 +994,7 @@ export default class Margin extends View {
     if (!cl) return [this.starting ? `Starting ${L}…` : `Waiting for ${L} to start · t starts it`, t.dim];
     if (at === "working") return [`${L} is working…`, t.working];
     if (this.silent) return [`${L} isn't connected: comments can't reach it`, t.blocked];
+    if (at === "queued" && this.agent.agent.stopped) return [`${L} was stopped: type to it in the terminal and this goes on`, t.blocked];
     if (at === "submitted") return cl.status === "working" ? [`Queued behind what ${L} is doing`, t.dim] : [`Handed to ${L}…`, t.dim];
     return [!this.connected() ? `Waiting for ${L} to start…` : `Sending to ${L}…`, t.dim];
   }
@@ -1056,11 +1058,11 @@ export default class Margin extends View {
       .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(12).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
       .children(c.thread.map(msg))
       .when(Boolean(last?.note), (el) => el.child(div().pt(3).text_size(11).text_color(t.dim).child(last.note)))
-      .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().text_size(11.5).text_color(footer[1])
-        .when(footer[1] === t.working, (r) => r.child(div().frames(["◐", "◓", "◑", "◒"], 160)))
-        .child(div().child(footer[0]))
-        .when(footer[1] === t.blocked, (r) => r.child(link(`open-${c.id}`, "Open terminal", () => this.openTerminal(), t.accent)))
-        .when(c.status === "interrupted" && Boolean(c.lastAsk?.text), (r) => r.child(link(`resend-${c.id}`, "Resend", (cx) => this.resend(c.id, cx), t.accent)))))
+      .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_start().text_size(11.5).line_height(1.45).text_color(footer[1])
+        .when(footer[1] === t.working, (r) => r.child(div().flex_none().frames(["◐", "◓", "◑", "◒"], 160)))
+        .child(div().flex_1().min_w(0).whitespace_normal().child(footer[0]))
+        .when(footer[1] === t.blocked, (r) => r.child(div().flex_none().child(link(`open-${c.id}`, "Open terminal", () => this.openTerminal(), t.accent))))
+        .when(c.status === "interrupted" && Boolean(c.lastAsk?.text), (r) => r.child(div().flex_none().child(link(`resend-${c.id}`, "Resend", (cx) => this.resend(c.id, cx), t.accent))))))
       .when(replying, (el) => el.child(v_flex().pt(8).gap(6)
         .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.background).text_size(13).text_color(t.foreground))
         .child(h_flex().gap(10).text_size(11).text_color(t.dim).child(div().flex_1().child("⏎ send · esc"))

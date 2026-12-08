@@ -8,8 +8,9 @@
 //   isPane(pane)     whether a pane of the tab is its terminal
 //   check(exec)      can it run here: { ok, problem? }
 //   argv(ctx)        the command for the pane below, run in the document's
-//                    folder; ctx = { file, name, resume, plugins }
-//                    (resume: the id the backend last reported, if any)
+//                    folder; ctx = { file, name, resume, plugins, args }
+//                    (resume: the id the backend last reported, if any;
+//                    args: extra arguments from the tab's props, agentArgs)
 //
 // Claude Code speaks the channel through a mod Margin loads into it with
 // --plugin-dir (claude-mod/, installed under data/margin-mod/claude-mod).
@@ -28,8 +29,8 @@ export const claude = {
 
   // A conversation the mod reported resumes, so it survives restarts. If it
   // can't (the transcript is gone), a fresh one starts instead of a dead pane.
-  argv({ file, name, resume, plugins }) {
-    const base = ["claude", "--plugin-dir", plugins, "-n", `margin: ${name}`];
+  argv({ file, name, resume, plugins, args = [] }) {
+    const base = ["claude", "--plugin-dir", plugins, "-n", `margin: ${name}`, ...args];
     const env = ["env", `MARGIN_DOC=${file}`];
     if (!resume) return [...env, ...base];
     const script = 't=$(date +%s); "$@" --resume "$MARGIN_RESUME" || [ $(($(date +%s) - t)) -gt 8 ] || exec "$@"';

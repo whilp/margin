@@ -57,7 +57,7 @@ function record($: EngineInterface, key: string, rec: { state: string } & Record
 // prompt is the person's own words, so it goes in as theirs (asUser), and
 // it waits for Claude to be idle, behind anything typed in the terminal.
 async function pump($: EngineInterface) {
-  if (!doc || ask) return
+  if (!doc || ask || agent.agent.stopped) return
   const threads = parseThreads(await read($, threadsOf(doc)))
   showStatus($, statusLine(threads))
   const next = waiting(threads, agent)[0]
@@ -68,8 +68,15 @@ async function pump($: EngineInterface) {
     const r = await $.prompt.submit({ text: next.text, asUser: true })
     if (r?.drop) throw new Error(r.drop)
   } catch (err) {
-    await record($, next.key, { state: 'failed', answer: `Couldn't hand the comment to Claude: ${err}` })
+    const why = String((err as Error)?.message ?? err)
     ask = null
+    if (/stopped/i.test(why)) {
+      // After the person stops Claude (Esc), Claude takes no prompt from a
+      // mod until they type to it again. The comment waits for that.
+      delete agent.asks[next.key]
+      agent.agent.stopped = true
+      await save($)
+    } else await record($, next.key, { state: 'failed', answer: `Couldn't hand the comment to Claude: ${why}` })
   }
 }
 
@@ -115,7 +122,7 @@ export const register: Register = on => {
     }
     const v = await $.session.version()
     agent.agent = {
-      ...agent.agent, name: 'Claude Code', version: v.version, tested: TESTED, state: 'ready', at: Date.now(),
+      ...agent.agent, name: 'Claude Code', version: v.version, tested: TESTED, state: 'ready', stopped: false, at: Date.now(),
       warning: (v.base ?? v.version) === TESTED ? undefined
         : `Margin's Claude mod was tested with Claude Code ${TESTED}; this is ${v.version}. If comments stop getting answers, that's why.`,
     }
@@ -175,8 +182,11 @@ export const register: Register = on => {
 
   // Something the person types while a comment's turn runs joins that turn:
   // its answer may speak to both, so the thread says so.
+  // The person typing to Claude also lifts a stop: waiting comments go on.
   on('prompt.submit', async ($, e, next) => {
-    if (ask?.turnId && e.turnId === ask.turnId && e.origin?.kind !== 'plugin') ask.mixed = true
+    if (e.origin?.kind === 'plugin') return next(e)
+    if (ask?.turnId && e.turnId === ask.turnId) ask.mixed = true
+    if (agent.agent.stopped) { agent.agent.stopped = false; await save($); void pump($) }
     return next(e)
   })
 
