@@ -1,6 +1,6 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph } from "../mods/margin/doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, queueReply, resend, setResolved, unread, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
@@ -18,6 +18,20 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("image pasted on an empty line", ownParagraph(src, 8, 8, "![](a.png)"), "\n![](a.png)\n");
   eq("image pasted at a line start", ownParagraph(src, 9, 9, "![](a.png)"), "![](a.png)\n\n");
   eq("image pasted at the end", ownParagraph(src, src.length, src.length, "![](a.png)"), "\n\n![](a.png)");
+}
+
+// folding by heading
+{
+  const src = "# A\n\none\n\n## B\n\ntwo\n\n### C\n\nthree\n\n## B\n\nfour\n\n# D\n\nfive";
+  const bs = splitBlocks(src), keys = headingKeys(bs);
+  eq("heading levels", bs.map((b) => headingLevel(b.text)), [1, 0, 2, 0, 3, 0, 2, 0, 1, 0]);
+  eq("heading keys tell repeats apart", keys.filter(Boolean), ["1 A", "2 B", "3 C", "2 B #2", "1 D"]);
+  eq("a folded heading hides its section, to the next heading as high", foldedBy(bs, keys, new Set(["2 B"])), [-1, -1, -1, 2, 2, 2, -1, -1, -1, -1]);
+  eq("the outermost fold hides nested ones", foldedBy(bs, keys, new Set(["1 A", "3 C"])), [-1, 0, 0, 0, 0, 0, 0, 0, -1, -1]);
+  eq("the section a block is in", [sectionOf(bs, 5), sectionOf(bs, 4), sectionOf(bs, 1)], [4, 4, 0]);
+  eq("the headings above a block", headingsAbove(bs, 5), [4, 2, 0]);
+  eq("the headings above a heading", headingsAbove(bs, 6), [0]);
+  eq("not a heading: #hashtag", headingLevel("#tag"), 0);
 }
 
 // blocks

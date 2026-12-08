@@ -137,3 +137,46 @@ export function ownParagraph(src, start, end, text) {
   const tail = !after || after.startsWith("\n\n") ? "" : after.startsWith("\n") ? "\n" : "\n\n";
   return lead + text + tail;
 }
+
+// Folding by heading. A block whose first line is an ATX heading leads a
+// section: every block after it up to the next heading of the same or a
+// higher level. Folds are kept by the heading's words (and which repeat of
+// them it is), so they survive edits that move the text.
+export function headingLevel(text) { const m = /^ {0,3}(#{1,6})(?:\s|$)/.exec(text); return m ? m[1].length : 0; }
+export function headingKeys(blocks) {
+  const seen = {};
+  return blocks.map((b) => {
+    const l = headingLevel(b.text);
+    if (!l) return null;
+    const title = b.text.split("\n", 1)[0].replace(/^ {0,3}#{1,6}\s*/, "").replace(/\s+#+\s*$/, "").trim();
+    const k = `${l} ${title}`, n = (seen[k] = (seen[k] ?? 0) + 1);
+    return n > 1 ? `${k} #${n}` : k;
+  });
+}
+// For each block: the folded heading that hides it (the outermost), or -1.
+export function foldedBy(blocks, keys, folded) {
+  const out = [];
+  let at = -1, level = 0;
+  blocks.forEach((b, i) => {
+    const l = headingLevel(b.text);
+    if (at >= 0 && l && l <= level) at = -1;
+    out.push(at);
+    if (at < 0 && l && folded.has(keys[i])) { at = i; level = l; }
+  });
+  return out;
+}
+// The heading whose section holds block I (I itself if it is a heading), or -1.
+export function sectionOf(blocks, i) {
+  for (let j = i; j >= 0; j--) if (headingLevel(blocks[j].text)) return j;
+  return -1;
+}
+// The headings whose sections hold block I, nearest first (not I itself).
+export function headingsAbove(blocks, i) {
+  const out = [];
+  let min = headingLevel(blocks[i]?.text ?? "") || 7;
+  for (let j = i - 1; j >= 0 && min > 1; j--) {
+    const l = headingLevel(blocks[j].text);
+    if (l && l < min) { out.push(j); min = l; }
+  }
+  return out;
+}
