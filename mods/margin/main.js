@@ -69,7 +69,7 @@ function sentences(b) {
 }
 function words(b) {
   const out = [];
-  for (const m of b.text.matchAll(/[\p{L}\p{N}][^\s]*/gu)) out.push({ start: b.start + m.index, end: b.start + m.index + m[0].replace(/[*_`]+$/, "").length });
+  for (const m of b.text.matchAll(/[\p{L}\p{N}][^\s]*/gu)) out.push({ start: b.start + m.index, end: b.start + m.index + (m[0].replace(/[*_`.,;:!?"'”’)\]]+$/, "") || m[0]).length });
   return out;
 }
 
@@ -82,12 +82,12 @@ function visibleWords(b) {
 // Jump labels, easiest keys first; the nearest words get one key, the rest
 // two, and no label is the start of another.
 const HINT_KEYS = "fjdkslaghrueiwoqptyvbcnxmz";
-function hintLabels(n) {
-  const A = HINT_KEYS.length;
-  if (n <= A) return [...HINT_KEYS.slice(0, n)];
+function hintLabels(n, skip) {
+  const keys = HINT_KEYS.replace(skip, ""), A = keys.length;
+  if (n <= A) return [...keys.slice(0, n)];
   const k = Math.max(0, Math.floor((A * A - n) / (A - 1)));
-  const out = [...HINT_KEYS.slice(0, k)];
-  for (const p of HINT_KEYS.slice(k)) for (const q of HINT_KEYS) out.push(p + q);
+  const out = [...keys.slice(0, k)];
+  for (const p of keys.slice(k)) for (const q of keys) out.push(p + q);
   return out.slice(0, n);
 }
 
@@ -192,12 +192,17 @@ const KEYS = {
 };
 
 const HELP = [
-  ["j k  ↑ ↓", "move"], ["space  ⇧space", "page"], ["g  G", "top, end"],
-  ["f  a  label", "jump to a word starting with a"], ["⇧f  a  label", "extend the selection to it"],
-  ["w  b", "next, previous word"], ["v  h l  ← →", "select a sentence"],
-  ["+  −", "expand: word, sentence, block"], ["⇧← ⇧→", "shrink, grow by word"], ["⇧v", "select the block"],
-  ["/  n  N", "find, next, previous"], ["c  ⏎", "comment"], ["]  [", "next, previous thread"],
-  ["r  x  o", "reply, resolve, fold"], ["e", "edit source"], ["t  ctrl-`", "terminal"], ["esc", "cancel"],
+  ["Move"],
+  ["j k", "next, previous block"], ["space ⇧space", "page down, up"], ["g G", "top, end"],
+  ["Select"],
+  ["f a ·", "jump to a word starting with a"], ["⇧f a ·", "stretch the selection to it"],
+  ["w b", "next, previous word"], ["v h l", "a sentence, previous, next"],
+  ["+ −", "grow to sentence, block; back"], ["⇧← ⇧→", "end in, out by a word"],
+  ["/ n N", "find, next, previous"],
+  ["Discuss"],
+  ["c ⏎", "comment on the selection"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
+  ["Document"],
+  ["e", "edit the Markdown"], ["t", "Claude's terminal"], ["esc", "cancel, close"],
 ];
 
 // ---------------------------------------------------------------- view
@@ -346,10 +351,16 @@ export default class Margin extends View {
     const mine = ps.filter((p) => p.mod === "margin");
     const known = mine.find((p) => p.pane === this.pane);
     if (known) return known;
+    // Mods aren't told their pane, so each Margin names its pane after its
+    // document and finds it by that name again after a reload. It never
+    // claims a pane named for another document.
+    const named = mine.find((p) => p.name === this.file);
     const f = focused();
-    const hit = mine.find((p) => p.pane === f?.pane) ?? (mine.length === 1 ? mine[0] : null);
-    if (hit) this.pane = hit.pane;
-    return hit ?? null;
+    const hit = named ?? mine.find((p) => !p.name && p.pane === f?.pane) ?? (mine.length === 1 && !mine[0].name ? mine[0] : null);
+    if (!hit) return null;
+    this.pane = hit.pane;
+    if (hit.name !== this.file) run("pane.rename", { pane: hit.pane, name: this.file });
+    return hit;
   }
 
   claude() {
@@ -671,7 +682,7 @@ export default class Margin extends View {
     if (!hits.length) return null;
     const from = this.sel ? (mode === "extend" ? this.sel.end : this.sel.start) : this.blocks[this.cursor].start;
     const order = [...hits].sort((p, q) => Math.abs(p.start - from) - Math.abs(q.start - from));
-    const labels = hintLabels(order.length);
+    const labels = hintLabels(order.length, ch);
     return { mode, phase: "label", ch, typed: "", list: order.map((w, i) => ({ ...w, label: labels[i] })).sort((p, q) => p.start - q.start) };
   }
 
@@ -853,8 +864,10 @@ export default class Margin extends View {
   }
 
   helpCard(t) {
-    return v_flex().absolute().bottom(18).right(20).w(300).p(14).gap(5).rounded(10).bg(t.popover).border_1().border_color(t.border).text_size(12)
-      .children(HELP.map(([k, what]) => h_flex().gap(10).child(div().w(120).flex_none().text_color(t.foreground).font_family("JetBrains Mono").text_size(11.5).child(k)).child(div().text_color(t.muted).child(what))));
+    return v_flex().absolute().bottom(18).right(20).w(330).px(16).py(12).gap(4).rounded(10).bg(t.popover).border_1().border_color(t.border).text_size(12)
+      .children(HELP.map(([k, what], i) => what === undefined
+        ? div().pt(i ? 8 : 0).text_size(11).text_color(t.dim).child(k)
+        : h_flex().gap(12).child(div().w(96).flex_none().text_color(t.foreground).font_family("JetBrains Mono").text_size(11.5).child(k)).child(div().flex_1().min_w(0).text_color(t.muted).child(what))));
   }
 
   bar(t) {
