@@ -41,6 +41,18 @@ class Contract(unittest.TestCase):
         t = Threads(self.doc, "Fake", print)
         self.assertEqual(t.next_queued()["id"], "c1")
         self.assertEqual([c["id"] for c in t.in_flight()], ["c2"])
+        margin.update(self.doc, lambda d: [c.update(status="answered") for c in d["comments"] if c["id"] in ("c1", "c7", "c8")] and True)
+        self.assertEqual([c["id"] for c in t.next_batch()], ["c10", "c11"])        # a batch goes together; a draft never
+
+    def test_sync_knows_the_fields(self):
+        t = Threads(self.doc, "Remote", print)
+        before = json.load(open(margin.sidecar(self.doc)))
+        for ev in ({"kind": "resolve", "ref": "R12"}, {"kind": "message", "ref": "R12", "message": {"who": "agent", "text": "x", "ref": "M1"}},
+                   {"kind": "message", "id": "c9", "message": {"who": "agent", "text": "a draft is the person's"}}):
+            t.sync(ev)
+        self.assertEqual(json.load(open(margin.sidecar(self.doc))), before)
+        t.sync({"kind": "reopen", "ref": "R12"})
+        self.assertEqual(t.read()["comments"][11]["status"], "interrupted")
 
     def test_every_ask_can_be_worded_and_echoed(self):
         for c in C["threads"]["comments"]:

@@ -13,7 +13,7 @@
       {"id": "c1", "quote": "teh mat", "start": 15, "end": 22, "status": "queued", "created": 1, "thread": [{"who": "you", "text": "fix this\n- and keep the cat", "at": 1}],
        "ask": {"kind": "comment", "doc": "doc.md", "id": "c1", "line": 1, "text": "fix this\n- and keep the cat", "quote": "teh mat"}},
       {"id": "c2", "quote": "cat", "start": 4, "end": 7, "status": "sent", "created": 2, "thread": [{"who": "you", "text": "why a cat?", "at": 2}],
-       "asked": {"kind": "comment", "doc": "doc.md", "id": "c2", "line": 1, "text": "why a cat?", "quote": "cat"}, "turn": "T2", "sent": 3},
+       "asked": {"kind": "comment", "doc": "doc.md", "id": "c2", "line": 1, "text": "why a cat?", "quote": "cat"}, "turn": "T2", "sent": 3, "backend": "claude"},
       {"id": "c3", "quote": "sat", "start": 8, "end": 11, "status": "answered", "created": 3,
        "thread": [{"who": "you", "text": "sits?", "at": 3}, {"who": "agent", "agent": "Claude", "text": "Changed it to **sits**.", "at": 4, "edits": 1}],
        "asked": {"kind": "comment", "doc": "doc.md", "id": "c3", "line": 1, "text": "sits?", "quote": "sat"}, "turn": "T3", "sent": 4, "follow": ["sits"]},
@@ -31,7 +31,16 @@
       {"id": "c8", "quote": "The cat", "start": 0, "end": 7, "status": "queued", "created": 8,
        "thread": [{"who": "you", "text": "like this", "at": 8, "images": [{"path": "/w/.doc.md.margin/images/c-1a2b3c4d.png", "w": 120, "h": 80}]}],
        "ask": {"kind": "comment", "doc": "doc.md", "id": "c8", "line": 1, "text": "like this",
-               "images": [{"path": "/w/.doc.md.margin/images/c-1a2b3c4d.png", "w": 120, "h": 80}], "quote": "The cat"}}
+               "images": [{"path": "/w/.doc.md.margin/images/c-1a2b3c4d.png", "w": 120, "h": 80}], "quote": "The cat"}},
+      {"id": "c9", "quote": "sat on", "start": 8, "end": 14, "status": "draft", "created": 9, "thread": [{"who": "you", "text": "later", "at": 9}]},
+      {"id": "c10", "quote": "cat sat", "start": 4, "end": 11, "status": "queued", "batch": "B1", "created": 10, "thread": [{"who": "you", "text": "one", "at": 10}],
+       "ask": {"kind": "comment", "doc": "doc.md", "id": "c10", "line": 1, "text": "one", "quote": "cat sat"}},
+      {"id": "c11", "quote": "the", "start": 15, "end": 18, "status": "queued", "batch": "B1", "created": 11, "thread": [{"who": "you", "text": "two", "at": 11}],
+       "ask": {"kind": "reply", "doc": "doc.md", "id": "c11", "line": 1, "text": "two"}},
+      {"id": "c12", "ref": "R12", "quote": "mat", "start": 19, "end": 22, "status": "resolved", "was": "interrupted", "created": 12, "seen": true,
+       "thread": [{"who": "agent", "agent": "Remote", "text": "Synced from elsewhere.", "at": 12, "ref": "M1"},
+                  {"who": "you", "text": "B", "at": 13, "picked": true}],
+       "asked": {"kind": "comment", "doc": "doc.md", "id": "c12", "line": 1, "text": "?", "quote": "mat"}, "turn": "T12", "sent": 12, "backend": "remote"}
     ]
   },
   "state": {

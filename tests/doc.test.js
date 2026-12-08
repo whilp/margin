@@ -289,6 +289,9 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("contract: an ask with pasted images", askOf(C.pasted_ask_input), byId.c8.ask);
   eq("contract: the threads file parses", parse(JSON.stringify(C.threads))?.comments.length, C.threads.comments.length);
   eq("contract: authors", byId.c6.thread.map(authorOf), ["Codex", "Claude", "jdoe"]);
+  eq("contract: drafts", drafts(C.threads).map((c) => c.id), ["c9"]);
+  eq("contract: a reply ask", askOf({ doc: "doc.md", id: "c11", line: 1, text: "two", quote: "the", reply: true }), byId.c11.ask);   // a reply has no quote
+  eq("contract: seen, picked and was", [unread(byId.c12), authorOf(byId.c12.thread[1]), setResolved(structuredClone(C.threads), "c12", false)], [false, "You", null]);
   eq("contract: permission previews", C.state.permissions.map((p) => previewLines(p)), [["- teh", "+ the"], []]);
 }
 
