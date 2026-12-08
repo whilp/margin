@@ -62,7 +62,7 @@ tucks it away; `t` shows it.
 | `?` | this list; `esc` cancels anything |
 
 With the mouse: select rendered text to comment (it snaps to whole words),
-click a point in an image, click a folded thread to open it, click the ▸ left
+click a point in an image, click a folded thread to open it, click the # marks left
 of a heading (or its ⋯) to fold or open its section, hover a thread
 to see the passage and the text Claude changed. A folded heading counts the
 threads inside it; jumping to one (`]`, find, a question from Claude) opens

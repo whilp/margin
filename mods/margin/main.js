@@ -1462,16 +1462,17 @@ export default class Margin extends View {
       .child(div().absolute().top(0).left(gutterX).w(GUTTER).h(Math.max(y, bottom)).children(cards));
   }
 
-  // In the left margin of heading I: ▸ when folded (always), ▾ while the
-  // mouse is on the heading or the keyboard is on it. Clicking either folds.
+  // In the left margin of heading I, its own # marks (## for level 2),
+  // ending just before the text: grey when folded, and while open only
+  // under the mouse or the keyboard. Clicking them folds or opens.
   foldMark(i, t) {
     const shut = this.folds.has(this.foldInfo().keys[i]);
     const seen = shut || this.hoverHead === i || (this.kb && this.cursor === i);
-    return h_flex().id(`fold-${i}`).absolute().left(-14).top(i ? 18 : 5).w(20).h(Math.max(20, (this.bh[i] ?? 40) - (i ? 23 : 10)))
-      .items_center().justify_center().cursor_pointer().text_size(13).text_color(t.dim).hover((s) => s.text_color(t.foreground))
+    return h_flex().id(`fold-${i}`).absolute().left(12 - 10 - 64).top(i ? 18 : 5).w(64).h(Math.max(20, (this.bh[i] ?? 40) - (i ? 23 : 10)))
+      .items_center().justify_end().cursor_pointer().font_family(mono()).text_size(14).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
       .when(!seen, (el) => el.opacity(0))
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cursor = i; this.fold(i, "toggle"); cx.notify(); })
-      .child(shut ? "▸" : "▾");
+      .child("#".repeat(headingLevel(this.blocks[i].text)));
   }
 
   // The card you work with grows (sent, answered, a request) or changes:
