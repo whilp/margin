@@ -6,7 +6,7 @@ import { View, div, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, InputState, Input, ScrollHandle } from "gpui-base";
 import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
-  theme, settings, appHome, checking, nextCommand, pickFiles,
+  theme, settings, appHome, checking, nextCommand, pickFiles, shared, setShared,
 } from "herdr";
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans } from "./doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, dropDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
@@ -524,6 +524,16 @@ export default class Margin extends View {
     this.openTerminal();
   }
 
+  // Which file each Margin pane shows, in shared "margin.files" ({pane:
+  // {file, tab}}), so another mod (a picker) can go to a document already
+  // open instead of opening it twice. Panes that are gone drop out.
+  publish(me) {
+    const was = shared("margin.files") ?? {}, live = new Set(panes().map((p) => p.pane));
+    const next = { ...Object.fromEntries(Object.entries(was).filter(([p]) => live.has(p))), [me.pane]: { file: this.file, tab: me.tab } };
+    const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
+    if (!same(next, was)) setShared("margin.files", next);
+  }
+
   // Runs every 600 ms: pairs the pane and keeps the terminal tucked away at
   // first. Sending is the driver's job: it reads the queue from the threads file.
   tick(cx) {
@@ -532,6 +542,7 @@ export default class Margin extends View {
     const me = this.self();
     if (!me) return;
     this.nameTab(me);
+    this.publish(me);
     if (this.before && !this.ownPane) {
       const fresh = panes().find((p) => p.tab === me.tab && p.terminal && !this.before.has(p.pane));
       if (fresh) { this.ownPane = fresh.pane; this.before = null; }
@@ -1359,7 +1370,6 @@ export default class Margin extends View {
       .when(resolved > 0, (el) => el.child(btn("resolved", this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`,
         () => { this.showResolved = !this.showResolved; })))
       .child(btn("edit", this.editing ? "Done" : "Edit", (cx) => this.edit(!this.editing, cx)))
-      .child(btn("term", me?.zoomed === false && cl ? "Hide terminal" : "Terminal", (cx) => this.toggleTerminal(cx)))
       .child(btn("keys", "?", () => { this.help = !this.help; }));
   }
 
