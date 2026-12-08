@@ -323,6 +323,37 @@ class ClaudePartial(unittest.TestCase):
         self.assertEqual(usage[0]["context"], 64000)
         self.assertEqual(usage[-1]["window"], 1000000)
 
+    def test_thinking_and_a_tool_call_while_its_input_streams(self):
+        c = Claude("/tmp/mt/w", "")
+        c.write = lambda obj: True
+        chat = Chat(io.StringIO())
+        seen = []
+        for line in open(os.path.join(HERE, "fixtures", "claude-thinking-tool.jsonl")):
+            for ev in c.parse(json.loads(line)):
+                if ev["kind"] == "thinking_delta":
+                    chat.thinking_delta(ev["text"])
+                    seen.append(bare(chat.blocks[-1].lines(59, chat)[0]))
+                elif ev["kind"] == "thinking":
+                    chat.thinking(ev["text"])
+                elif ev["kind"] == "text_delta":
+                    chat.delta(ev["text"])
+                elif ev["kind"] == "text":
+                    chat.agent(ev["text"])
+                elif ev["kind"] == "tool":
+                    chat.tool(ev["id"], ev["title"], ev.get("edit"), None, ev.get("input_size"))
+                    seen.append(bare(chat.blocks[-1].lines(59, chat)[-1]))
+                elif ev["kind"] == "tool_done":
+                    chat.tool_done(ev["id"], ev["ok"], ev["output"])
+        self.assertTrue(any(x.startswith("✻ Thinking… The person wants") for x in seen))
+        self.assertTrue(all(cells(x) <= 59 for x in seen))
+        self.assertIn("  └  writing… 1.0k characters", seen)        # the call shows before its input is whole
+        kinds = [type(b).__name__ for b in chat.blocks]
+        self.assertEqual(kinds, ["Thinking", "Agent", "Tool", "Agent"])         # one block per call, updated in place
+        self.assertEqual(bare(chat.blocks[0].lines(59, chat)[0]), "✻ Thought · ctrl-o to show")
+        chat.toggle_all()
+        self.assertIn("The person wants me to think.", bare(chat.blocks[0].lines(59, chat)[1]))
+        self.assertEqual(bare(chat.blocks[2].lines(59, chat)[0]), "● Write(/tmp/mt/a.txt)")
+
     def test_history_from_session_record(self):
         ev = Claude("/work", "p").replay(os.path.join(HERE, "fixtures", "claude-session.jsonl"))
         kinds = [e["kind"] for e in ev]

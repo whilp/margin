@@ -24,6 +24,7 @@ from asks import question_title, render, short, system_prompt, unrender
 from backend import Process
 
 EDIT_TOOLS = ("Edit", "MultiEdit", "Write")
+TITLE_KEYS = ("command", "file_path", "notebook_path", "pattern", "url", "query", "description", "skill", "prompt")
 
 
 def config_dir():
@@ -53,6 +54,7 @@ class Claude(Process):
         self.busy = False        # a turn is running, ours or Claude's own
         self.window = getattr(self, "window", None)   # the model's context window, once a result tells us
         self.out = 0             # output tokens of this turn so far (estimated while streaming)
+        self.inputs = {}         # content block index -> a tool call whose input is streaming: {id, name, json, title}
 
     # ---------------------------------------------------------- process
 
@@ -160,10 +162,22 @@ class Claude(Process):
         return [{"kind": "turn_start", "turn": None}]
 
     def partial(self, ev):
-        """--include-partial-messages: text as it is written, and usage."""
+        """--include-partial-messages: text and thinking as they are written,
+        a tool call as soon as it starts (its title fills in as its input
+        streams), and usage."""
         t = ev.get("type")
         if t == "message_start":
+            self.inputs = {}
             return self.usage((ev.get("message") or {}).get("usage"))
+        if t == "content_block_start":
+            b = ev.get("content_block") or {}
+            if b.get("type") == "tool_use" and b.get("id"):
+                call = {"id": b["id"], "name": b.get("name", "?"), "json": "", "title": None}
+                self.inputs[ev.get("index")] = call
+                return self.started() + [self.streaming_tool(call)]
+            if b.get("type") in ("thinking", "redacted_thinking"):
+                return self.started() + [{"kind": "thinking_delta", "text": ""}, {"kind": "activity", "text": "Thinking"}]
+            return []
         if t == "content_block_delta":
             d = ev.get("delta") or {}
             chunk = d.get("text") or d.get("thinking") or d.get("partial_json") or ""
@@ -174,9 +188,27 @@ class Claude(Process):
             if d.get("type") == "text_delta":
                 out.append({"kind": "text_delta", "text": chunk})
             elif d.get("type") == "thinking_delta":
-                out.append({"kind": "activity", "text": "Thinking"})
+                out += [{"kind": "thinking_delta", "text": chunk}, {"kind": "activity", "text": "Thinking"}]
+            elif d.get("type") == "input_json_delta" and ev.get("index") in self.inputs:
+                call = self.inputs[ev["index"]]
+                call["json"] += chunk
+                out.append(self.streaming_tool(call))
             return out + [{"kind": "usage", "output": self.out}]
         return []
+
+    def streaming_tool(self, call):
+        """A tool call whose input is still coming: what of its title is known,
+        and how much input has come (input_size marks it as streaming)."""
+        inp = {}
+        for key in TITLE_KEYS:
+            m = re.search(r'"%s"\s*:\s*"((?:[^"\\]|\\.)*)' % key, call["json"])
+            if m:
+                try:
+                    inp[key] = json.loads('"' + re.sub(r'\\u?[0-9a-fA-F]{0,3}$|\\$', "", m.group(1)) + '"')
+                except ValueError:
+                    pass
+                break
+        return {"kind": "tool", "id": call["id"], "name": call["name"], "title": self.title(call["name"], inp), "input_size": len(call["json"])}
 
     def usage(self, u):
         """How full the context window is, from a message's usage."""
@@ -224,7 +256,7 @@ class Claude(Process):
                         if isinstance(content, str):
                             continue
                     e = {k: v for k, v in e.items() if k not in ("parent_tool_use_id", "isReplay")}
-                    out += [x for x in self.parse(e) if x["kind"] in ("text", "tool", "tool_done")]
+                    out += [x for x in self.parse(e) if x["kind"] in ("text", "thinking", "tool", "tool_done")]
         except OSError:
             return []
         finally:
@@ -276,6 +308,8 @@ class Claude(Process):
             for b in (e.get("message") or {}).get("content") or []:
                 if b.get("type") == "text" and b.get("text", "").strip():
                     out.append({"kind": "text", "text": b["text"].strip()})
+                elif b.get("type") in ("thinking", "redacted_thinking"):
+                    out.append({"kind": "thinking", "text": (b.get("thinking") or "").strip()})
                 elif b.get("type") == "tool_use":
                     tool = self.tool(b)
                     self.tools[b.get("id")] = tool
@@ -380,7 +414,7 @@ class Claude(Process):
         rel = lambda p: os.path.relpath(p, self.cwd) if os.path.isabs(p) and p.startswith(self.cwd + os.sep) else p
         if name == "AskUserQuestion":
             return question_title(inp.get("questions"))
-        for key in ("command", "file_path", "notebook_path", "pattern", "url", "query", "description", "skill", "prompt"):
+        for key in TITLE_KEYS:
             if isinstance(inp.get(key), str):
                 return f"{name}({short(rel(inp[key]) if key.endswith('path') else inp[key], 70)})"
         return name

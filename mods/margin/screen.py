@@ -739,6 +739,46 @@ class Agent(Block):
         return [("● " if i == 0 else "  ") + l + RESET for i, l in enumerate(body)]
 
 
+class Thinking(Block):
+    """The agent thinking: one short line while it thinks ("✻ Thinking…"
+    and its latest words), then "✻ Thought for 4s"; it unfolds into the
+    whole thought (click it, or ctrl-o)."""
+    foldable = True
+
+    def __init__(self, text=""):
+        super().__init__()
+        self.text, self.started, self.took, self.live = text, time.monotonic(), None, True
+
+    def finish(self, text=None):
+        if text:
+            self.text = text
+        if self.live:
+            self.live, self.took = False, time.monotonic() - self.started
+        self.touch()
+
+    def anim(self, chat):
+        return int(time.monotonic() * 2) % 2 if self.live else None
+
+    def is_folded(self, chat):
+        return self.folded if self.folded is not None else not chat.verbose
+
+    def render(self, width, chat):
+        words = " ".join(self.text.split())
+        if self.live:
+            head = f"{ACCENT if self.anim(chat) else GREY}✻{RESET} {GREY}{ITALIC}Thinking…{RESET}"
+            if words:
+                room = width - cells(head) - 1
+                tail = words if cells(words) <= room else "…" + words[-max(1, room - 1):]
+                head += f" {GREY}{DIM}{tail}{RESET}"
+            return [clip(head, width)]
+        took = f" for {int(self.took)}s" if self.took and self.took >= 1 else ""
+        more = f" {GREY}· ctrl-o to show{RESET}" if words and self.is_folded(chat) else ""
+        out = [clip(f"{GREY}✻ {ITALIC}Thought{took}{RESET}{more}", width)]
+        if words and not self.is_folded(chat):
+            out += [f"  {GREY}{ITALIC}{x}{RESET}" for para in self.text.strip().split("\n") for x in wrap(para, width - 2)]
+        return out
+
+
 class Tool(Block):
     """A tool call: its title, then (when done) a one-line summary that
     unfolds into the output or the diff (click it, or ctrl-o for all)."""
@@ -749,6 +789,7 @@ class Tool(Block):
         self.id, self.title, self.edit, self.base = tid, title, edit, base
         self.state, self.output = "running", ""
         self.ask = None          # a permission request for this call: {"preview": fn, "said": str|None}
+        self.input_size = None   # characters of input so far, while the agent is still writing it
 
     def anim(self, chat):
         return int(time.monotonic() * 2) % 2 if self.state == "running" else None
@@ -778,6 +819,9 @@ class Tool(Block):
             out.append(f"  {GREY}└  {self.ask['said']}{RESET}")
             return out
         if self.state == "running":
+            if self.input_size:
+                n = self.input_size
+                out.append(f"  {GREY}└  writing… {f'{n / 1000:.1f}k' if n >= 1000 else n} characters{RESET}")
             return out
         folded = self.is_folded(chat)
         w = width - 5
@@ -860,6 +904,7 @@ class Chat:
         self.mouse = True
         self.active = False
         self.stream = None               # the Agent block being streamed into
+        self.thought = None              # the Thinking block being streamed into
         self.tools = {}
         # Each block's height (lines and gap) at one width, and their sum,
         # so a frame touches only the blocks that changed, not all of them.
@@ -909,6 +954,8 @@ class Chat:
     def add(self, block):
         if self.stream is not None and not isinstance(block, Agent):
             self.end_stream()
+        if self.thought is not None:
+            self.end_thought()
         block.at, block.watch = len(self.blocks), self.changed
         self.blocks.append(block)
         self.dirty.add(block.at)
@@ -941,9 +988,44 @@ class Chat:
 
     def end_stream(self):
         self.stream = None
+        self.end_thought()
 
-    def tool(self, tid, title, edit=None, base=None):
-        return self.add(Tool(tid, plain(title).replace("\n", " "), edit, base))
+    def thinking_delta(self, text):
+        """Streamed thinking: appended to the open Thinking block."""
+        if self.thought is None:
+            if self.stream is not None:
+                self.end_stream()
+            self.add(Thinking(""))
+            self.thought = self.blocks[-1]
+        if text:
+            self.thought.text += plain(text)
+            self.thought.touch()
+
+    def thinking(self, text):
+        """The finished thought; replaces what was streamed for it."""
+        if self.thought is None:
+            self.add(Thinking(""))
+            self.thought = self.blocks[-1]
+            self.thought.took = None
+        t, self.thought = self.thought, None
+        t.finish(plain(text))
+
+    def end_thought(self):
+        t, self.thought = self.thought, None
+        if t is not None:
+            t.finish()
+
+    def tool(self, tid, title, edit=None, base=None, input_size=None):
+        """A tool call; the same id again (its input was still streaming) updates it."""
+        title = plain(title).replace("\n", " ")
+        t = self.tools.get(tid)
+        if t is not None and t.state == "running":
+            t.title, t.edit, t.input_size = title, edit or t.edit, input_size
+            t.touch()
+            return t
+        t = self.add(Tool(tid, title, edit, base))
+        t.input_size = input_size
+        return t
 
     def ask(self, req, agent, preview):
         """A permission request: shown inside its tool call when there is
@@ -989,7 +1071,7 @@ class Chat:
     def click(self, col, row):
         """A click on a tool call folds or unfolds it."""
         b = self.rowmap[row] if 0 <= row < len(self.rowmap) else None
-        if isinstance(b, Tool) and b.state != "running":
+        if isinstance(b, Tool) and b.state != "running" or isinstance(b, Thinking) and not b.live:
             b.folded = not b.is_folded(self)
             self.changed(b)
             return True

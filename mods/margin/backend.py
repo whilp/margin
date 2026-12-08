@@ -29,7 +29,7 @@ Calls the driver makes:
   env() -> dict                 the environment for its processes
   set_mode(mode) -> bool        change the permission mode (one of `modes`)
   known(session) -> bool        it has a record of SESSION (resume, not start)
-  history(session) -> [event]   that record as user / text / tool / tool_done events,
+  history(session) -> [event]   that record as user / text / thinking / tool / tool_done events,
                                 ending with where it stood: ready {model} and
                                 usage {context, window?, cost?}, when it knows
   recall(session, turn) -> {done, text} | None
@@ -57,8 +57,14 @@ Events are dicts with a "kind":
                                       a turn_end naming nothing of ours never
                                       touches the threads file
   text_delta {text}, text {text}      streamed text, then the finished block
+  thinking_delta {text}, thinking {text}
+                                      streamed thinking, then the finished thought
+                                      (text may be empty: thinking it does not show)
   user {text, head?, quote?}          history only: what the person said
-  tool {id, name, title, edit?: {path, pairs, whole}}
+  tool {id, name, title, edit?: {path, pairs, whole}, input_size?}
+                                      input_size: the call's input is still streaming
+                                      (that many characters so far); the same id comes
+                                      again, the last time complete
   tool_done {id, ok, output}
   permission {id, tool, tool_id, title, input, always, preview?, questions?}
   permission_cancel {id}

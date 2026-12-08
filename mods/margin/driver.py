@@ -225,6 +225,10 @@ class Driver(Pane):
             if t:
                 t["texts"].append(ev["text"])
             self.chat.agent(ev["text"])
+        elif k == "thinking_delta":
+            self.chat.thinking_delta(ev["text"])
+        elif k == "thinking":
+            self.chat.thinking(ev["text"])
         elif k == "user":                    # history: something the person said earlier
             quote = ev.get("quote") or (ev.get("comment") and self.record.quote(ev["comment"]))
             self.chat.you(ev["text"], ev.get("head"), quote)
@@ -233,8 +237,8 @@ class Driver(Pane):
             if t and edit:
                 t["tools"][ev["id"]] = edit
             if t:
-                t["activity"] = f"Running {ev['title']}"
-            self.chat.tool(ev["id"], ev["title"], edit, os.path.dirname(self.doc))
+                t["activity"] = f"Preparing {ev['title']}" if ev.get("input_size") is not None else f"Running {ev['title']}"
+            self.chat.tool(ev["id"], ev["title"], edit, os.path.dirname(self.doc), ev.get("input_size"))
         elif k == "tool_done":
             edit = t and t["tools"].pop(ev["id"], None)
             if t:
@@ -499,7 +503,7 @@ class Driver(Pane):
         if not events:
             return
         for ev in events:
-            if ev["kind"] in ("user", "text", "tool", "tool_done", "notice", "ready", "usage"):
+            if ev["kind"] in ("user", "text", "thinking", "tool", "tool_done", "notice", "ready", "usage"):
                 self.on(ev)
         self.chat.end_stream()
         self.chat.end_tools("No result")
