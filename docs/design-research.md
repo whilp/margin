@@ -1,5 +1,9 @@
 # Margin: how Claude's answers get into the margin (research, 2026-12-08)
 
+> Historical notes from before the headless driver landed. Branch names,
+> paths and the outbox they mention (`events.jsonl`) are gone; PROTOCOL.md
+> and README.md describe Margin as it is.
+
 Baseline: ~/work/herdr-margin (branch master, commit 7d95757). Margin types comments into
 Claude's interactive TUI with `hc send`, then parses Claude Code's JSONL transcript
 (`margin.py answers`) for the turn's final text and Edit new_strings. Brittle: undocumented

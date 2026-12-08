@@ -15,6 +15,10 @@ message into a turn, and the turn's result names the ids it answered. A turn
 Claude starts on its own (a background task finishing) shows in the pane
 only. Nothing is typed into a TUI.
 
+Claude is the default agent. The tab's `backend` prop picks another:
+`codex` (Codex's app-server) ships too, and a new agent is one file,
+`mods/margin/backend_<name>.py` (see `backend.py` and `PROTOCOL.md`).
+
 ## Install
 
 ```sh
@@ -24,9 +28,11 @@ only. Nothing is typed into a TUI.
 It installs everything under the name `margin`, beside any other
 Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js`, `doc.js`, `protocol.js`,
 `driver.py`, `threads.py`, `pane.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
-`margin.py`, `mod.json`),
-`layouts/margin.json`, `themes/pierre-dark-colorblind.json`, and its
-keys merged into `keys.json` (it never replaces a key you already use).
+`margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
+`layouts/margin.json` and `margin.svg`, `themes/pierre-dark-colorblind.json`
+(a copy of yours that differs is kept as `.bak`), `data/margin/` (image
+copies), and its keys merged into `keys.json` (it never replaces a key you
+already use). Run it again to update: it copies only what changed.
 
 ## Use
 
@@ -89,7 +95,7 @@ status line while it works (`esc` interrupts), and an input line:
   turn runs, it waits for that turn to end. Comments wait for both.
 - Lines starting with `/` go to Claude Code: `/model`, `/compact`, `/cost`,
   `/effort` and the rest that work headlessly. The driver's own: `/tui`,
-  `/help`, `/exit`.
+  `/help`, `/mode`, `/mouse`, `/exit`.
 - When Claude asks permission, the pane lists the choices and the margin
   shows a **Claude needs you** card (named for the agent) for each request waiting (Allow /
   Always / Deny, or the answers to a question), inside the card of the
@@ -245,6 +251,10 @@ start, reply to and resolve threads of its own (see `backend.py`).
   the input line.
 - `mods/margin/margin.py`: image copies, and the commands the agent
   uses to start, reply to and resolve threads.
+- `mods/margin-toast`: the layout's notifications, quiet about the agent
+  of the Margin tab you are in.
+- `tests/mock_api.py`: a scripted stand-in for the Anthropic API, for
+  trying Margin (and taking screenshots) without a key.
 - `tests/run.sh`: python tests (the driver, both backends, the screen,
   margin.py, the file contract) and the JS modules in Node (headless Chrome
   without it). It fails when either side fails.

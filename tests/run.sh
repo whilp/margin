@@ -24,5 +24,5 @@ else
     | sed -e 's/<[^>]*>//g' -e 's/&amp;/\&/g; s/&lt;/</g; s/&gt;/>/g; s/&quot;/"/g')
   rm -f "$here/tests/index.html"
 fi
-echo "$out" | grep -v '^\s*$'
+echo "$out" | grep -v '^[[:space:]]*$' || true
 echo "$out" | grep -q '^0 failed'
