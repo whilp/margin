@@ -871,13 +871,13 @@ class Chat:
     def enter(self):
         """Takes the screen: alternate buffer, no autowrap, bracketed paste, mouse."""
         self.active = True
-        self.write("\x1b[?1049h\x1b[?7l\x1b[?2004h\x1b[?1004h" + ("\x1b[?1000h\x1b[?1006h" if self.mouse else ""))
+        self.write("\x1b[?1049h\x1b[?7l\x1b[?2004h" + ("\x1b[?1000h\x1b[?1006h" if self.mouse else ""))
         self.forget()
 
     def leave(self):
         """Gives the screen back as it was."""
         if self.active:
-            self.write("\x1b[?1000l\x1b[?1006l\x1b[?1004l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l")
+            self.write("\x1b[?1000l\x1b[?1006l\x1b[?2004l\x1b[?7h\x1b[?25h\x1b[0m\x1b[?1049l")
         self.active = False
 
     def set_mouse(self, on):
