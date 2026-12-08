@@ -1,0 +1,84 @@
+// Tests for the pure modules. Run with tests/run.sh (headless Chrome; any
+// ES module runtime works: they import nothing from Herdr).
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "../mods/margin/doc.js";
+import { sidecarOf, parse, ask } from "../mods/margin/protocol.js";
+
+const results = [];
+const eq = (name, got, want) => {
+  const ok = JSON.stringify(got) === JSON.stringify(want);
+  results.push(ok ? `ok   ${name}` : `FAIL ${name}\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`);
+};
+const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
+
+// blocks
+{
+  const src = "# Title\n\nPara one\ncontinues.\n\n```\ncode\n\nmore\n```\n\n- a\n- b\n\n  indented\n\n1. x\n";
+  eq("blocks split on blank lines, fences stay whole, lists merge", splitBlocks(src).map((b) => b.text),
+    ["# Title", "Para one\ncontinues.", "```\ncode\n\nmore\n```", "- a\n- b\n\n  indented", "1. x"]);
+  eq("blocks: empty document", splitBlocks(""), []);
+}
+// sentences and words
+{
+  const src = "- First one. Second one! Third?";
+  const [b] = splitBlocks(src);
+  eq("sentences skip list markers", texts(src, sentences(b)), ["First one.", "Second one!", "Third?"]);
+  const w = "Hello, world. It's “quoted” (x).";
+  eq("words drop trailing punctuation", texts(w, words(splitBlocks(w)[0])), ["Hello", "world", "It's", "quoted", "x"]);
+}
+// images
+{
+  eq("image block", imageOf('![A cat](img/cat.png "title")'), { alt: "A cat", src: "img/cat.png" });
+  eq("image in angle brackets", imageOf("![x](<a b.png>)")?.src, "a b.png");
+  eq("inline image is not an image block", imageOf("See ![x](y.png) here"), null);
+  const src = "Read [the docs](https://example.com/docs) now";
+  eq("visible words hide link targets", texts(src, visibleWords(splitBlocks(src)[0])), ["Read", "the", "docs", "now"]);
+  eq("no jump targets in an image", visibleWords(splitBlocks("![a](b.png)")[0]), []);
+}
+// jump labels
+{
+  const l = hintLabels(400, "f");
+  eq("labels: one key when few", hintLabels(3, "f"), ["j", "d", "k"]);
+  eq("labels: skip the typed letter", l.some((x) => x.includes("f")), false);
+  eq("labels: unique", new Set(l).size, 400);
+  eq("labels: prefix-free", l.some((a) => l.some((b) => a !== b && b.startsWith(a))), false);
+}
+// helpers
+{
+  eq("lineOf", lineOf("a\nb\nc", 4), 3);
+  eq("oneLine", oneLine("a\n  b   c", 4), "a b…");
+  eq("sidecarOf", sidecarOf("/x/y/doc.md"), "/x/y/.doc.md.comments.json");
+  eq("parse: empty is a fresh file", parse(""), { version: 1, comments: [] });
+  eq("parse: unreadable is null", parse("{oops"), null);
+  eq("parse: keeps fields", parse('{"session":"s","comments":[]}').session, "s");
+}
+// anchors
+{
+  const c = { quote: "beta", start: 0, end: 4 };
+  anchor("alpha beta gamma beta", c);
+  eq("anchor: nearest exact quote", [c.start, c.end, c.detached], [6, 10, false]);
+  const d = { quote: "gone", start: 3, end: 7, follow: ["new text"] };
+  anchor("some new text here", d);
+  eq("anchor: follows Claude's edit", [d.quote, d.start, d.detached], ["new text", 5, false]);
+  const e = { quote: "gone", start: 50, end: 54 };
+  anchor("short", e);
+  eq("anchor: detaches, clamped", [e.detached, e.start, e.end], [true, 5, 5]);
+}
+// remap
+{
+  const prev = "One. The old wording here. Three.", next = "One. The new wording, longer, here. Three.";
+  const c = { quote: "old wording", start: 9, end: 20 };
+  const moved = remap(prev, next, [c]);
+  eq("remap follows an in-place rewrite", [moved, next.slice(c.start, c.end)], [true, "new wording, longer,"]);
+  const d = { quote: "Three.", start: 27, end: 33 };
+  eq("remap leaves quotes that still exist to anchor()", remap(prev, next, [d]), false);
+}
+// messages
+{
+  eq("ask: text", ask({ doc: "d.md", id: "c1", line: 3, text: "why?", quote: "a\nb" }), '[margin d.md c1 · line 3] on "a b": why?');
+  eq("ask: reply", ask({ doc: "d.md", id: "c1", line: 3, text: "ok", reply: true }), "[margin d.md c1 · line 3] reply: ok");
+  eq("ask: image point", ask({ doc: "d.md", id: "c2", line: 5, text: "this?", image: { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } } }),
+    "[margin d.md c2 · line 5] on image /p.png (10×20) at 25% from the left, 50% from the top: this?");
+}
+
+const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
+if (typeof document !== "undefined") document.body.textContent = out; else console.log(out);

@@ -7,7 +7,7 @@ home=${HERDR_APP_HOME:-$HOME/.config/herdr-app}
 [ -d "$home" ] || { echo "margin: no Herdr app home at $home; open Herdr once first" >&2; exit 1; }
 
 mkdir -p "$home/mods/margin" "$home/layouts" "$home/themes"
-cp "$here"/mods/margin/main.js "$here"/mods/margin/mod.json "$here"/mods/margin/margin.py "$home/mods/margin/"
+cp "$here"/mods/margin/*.js "$here"/mods/margin/mod.json "$here"/mods/margin/margin.py "$home/mods/margin/"
 cp "$here/layouts/margin.json" "$here/layouts/margin.svg" "$home/layouts/"
 cp "$here/themes/pierre-dark-colorblind.json" "$home/themes/"
 

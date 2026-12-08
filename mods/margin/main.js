@@ -8,6 +8,8 @@ import {
   props, panes, focused, run, hc, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap } from "./doc.js";
+import { sidecarOf, parse, claudePrompt, ask } from "./protocol.js";
 
 const CLAUDE = new Set(["claude-code", "claude"]);
 const GUTTER = 300;
@@ -15,129 +17,6 @@ const MEASURE = 720;
 
 // Pierre dark, protanopia/deuteranopia: tints the theme has no names for.
 const TINT = { mark: "#19283c", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad", hintDone: "#0b5cad66" };
-
-// ---------------------------------------------------------------- markdown
-
-// Top-level blocks, so each one gets its own row and the gutter can sit
-// beside the passage a comment is on. Fences never split; a list stays whole.
-function splitBlocks(src) {
-  const chunks = [];
-  let start = -1, end = 0, fence = null, off = 0;
-  for (const line of src.split("\n")) {
-    const lineEnd = off + line.length;
-    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-      end = lineEnd;
-    } else if (line.trim() === "") {
-      if (start >= 0) chunks.push({ start, end }), (start = -1);
-    } else {
-      if (start < 0) start = off;
-      if (f) fence = f[1];
-      end = lineEnd;
-    }
-    off = lineEnd + 1;
-  }
-  if (start >= 0) chunks.push({ start, end });
-  const LIST = /^\s*([-*+]|\d+[.)])\s/;
-  const out = [];
-  for (const c of chunks) {
-    const first = src.slice(c.start, src.indexOf("\n", c.start) < 0 ? c.end : Math.min(c.end, src.indexOf("\n", c.start)));
-    const prev = out[out.length - 1];
-    if (prev && LIST.test(src.slice(prev.start, prev.end)) && (LIST.test(first) || /^( {2,}|\t)/.test(first))) prev.end = c.end;
-    else out.push({ ...c });
-  }
-  return out.map((b) => ({ ...b, text: src.slice(b.start, b.end) }));
-}
-
-// Keyboard selection moves by sentence and grows by word, in source
-// offsets, skipping Markdown markers so a sentence starts at its first word.
-function sentences(b) {
-  const out = [];
-  let off = b.start;
-  for (const line of b.text.split("\n")) {
-    const lead = /^\s*(?:[-*+]\s+|\d+[.)]\s+|#{1,6}\s+|>\s*|\[[ xX]\]\s+)*/.exec(line)[0].length;
-    const re = /[^.!?]+(?:[.!?]+["'”’)\]*_]*|$)/g;
-    const body = line.slice(lead);
-    for (let m; (m = re.exec(body)) && m[0];) {
-      const t = m[0], l = t.length - t.trimStart().length, r = t.length - t.trimEnd().length;
-      if (t.trim()) out.push({ start: off + lead + m.index + l, end: off + lead + m.index + t.length - r });
-    }
-    off += line.length + 1;
-  }
-  return out;
-}
-function words(b) {
-  const out = [];
-  for (const m of b.text.matchAll(/[\p{L}\p{N}][^\s]*/gu)) out.push({ start: b.start + m.index, end: b.start + m.index + (m[0].replace(/[*_`.,;:!?"'”’)\]]+$/, "") || m[0]).length });
-  return out;
-}
-
-// A block that is only an image: ![alt](src "title"). Those render as a
-// picture you can point at; images inside a paragraph stay as text.
-function imageOf(text) {
-  const m = /^\s*!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+["'(][^)]*)?\)\s*$/.exec(text);
-  return m ? { alt: m[1], src: m[2] } : null;
-}
-
-// Words a jump can land on: what the reader sees, not link targets.
-function visibleWords(b) {
-  if (imageOf(b.text)) return [];
-  const hidden = [...b.text.matchAll(/\]\([^)]*\)|<[a-z]+:[^>]*>|^\s*```.*$|^\s*\d+[.)](?=\s)|\[[ xX]\]/gimu)].map((m) => [b.start + m.index, b.start + m.index + m[0].length]);
-  return words(b).filter((w) => !hidden.some(([s, e]) => w.start < e && w.end > s));
-}
-
-// Jump labels, easiest keys first; the nearest words get one key, the rest
-// two, and no label is the start of another.
-const HINT_KEYS = "fjdkslaghrueiwoqptyvbcnxmz";
-function hintLabels(n, skip) {
-  const keys = HINT_KEYS.replace(skip, ""), A = keys.length;
-  if (n <= A) return [...keys.slice(0, n)];
-  const k = Math.max(0, Math.floor((A * A - n) / (A - 1)));
-  const out = [...keys.slice(0, k)];
-  for (const p of keys.slice(k)) for (const q of keys) out.push(p + q);
-  return out.slice(0, n);
-}
-
-const lineOf = (src, at) => src.slice(0, at).split("\n").length;
-const oneLine = (s, n) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
-const sidecarOf = (file) => file.replace(/([^/]+)$/, ".$1.comments.json");
-// The threads file; null when it is there but unreadable, so nothing
-// overwrites threads someone could still recover.
-const parse = (raw) => {
-  if (!raw?.trim()) return { version: 1, comments: [] };
-  try { const d = JSON.parse(raw); return Array.isArray(d.comments) ? { version: 1, ...d } : null; } catch { return null; }
-};
-
-// Keeps each comment on its passage as the text moves: the exact quote
-// nearest its last place, or detached when the quote is gone.
-function anchor(src, c) {
-  if (src.slice(c.start, c.end) === c.quote) { c.detached = false; return; }
-  let best = -1;
-  for (let i = src.indexOf(c.quote); i >= 0 && c.quote; i = src.indexOf(c.quote, i + 1))
-    if (best < 0 || Math.abs(i - c.start) < Math.abs(best - c.start)) best = i;
-  if (best < 0) {
-    // The passage was rewritten: follow the text Claude put there, if known.
-    for (const f of c.follow ?? []) {
-      const i = f ? src.indexOf(f) : -1;
-      if (i >= 0) { c.start = i; c.end = i + f.length; c.quote = f; c.detached = false; return; }
-    }
-    c.detached = true; c.start = Math.min(c.start, src.length); c.end = c.start; return;
-  }
-  c.start = best; c.end = best + c.quote.length; c.detached = false;
-}
-
-function claudePrompt(file, script) {
-  return [
-    `You are paired with a Markdown document the person has open in Herdr's margin view: ${file}`,
-    `They read it rendered and comment on passages they select. A comment reaches you as:`,
-    `[margin <doc> <id> · line <n>] on "<selected passage>": <their comment>`,
-    `or, for a comment on an image or a point in it: [margin <doc> <id> · line <n>] on image <path> (<w>×<h>) at <x>% from the left, <y>% from the top: <their comment>. Look at the image with your Read tool.`,
-    `Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document with your edit tools.`,
-    `Your final message in the turn is shown to them in the margin next to the passage, so end with a short answer addressed to them: one to three sentences on what you changed or what you think. Light Markdown is fine.`,
-    `To start a thread of your own on a passage: python3 ${script} comment ${file} "exact passage" "your note"`,
-  ].join("\n");
-}
 
 // One key, one verb. Movement is j/k and the arrows; selection grows from a
 // sentence; c comments; / finds and selects; ] and [ walk the threads.
@@ -265,33 +144,13 @@ export default class Margin extends View {
     const prev = this.src;
     this.src = src;
     this.blocks = splitBlocks(src);
-    if (prev !== null && this.remap(prev, src)) this.persistAnchors = true;
+    if (prev !== null && remap(prev, src, this.data.comments)) this.persistAnchors = true;
     this.reanchor();
     if (this.editing && this.editor) {
       // Someone else (usually Claude) changed the file under the editor.
       if (!this.dirty) { this.base = src; if (this.editor.value() !== src) this.editor.set_value(src); }
       else if (src !== this.base) { this.conflict = true; this.banner = "The file changed on disk while you were editing."; }
     }
-  }
-
-  // When a passage is rewritten in place (Claude acting on its comment),
-  // follow it to the new text instead of detaching the thread.
-  remap(prev, next) {
-    let p = 0; const max = Math.min(prev.length, next.length);
-    while (p < max && prev[p] === next[p]) p++;
-    let q = 0;
-    while (q < max - p && prev[prev.length - 1 - q] === next[next.length - 1 - q]) q++;
-    const oldEnd = prev.length - q, newEnd = next.length - q, delta = next.length - prev.length;
-    let moved = false;
-    for (const c of this.data.comments) {
-      if (next.includes(c.quote)) continue;   // still there: anchor() finds it
-      if (c.end <= p) continue;
-      if (c.start >= oldEnd) { c.start += delta; c.end += delta; moved = true; continue; }
-      const start = Math.min(c.start, p), end = c.end >= oldEnd ? c.end + delta : newEnd;
-      if (end <= start || end - start > c.quote.length * 3 + 240) continue;
-      c.start = start; c.end = end; c.quote = next.slice(start, end); moved = true;
-    }
-    return moved;
   }
 
   // Keeps anchors this view followed through a rewrite when the threads
@@ -523,16 +382,10 @@ export default class Margin extends View {
     });
   }
 
-  message(c, text, isReply) {
-    const at = `[margin ${this.name} ${c.id} · line ${lineOf(this.src ?? "", c.start)}]`;
-    const said = oneLine(text, 2000);
-    if (isReply) return `${at} reply: ${said}`;
-    const img = imageOf(c.quote);
-    if (img) {
-      const it = this.imageFor(img.src), where = c.point ? ` at ${Math.round(c.point.x * 100)}% from the left, ${Math.round(c.point.y * 100)}% from the top` : "";
-      return `${at} on image ${it.abs ?? img.src}${it.w ? ` (${it.w}×${it.h})` : ""}${where}: ${said}`;
-    }
-    return `${at} on "${oneLine(c.quote, 400)}": ${said}`;
+  message(c, text, reply) {
+    const img = !reply && imageOf(c.quote), it = img && this.imageFor(img.src);
+    return ask({ doc: this.name, id: c.id, line: lineOf(this.src ?? "", c.start), text, reply, quote: c.quote,
+      image: img && { path: it.abs ?? img.src, w: it.w, h: it.h, point: c.point } });
   }
 
   // ------------------------------------------------------------ actions

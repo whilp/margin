@@ -1,0 +1,125 @@
+// Margin's text model: Markdown blocks, sentences, words, images, and
+// where each comment sits as the text moves. Pure: no Herdr, no state.
+
+// Top-level blocks, so each one gets its own row and the gutter can sit
+// beside the passage a comment is on. Fences never split; a list stays whole.
+export function splitBlocks(src) {
+  const chunks = [];
+  let start = -1, end = 0, fence = null, off = 0;
+  for (const line of src.split("\n")) {
+    const lineEnd = off + line.length;
+    const f = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      end = lineEnd;
+    } else if (line.trim() === "") {
+      if (start >= 0) chunks.push({ start, end }), (start = -1);
+    } else {
+      if (start < 0) start = off;
+      if (f) fence = f[1];
+      end = lineEnd;
+    }
+    off = lineEnd + 1;
+  }
+  if (start >= 0) chunks.push({ start, end });
+  // A list stays whole across blank lines: items of the same kind (bullets
+  // or numbers) and indented continuations join the list above them.
+  const kind = (line) => { const m = /^\s*(?:([-*+])|\d+[.)])\s/.exec(line); return m ? (m[1] ? "bullet" : "number") : null; };
+  const out = [];
+  for (const c of chunks) {
+    const first = src.slice(c.start, c.end).split("\n", 1)[0];
+    const prev = out[out.length - 1], listKind = prev && kind(src.slice(prev.start, prev.end));
+    if (listKind && (kind(first) === listKind || /^( {2,}|\t)/.test(first))) prev.end = c.end;
+    else out.push({ ...c });
+  }
+  return out.map((b) => ({ ...b, text: src.slice(b.start, b.end) }));
+}
+
+// Keyboard selection moves by sentence and grows by word, in source
+// offsets, skipping Markdown markers so a sentence starts at its first word.
+export function sentences(b) {
+  const out = [];
+  let off = b.start;
+  for (const line of b.text.split("\n")) {
+    const lead = /^\s*(?:[-*+]\s+|\d+[.)]\s+|#{1,6}\s+|>\s*|\[[ xX]\]\s+)*/.exec(line)[0].length;
+    const re = /[^.!?]+(?:[.!?]+["'”’)\]*_]*|$)/g;
+    const body = line.slice(lead);
+    for (let m; (m = re.exec(body)) && m[0];) {
+      const t = m[0], l = t.length - t.trimStart().length, r = t.length - t.trimEnd().length;
+      if (t.trim()) out.push({ start: off + lead + m.index + l, end: off + lead + m.index + t.length - r });
+    }
+    off += line.length + 1;
+  }
+  return out;
+}
+export function words(b) {
+  const out = [];
+  for (const m of b.text.matchAll(/[\p{L}\p{N}][^\s[\]()]*/gu)) out.push({ start: b.start + m.index, end: b.start + m.index + (m[0].replace(/[*_`.,;:!?"'”’)\]]+$/, "") || m[0]).length });
+  return out;
+}
+
+// A block that is only an image: ![alt](src "title"). Those render as a
+// picture you can point at; images inside a paragraph stay as text.
+export function imageOf(text) {
+  const m = /^\s*!\[([^\]]*)\]\(\s*(?:<([^>]+)>|([^)\s]+))(?:\s+["'(][^)]*)?\)\s*$/.exec(text);
+  return m ? { alt: m[1], src: m[2] ?? m[3] } : null;
+}
+
+// Words a jump can land on: what the reader sees, not link targets.
+export function visibleWords(b) {
+  if (imageOf(b.text)) return [];
+  const hidden = [...b.text.matchAll(/\]\([^)]*\)|<[a-z]+:[^>]*>|^\s*```.*$|^\s*\d+[.)](?=\s)|\[[ xX]\]/gimu)].map((m) => [b.start + m.index, b.start + m.index + m[0].length]);
+  return words(b).filter((w) => !hidden.some(([s, e]) => w.start < e && w.end > s));
+}
+
+// Jump labels, easiest keys first; the nearest words get one key, the rest
+// two, and no label is the start of another.
+export const HINT_KEYS = "fjdkslaghrueiwoqptyvbcnxmz";
+export function hintLabels(n, skip) {
+  const keys = HINT_KEYS.replace(skip, ""), A = keys.length;
+  if (n <= A) return [...keys.slice(0, n)];
+  const k = Math.max(0, Math.floor((A * A - n) / (A - 1)));
+  const out = [...keys.slice(0, k)];
+  for (const p of keys.slice(k)) for (const q of keys) out.push(p + q);
+  return out.slice(0, n);
+}
+
+export const lineOf = (src, at) => src.slice(0, at).split("\n").length;
+export const oneLine = (s, n) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
+// Keeps each comment on its passage as the text moves: the exact quote
+// nearest its last place, or detached when the quote is gone.
+export function anchor(src, c) {
+  if (src.slice(c.start, c.end) === c.quote) { c.detached = false; return; }
+  let best = -1;
+  for (let i = src.indexOf(c.quote); i >= 0 && c.quote; i = src.indexOf(c.quote, i + 1))
+    if (best < 0 || Math.abs(i - c.start) < Math.abs(best - c.start)) best = i;
+  if (best < 0) {
+    // The passage was rewritten: follow the text Claude put there, if known.
+    for (const f of c.follow ?? []) {
+      const i = f ? src.indexOf(f) : -1;
+      if (i >= 0) { c.start = i; c.end = i + f.length; c.quote = f; c.detached = false; return; }
+    }
+    c.detached = true; c.start = Math.min(c.start, src.length); c.end = c.start; return;
+  }
+  c.start = best; c.end = best + c.quote.length; c.detached = false;
+}
+
+// When a passage is rewritten in place (Claude acting on its comment),
+// follow it to the new text instead of detaching the thread.
+export function remap(prev, next, comments) {
+  let p = 0; const max = Math.min(prev.length, next.length);
+  while (p < max && prev[p] === next[p]) p++;
+  let q = 0;
+  while (q < max - p && prev[prev.length - 1 - q] === next[next.length - 1 - q]) q++;
+  const oldEnd = prev.length - q, newEnd = next.length - q, delta = next.length - prev.length;
+  let moved = false;
+  for (const c of comments) {
+    if (next.includes(c.quote)) continue;   // still there: anchor() finds it
+    if (c.end <= p) continue;
+    if (c.start >= oldEnd) { c.start += delta; c.end += delta; moved = true; continue; }
+    const start = Math.min(c.start, p), end = c.end >= oldEnd ? c.end + delta : newEnd;
+    if (end <= start || end - start > c.quote.length * 3 + 240) continue;
+    c.start = start; c.end = end; c.quote = next.slice(start, end); moved = true;
+  }
+  return moved;
+}
