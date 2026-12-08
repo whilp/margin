@@ -169,7 +169,9 @@ class Driver:
             self.backend.start(self.session)
         except OSError as e:
             self.failures = [now] * 3
-            self.error = f"{self.backend.name} can't start: {e.strerror or e}. Is it installed and on PATH?"
+            prog = getattr(self.backend, "program", "it")
+            self.error = (f"{self.backend.name} isn't installed here: no `{prog}` on PATH. Install it, then press ⏎ to try again."
+                          if isinstance(e, FileNotFoundError) else f"{self.backend.name} can't start: {e.strerror or e}.")
             self.note(self.error, MINUS)
             return False
         self.started, self.error = now, None
@@ -352,7 +354,8 @@ class Driver:
         else:
             if self.error and not self.backend.alive():
                 self.failures, self.error = [], None    # the person asked: try again
-            self.begin(text)
+            if not self.begin(text):
+                self.editor.text, self.editor.pos = text, len(text)   # keep what they wrote
 
     def key(self, kind, k):
         if self.perm:
@@ -385,7 +388,12 @@ class Driver:
             self.screen.write("\x1b[H\x1b[2J\x1b[3J")
             self.screen.forget()
         elif self.editor.key(k) == "submit":
-            self.submit(self.editor.take())
+            if not self.editor.text.strip() and self.error and not self.backend.alive():
+                self.failures, self.error = [], None
+                if self.ensure():
+                    self.note(f"{self.backend.name} is running again.")
+            else:
+                self.submit(self.editor.take())
 
     def perm_key(self, kind, k):
         p = self.perm

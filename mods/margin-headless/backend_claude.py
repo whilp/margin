@@ -23,6 +23,7 @@ def short(s, n=90):
 class Claude:
     app = "claude-code"        # OSC 7501 app=: Herdr's sounds, icon and status for Claude
     name = "Claude"
+    program = "claude"
 
     def __init__(self, cwd, prompt, allow=(), args=()):
         self.cwd, self.prompt, self.allow, self.args = cwd, prompt, list(allow), list(args)
@@ -46,7 +47,7 @@ class Claude:
     def argv(self, session, interactive=False):
         resume = ["--resume", session] if self.known(session) else ["--session-id", session]
         tools = [a for p in self.allow for a in ("--allowedTools", f"Bash({p}:*)")]
-        base = ["claude"] if interactive else ["claude", "-p", "--input-format", "stream-json", "--output-format", "stream-json",
+        base = [self.program] if interactive else [self.program, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                                                 "--verbose", "--permission-prompt-tool", "stdio"]
         return base + resume + ["--append-system-prompt", self.prompt] + tools + self.args
 
