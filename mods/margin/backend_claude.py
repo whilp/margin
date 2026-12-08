@@ -412,9 +412,10 @@ class Claude(Process):
     # ---------------------------------------------------------- after a crash
 
     def recall(self, session, turn):
-        """Whether TURN finished in SESSION's transcript, and its last words:
-        {"done": True, "text": ...}, {"done": False} when it started but
-        never ended, or None when Claude never saw it."""
+        """Whether TURN finished in SESSION's transcript, its last words and
+        the edits that succeeded: {"done": True, "text", "edits"},
+        {"done": False, "edits"} when it started but never ended, or None
+        when Claude never saw it."""
         path = self.transcript(session)
         if not path or not turn:
             return None
@@ -431,21 +432,30 @@ class Claude(Process):
         at = next((i for i, r in enumerate(rows) if r.get("uuid") == turn and r.get("type") == "user"), None)
         if at is None:
             return None
-        last = None
+        last, mine, calls, edits = None, [], {}, []
         for r in rows[at + 1:]:
             m = r.get("message") if isinstance(r.get("message"), dict) else {}
             if r.get("type") == "user" and isinstance(m.get("content"), str) and not r.get("isMeta"):
                 break            # the next message the person sent: the turn ended before it
-            if r.get("type") == "assistant" and not r.get("isSidechain"):
+            if r.get("isSidechain"):
+                continue
+            mine.append(r)
+            for b in m.get("content") if isinstance(m.get("content"), list) else []:
+                if not isinstance(b, dict):
+                    continue
+                if b.get("type") == "tool_use":
+                    calls[b.get("id")] = self.edit(b.get("name"), b.get("input") or {})
+                elif b.get("type") == "tool_result" and calls.get(b.get("tool_use_id")) and not b.get("is_error"):
+                    edits.append(calls.pop(b["tool_use_id"]))
+            if r.get("type") == "assistant":
                 last = r
         m = (last or {}).get("message") or {}
         if not last or m.get("stop_reason") in (None, "tool_use"):
-            return {"done": False}
+            return {"done": False, "edits": edits}
         rid = m.get("id")
-        text = "\n".join(b.get("text", "") for r in rows[at + 1:] if r.get("type") == "assistant"
-                         and ((r.get("message") or {}).get("id") == rid) for b in (r["message"].get("content") or [])
-                         if b.get("type") == "text").strip()
-        return {"done": True, "text": text}
+        text = "\n".join(b.get("text", "") for r in mine if r.get("type") == "assistant" and (r.get("message") or {}).get("id") == rid
+                         for b in (r["message"].get("content") or []) if b.get("type") == "text").strip()
+        return {"done": True, "text": text, "edits": edits}
 
     @staticmethod
     def explain(text):

@@ -176,8 +176,9 @@ class ClaudeTurns(unittest.TestCase):
         cfg = tempfile.mkdtemp()
         os.makedirs(os.path.join(cfg, "projects", "-w"))
         rows = [{"type": "user", "uuid": "T1", "message": {"role": "user", "content": "fix it"}},
-                {"type": "assistant", "uuid": "a1", "message": {"id": "m1", "stop_reason": "tool_use", "content": [{"type": "tool_use"}]}},
-                {"type": "user", "uuid": "u2", "message": {"role": "user", "content": [{"type": "tool_result"}]}},
+                {"type": "assistant", "uuid": "a1", "message": {"id": "m1", "stop_reason": "tool_use", "content": [
+                    {"type": "tool_use", "id": "e1", "name": "Edit", "input": {"file_path": "/w/doc.md", "old_string": "teh", "new_string": "the"}}]}},
+                {"type": "user", "uuid": "u2", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "e1"}]}},
                 {"type": "assistant", "uuid": "a2", "message": {"id": "m2", "stop_reason": "end_turn", "content": [{"type": "text", "text": "Fixed."}]}},
                 {"type": "user", "uuid": "T2", "message": {"role": "user", "content": "next"}},
                 {"type": "assistant", "uuid": "a3", "message": {"id": "m3", "stop_reason": "tool_use", "content": [{"type": "tool_use"}]}}]
@@ -186,8 +187,9 @@ class ClaudeTurns(unittest.TestCase):
         old = os.environ.get("CLAUDE_CONFIG_DIR")
         os.environ["CLAUDE_CONFIG_DIR"] = cfg
         try:
-            self.assertEqual(self.c.recall("S", "T1"), {"done": True, "text": "Fixed."})
-            self.assertEqual(self.c.recall("S", "T2"), {"done": False})
+            self.assertEqual(self.c.recall("S", "T1"), {"done": True, "text": "Fixed.",
+                                                        "edits": [{"path": "/w/doc.md", "pairs": [("teh", "the")], "whole": False}]})
+            self.assertEqual(self.c.recall("S", "T2"), {"done": False, "edits": []})
             self.assertIsNone(self.c.recall("S", "T3"))
         finally:
             if old is None:
@@ -488,10 +490,12 @@ class Mapping(unittest.TestCase):
     def test_recover_asks_the_agent_first(self):
         self.write({"version": 1, "comments": [self.comment("c1", "sent", asked={}, turn="T1"), self.comment("c2", "sent", asked={}, turn="T2"),
                                                self.comment("c3", "sent", asked="old")]})
-        self.be.recalled = {"T1": {"done": True, "text": "Finished before the crash."}, "T2": {"done": False}}
+        self.be.recalled = {"T1": {"done": True, "text": "Finished before the crash.",
+                                   "edits": [{"path": self.doc, "pairs": [("teh mat", "the mat")], "whole": False}]}, "T2": {"done": False}}
         self.d.recover()
         th = self.threads()
         self.assertEqual((th["c1"]["status"], th["c1"]["thread"][-1]["text"]), ("answered", "Finished before the crash."))
+        self.assertEqual((th["c1"]["follow"], th["c1"]["thread"][-1]["edits"]), (["the mat"], 1))
         self.assertEqual((th["c2"]["status"], th["c3"]["status"]), ("interrupted", "interrupted"))
 
     def test_new_session_id_is_kept(self):

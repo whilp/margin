@@ -157,24 +157,24 @@ class Driver:
 
     def recover(self):
         """Comments left in flight by an earlier driver that died. The agent
-        may have finished some of them: ask it before calling them interrupted."""
+        may have finished some of them: ask it before calling them
+        interrupted. What it finds (its words, its edits) is answered the
+        way a live turn is."""
         d = self.threads()
-        left = [c for c in d["comments"] if c.get("status") == "sent"] if d else []
-        if not left:
-            return
-        found = {c["id"]: self.backend.recall(self.session, c["turn"]) if c.get("turn") else None for c in left}
+        for c in [c for c in d["comments"] if c.get("status") == "sent"] if d else []:
+            r = self.backend.recall(self.session, c["turn"]) if c.get("turn") else None
+            t = self.new_turn(c.get("turn"), c["id"])
+            for edit in (r or {}).get("edits", []):
+                self.landed(t, edit)
+            done = bool(r and r.get("done"))
+            self.answer(t, {"reason": "done" if done else "interrupted", "text": (r or {}).get("text", "")})
 
-        def fix(d):
-            for c in d["comments"]:
-                if c.get("status") != "sent" or c["id"] not in found:
-                    continue
-                r = found[c["id"]]
-                if r and r.get("done"):
-                    c["thread"] = c.get("thread", []) + [self.said(r.get("text") or "(No answer.)")]
-                    c["status"] = "answered"
-                else:
-                    c["status"] = "interrupted"
-        self.change(fix)
+    def landed(self, t, edit):
+        """An edit that succeeded, on turn T: those to the document count
+        and are followed (the thread moves to the new text)."""
+        if edit["path"] == self.doc:
+            t["count"] += len(edit["pairs"])
+            t["edits"] += [n.strip() for _, n in edit["pairs"] if not edit["whole"] and len(n.strip()) > 2]
 
     def said(self, text, **more):
         return dict({"who": "agent", "agent": self.backend.name, "text": text, "at": margin.now()}, **more)
@@ -287,9 +287,8 @@ class Driver:
             edit = t and t["tools"].pop(ev["id"], None)
             if t:
                 t["activity"] = None
-            if ev["ok"] and edit and edit["path"] == self.doc:
-                t["count"] += len(edit["pairs"])
-                t["edits"] += [n.strip() for _, n in edit["pairs"] if not edit["whole"] and len(n.strip()) > 2]
+            if ev["ok"] and edit:
+                self.landed(t, edit)
             self.chat.tool_done(ev["id"], ev["ok"], ev.get("output", ""))
         elif k == "permission":
             first = not self.perms
