@@ -587,7 +587,7 @@ export default class Margin extends View {
   resolve(id, resolved, cx) {
     // Resolving the thread the agent is answering stops it too: its card is gone.
     const c = this.data.comments.find((x) => x.id === id), d = this.driver();
-    if (resolved && c?.status === "sent" && d?.comment === id) this.tell({ type: "interrupt" });
+    if (resolved && c?.status === "sent" && d?.comment === id) this.tell({ type: "interrupt", turn: c.turn });
     cx.spawn(async (cx) => {
       await this.mutate((d) => { const c = d.comments.find((x) => x.id === id); if (c) { c.status = resolved ? "resolved" : "answered"; delete c.ask; } });
       cx.notify();
@@ -1258,7 +1258,7 @@ export default class Margin extends View {
     if (c.status === "sent") {
       if (!d) return { text: "The terminal below stopped before answering", color: t.dim, action: resend };
       if (mine && this.perms().length) return { text: `${n} needs you`, color: t.blocked };
-      if (mine) return { text: d.activity ? `${d.activity}…` : `${n} is working…`, color: t.working, spin: true, action: ["Stop", () => this.tell({ type: "interrupt" })] };
+      if (mine) return { text: d.activity ? `${d.activity}…` : `${n} is working…`, color: t.working, spin: true, action: ["Stop", () => this.tell({ type: "interrupt", turn: c.turn })] };
       return { text: `Sent to ${n}`, color: t.dim };
     }
     const changed = c.changed ? ` · changed ${c.changed === 1 ? "1 passage" : `${c.changed} passages`}` : "";

@@ -282,8 +282,11 @@ class Claude(Process):
                 if now == self.ready:
                     return []
                 self.ready = now
+                self.mode = now[2] or self.mode    # the TUI and the next start keep the session's mode
                 return [{"kind": "ready", "session": now[0], "model": now[1], "mode": now[2]}]
             if sub == "status":
+                if e.get("permissionMode"):          # "Always" may have changed it
+                    self.mode = e["permissionMode"]
                 out = [{"kind": "mode", "mode": e["permissionMode"]}] if e.get("permissionMode") else []
                 return out + [{"kind": "activity", "text": "Compacting the conversation" if e.get("status") == "compacting" else None}]
             if sub == "compact_boundary":

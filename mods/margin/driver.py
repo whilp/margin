@@ -365,10 +365,6 @@ class Driver(Pane):
         if self.turn or self.perms:
             self.note("Wait for the turn to end (esc interrupts it), then try again.")
             return
-        # The TUI keeps the mode the session has now ("Always" may have changed it),
-        # not the one Margin started with: otherwise Claude's screen opens in another mode.
-        if self.mode and self.mode in getattr(self.backend, "modes", ()) and hasattr(self.backend, "set_mode"):
-            self.backend.mode = self.mode
         argv = self.backend.tui(self.session)
         if not argv:
             self.note(f"{self.backend.name} has no screen of its own.")
@@ -417,7 +413,9 @@ class Driver(Pane):
             if msg.get("type") == "permission" and msg.get("id") in self.perms:
                 self.decide(msg.get("decision", "deny"), "margin", answers=msg.get("answers"), message=msg.get("message"), rid=msg["id"])
             elif msg.get("type") == "interrupt":
-                self.interrupt()
+                # Only the turn it names: the mod may have seen an older state.json.
+                if not msg.get("turn") or (self.turn and self.turn["id"] == msg["turn"]):
+                    self.interrupt()
             elif msg.get("type") == "tui":
                 self.handoff()
             elif msg.get("type") == "retry":

@@ -40,7 +40,7 @@
   "inbox": [
     {"type": "permission", "id": "p1", "decision": "allow"},
     {"type": "permission", "id": "p2", "decision": "allow", "answers": {"Which?": "A"}},
-    {"type": "interrupt"},
+    {"type": "interrupt", "turn": "T2"},
     {"type": "retry"},
     {"type": "tui"}
   ]

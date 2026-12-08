@@ -92,7 +92,8 @@ order:
 - `{type: "permission", id, decision: allow | always | deny, answers?}`.
   `answers` maps each question to a label (or a list for a multi-choice
   question).
-- `{type: "interrupt"}`: stop the turn.
+- `{type: "interrupt", turn?}`: stop the turn. With `turn`, only that
+  turn: the driver ignores a stop for a turn that already ended.
 - `{type: "retry"}`: forget start failures and try the agent again.
 - `{type: "tui"}`: hand the pane to the agent's own screen.
 

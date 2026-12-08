@@ -554,6 +554,17 @@ class Mapping(unittest.TestCase):
         self.d.inbox()
         self.assertEqual(self.be.answers, [("q1", "allow", {"Which?": "A"})])
 
+    def test_a_stop_for_an_old_turn_is_ignored(self):
+        self.d.pump()
+        self.be.up = True
+        box = os.path.join(self.dir, "chan", "inbox")
+        json.dump({"type": "interrupt", "turn": "gone"}, open(os.path.join(box, "1.json"), "w"))
+        self.d.inbox()
+        self.assertEqual(self.be.interrupts, 0)
+        json.dump({"type": "interrupt", "turn": self.d.turn["id"]}, open(os.path.join(box, "2.json"), "w"))
+        self.d.inbox()
+        self.assertEqual(self.be.interrupts, 1)
+
     def test_mode(self):
         self.d.submit("/mode auto")
         self.assertEqual((self.be.mode, self.d.mode, self.state()["mode"]), ("auto", "auto", "auto"))
