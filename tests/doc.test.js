@@ -1,6 +1,6 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove } from "../mods/margin/doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, queueReply, resend, setResolved, unread, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
@@ -49,6 +49,19 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   const w = "Hello, world. It's “quoted” (x).";
   eq("words drop trailing punctuation", texts(w, words(splitBlocks(w)[0])), ["Hello", "world", "It's", "quoted", "x"]);
 }
+// tables
+{
+  const src = "| Name | Cost |\n|:-----|-----:|\n| a `x|y` b | $2 |\n|c| \\| d |\n| e |";
+  const t = tableOf(src);
+  eq("table header", t.head.map((c) => c.text), ["Name", "Cost"]);
+  eq("table alignment", t.align, ["left", "right"]);
+  eq("pipes in code and escaped pipes stay in the cell", t.rows.map((r) => r.map((c) => c.text)), [["a `x|y` b", "$2"], ["c", "\\| d"], ["e", ""]]);
+  eq("cells keep their place in the source", t.rows[0].map((c) => src.slice(c.start, c.end)), ["a `x|y` b", "$2"]);
+  eq("no pipes rows: not a table", tableOf("a\n---"), null);
+  eq("a paragraph is not a table", tableOf("Just | text\nmore"), null);
+  eq("no leading pipe", tableOf("a | b\n--|--\n1 | 2").rows[0].map((c) => c.text), ["1", "2"]);
+}
+
 // images
 {
   eq("image block", imageOf('![A cat](img/cat.png "title")'), { alt: "A cat", src: "img/cat.png" });

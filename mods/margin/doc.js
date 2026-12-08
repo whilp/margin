@@ -180,3 +180,31 @@ export function headingsAbove(blocks, i) {
   }
   return out;
 }
+
+// A block that is a GFM pipe table: header cells, column alignment, body
+// rows. Each cell keeps its trimmed source range (offsets into the block),
+// so a selection or a comment inside a cell maps back to the file.
+export function tableOf(text) {
+  const lines = [];
+  for (let off = 0, i = 0, parts = text.split("\n"); i < parts.length; off += parts[i].length + 1, i++) lines.push({ s: parts[i], off });
+  if (lines.length < 2 || !/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[1].s) || !lines[1].s.includes("-")) return null;
+  const cells = ({ s, off }) => {
+    const out = []; let start = 0, tick = false;
+    const lead = /^\s*\|/.exec(s); if (lead) start = lead[0].length;
+    for (let i = start; i <= s.length; i++) {
+      const ch = s[i];
+      if (ch === "`") tick = !tick;
+      if (i === s.length || (ch === "|" && !tick && s[i - 1] !== "\\")) {
+        const raw = s.slice(start, i), l = raw.length - raw.trimStart().length, body = raw.trim();
+        if (i < s.length || body) out.push({ text: body, start: off + start + l, end: off + start + l + body.length });
+        start = i + 1;
+      }
+    }
+    return out;
+  };
+  const head = cells(lines[0]);
+  if (!head.length || !/\|/.test(lines[0].s)) return null;
+  const align = cells(lines[1]).map((c) => c.text.endsWith(":") ? (c.text.startsWith(":") ? "center" : "right") : "left");
+  const rows = lines.slice(2).map(cells).map((r) => head.map((_, j) => r[j] ?? { text: "", start: 0, end: 0 }));
+  return { head, align: head.map((_, j) => align[j] ?? "left"), rows };
+}

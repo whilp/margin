@@ -2,13 +2,13 @@
 // paired with a coding agent (Claude Code by default) that driver.py runs
 // headlessly in the pane below. Select rendered text to comment; the driver takes the comment
 // from the threads file, and the agent edits the file and answers in the margin.
-import { View, div, image } from "gpui-kit";
+import { View, div, image, PathBuilder, Background } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, InputState, Input, ScrollHandle } from "gpui-base";
 import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove } from "./doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf } from "./doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, queueReply, resend, setResolved, unread, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
@@ -18,6 +18,9 @@ const GUTTER = 320;
 const MEASURE = 640;   // about 70 characters of 17px IBM Plex Sans
 // The layout's terminal font (IBM Plex Mono in Margin's layout), for code and keys.
 const mono = () => settings()?.font_family ?? "IBM Plex Mono";
+// Tables: 15px text, 10px between columns; CHAR_W guesses a cell's width
+// until the hidden copy has measured it.
+const TABLE_TEXT = 15, CHAR_W = 8.8, CELL_PAD = 10;
 const LONG_ANSWER = 600;   // characters: an answer longer than this folds behind "Show more"
 const LONG_HEIGHT = 160;   // how much of a folded answer shows (about eight lines)
 
@@ -209,6 +212,10 @@ export default class Margin extends View {
     const prev = this.src;
     this.src = src;
     this.blocks = splitBlocks(src);
+    // Each table gets its own sideways scroll; handles are made here, not in render.
+    this.tscroll ??= [];
+    let tables = 0;
+    for (const b of this.blocks) if ((b.table = tableOf(b.text))) b.scroll = this.tscroll[tables++] ??= ScrollHandle.new();
     if (prev !== null && remap(prev, src, this.data.comments)) this.persistAnchors = true;
     this.reanchor();
     if (this.editing && this.editor) {
@@ -1343,6 +1350,72 @@ export default class Margin extends View {
           .child(btn(`perm-${p.id}-deny`, "Deny", "d", () => this.permit(p, "deny"))));
   }
 
+  // Margin draws tables itself (Herdr's Markdown boxes every cell and splits
+  // words when a table is wide): no grid, one hairline under a grey header,
+  // numbers to the right, each column as wide as its widest cell. Rows stay
+  // on one line; a table wider than the measure scrolls sideways under a
+  // fade, and its first column stays put so each row keeps its name.
+  tableRow(b, i, tbl, t, tinted) {
+    const zoom = Number(settings()?.zoom ?? 1) || 1;
+    const n = tbl.head.length, all = [tbl.head, ...tbl.rows];
+    const plain = (x) => x.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, (m, l) => l ?? "");
+    const numeric = tbl.head.map((_, j) => tbl.rows.length > 0 && tbl.rows.every((r) => /^[-+~≈]?[$€£]?[\d.,]+\s?[%kKMBx]?$|^$/.test(r[j].text.trim())));
+    const align = tbl.align.map((a, j) => a !== "left" ? a : numeric[j] ? "right" : "left");
+    // Each cell's width on one line, measured by a hidden copy of the table.
+    // (A TextView fills its parent, so the copy holds plain text.)
+    this.tw ??= {};
+    const key = (r, j) => `${i}:${r}:${j}:${all[r][j].text}`;
+    const cw = (r, j) => (this.tw[key(r, j)] ?? plain(all[r][j].text).length * CHAR_W) + 2;
+    const w = tbl.head.map((_, j) => Math.max(...all.map((_, r) => cw(r, j))) + 2 * CELL_PAD);
+    const probe = v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).children(all.flatMap((row, r) => row.map((c, j) =>
+      h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1))
+        .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
+        .child(plain(c.text) || " "))));
+    const avail = Math.min(MEASURE, this.docW ? this.docW - 56 - GUTTER - 36 : MEASURE);
+    const sum = (a) => a.reduce((x, y) => x + y, 0);
+    const scroll = sum(w) > avail;
+    const cell = (c, r, j) => {
+      // A selection or comment in a cell maps back to the file by the cell's offset.
+      let tv = TextView.markdown(`blk-${i}-${r}-${j}`, c.text || " ").selectable(true).raw_html(false)
+        .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: s.range.start + c.start, end: s.range.end + c.start } }, cx));
+      const at = b.start + c.start;
+      for (const cm of this.hints ? [] : tinted) {
+        if (cm.detached) continue;
+        const s = Math.max(cm.start, at), e = Math.min(cm.end, b.start + c.end);
+        if (e > s) tv = tv.highlight_range(s - at, e - at, cm.id === this.hover || cm.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
+      }
+      if (this.sel) {
+        const s = Math.max(this.sel.start, at), e = Math.min(this.sel.end, b.start + c.end);
+        if (e > s) tv = tv.highlight_range(s - at, e - at, tintsOf(t).pending);
+      }
+      const left = j === 0 ? 0 : CELL_PAD;
+      return div().flex_none().w(w[j]).pl(left).pr(CELL_PAD).py(r ? 5 : 4).whitespace_nowrap()
+        .when(r === 0, (el) => el.text_color(t.muted).text_size(TABLE_TEXT - 1))
+        .child(div().w(w[j] - left - CELL_PAD).when(align[j] === "right", (el) => el.text_right()).when(align[j] === "center", (el) => el.text_center()).child(tv));
+    };
+    const part = (from, to) => {
+      const width = sum(w.slice(from, to));
+      return v_flex().w(width).flex_none().children(all.map((row, r) => h_flex().w(width).items_start()
+        .when(r === 0, (el) => el.border_b(1).border_color(t.border))
+        .children(row.slice(from, to).map((c, k) => cell(c, r, from + k)))));
+    };
+    let body = part(0, n);
+    if (scroll) {
+      const sh = b.scroll;
+      const x = sh.offset()?.x ?? 0, more = x + (sh.viewport_size()?.width ?? 0) < (sh.content_size()?.width ?? Infinity) - 1;
+      const rect = PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
+      const fade = (side) => div().absolute().top(0).h_full().w(48).when(side === "left", (el) => el.left(0).w(24)).when(side === "right", (el) => el.right(0))
+        .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${t.background}00`, t.background)).absolute().top(0).left(0).size_full());
+      body = h_flex().w(avail).items_start().child(part(0, 1))
+        .child(div().relative().flex_1().min_w(0)
+          .child(div().id(`tbl-${i}`).w_full().overflow_x_scroll().track_scroll(sh).on_scroll_wheel((_e, cx) => cx.notify()).child(part(1, n)))
+          .when(x > 0, (el) => el.child(fade("left")))
+          .when(more, (el) => el.child(fade("right"))));
+    }
+    return div().id(`bw-${i}`).relative().w_full().py(10).text_size(TABLE_TEXT).line_height(1.4)
+      .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(probe).child(body);
+  }
+
   bannerRow(t) {
     return h_flex().flex_none().mx(20).mb(6).px(12).py(7).gap(10).rounded(6).bg(t.raised).text_size(14).items_center()
       .child(div().flex_1().text_color(t.blocked).child(this.banner))
@@ -1373,6 +1446,7 @@ export default class Margin extends View {
       if (by[i] >= 0) return null;
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
+      if (b.table && !this.hints) return this.tableRow(b, i, b.table, t, tinted);
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(5).line_height(1.45)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
