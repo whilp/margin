@@ -435,6 +435,14 @@ class Loading(unittest.TestCase):
         out = self.real("import sys; sys.stdout.write('{\"a\": 1}\\n{\"b\": 2}')", lambda p, o: [dict(o, kind="obj")])
         self.assertEqual([e["kind"] for e in out], ["obj", "obj", "exit"])
 
+    def test_one_line_it_cant_parse_loses_only_that_line(self):
+        def parse(p, obj):
+            if "bad" in obj:
+                raise TypeError("odd shape")
+            return [dict(obj, kind="obj")]
+        out = self.real("print('{\"a\": 1}'); print('{\"bad\": 1}'); print('{\"b\": 2}')", parse)
+        self.assertEqual([e["kind"] for e in out], ["obj", "notice", "obj", "exit"])
+
     def test_a_backend_may_stop_while_parsing(self):
         def parse(p, obj):
             p.stop()
@@ -659,6 +667,30 @@ class Mapping(unittest.TestCase):
         self.end([tid], reason="interrupted", text="")
         c1 = self.threads()["c1"]
         self.assertEqual((c1["status"], c1["was"]), ("resolved", "interrupted"))
+
+    def test_an_unknown_decision_from_the_mod_is_ignored(self):
+        self.d.pump()
+        self.perm("r1", always=False)
+        for decision in ("yes", "always"):
+            self.assertFalse(self.d.decide(decision, "margin", rid="r1"))
+        self.assertEqual(self.be.answers, [])
+
+    def test_a_margin_call_always_gets_a_result(self):
+        done = []
+        self.be.margin_done = lambda *a: done.append(a)
+        orig = margin.command
+        margin.command = lambda *a: 1 / 0
+        try:
+            self.d.on({"kind": "margin", "id": "m1", "input": {"command": "list"}})
+        finally:
+            margin.command = orig
+        self.assertEqual([(i, ok) for i, ok, _ in done], [("m1", False)])
+
+    def test_a_backend_that_raises_on_reads_is_not_a_dead_driver(self):
+        def boom(*a):
+            raise RuntimeError("remote gone")
+        self.be.alive = self.be.saved = self.be.known = self.be.recall = boom
+        self.assertEqual((self.state()["saved"], self.d.ensure()), ({}, True))
 
     def test_the_agents_own_turn_never_lands_on_a_comment(self):
         self.d.pump()

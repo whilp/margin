@@ -104,7 +104,7 @@ class Driver(Pane):
         if not isinstance(previous, dict):
             return
         saved = previous.get("saved")      # older drivers kept only child
-        self.backend.cleanup(saved if isinstance(saved, dict) else {"child": previous.get("child")}, self.session)
+        self.safe(self.backend.cleanup, None, saved if isinstance(saved, dict) else {"child": previous.get("child")}, self.session)
 
     def recover(self):
         """Comments left in flight by an earlier driver that died. The agent
@@ -121,7 +121,7 @@ class Driver(Pane):
             batch = [x["id"] for x in flying if c.get("turn") and (x.get("turn"), x.get("backend")) == key]
             # Only the backend it went to knows the turn (the tab may have switched agents since).
             ours = c.get("backend") in (None, self.backend_key)
-            r = self.backend.recall(self.session, c["turn"]) if c.get("turn") and ours else None
+            r = self.safe(self.backend.recall, None, self.session, c["turn"]) if c.get("turn") and ours else None
             t = self.new_turn(c.get("turn"), c["id"], batch or None)
             for edit in (r or {}).get("edits", []):
                 self.landed(t, edit)
@@ -162,7 +162,7 @@ class Driver(Pane):
 
     def ensure(self):
         """The agent is running, or we say why not."""
-        if self.backend.alive():
+        if self.safe(self.backend.alive, False):
             return True
         now = time.time()
         if self.failing():
@@ -187,6 +187,15 @@ class Driver(Pane):
         except Exception as e:
             self.on({"kind": "exit", "code": 1, "error": f"{self.backend.name} failed: {e or type(e).__name__}."})
             return None
+
+    def safe(self, fn, default, *a):
+        """A backend call that only reads (alive, saved, known, recall...):
+        whatever it raises is DEFAULT, never the agent stopping or a dead
+        driver."""
+        try:
+            return fn(*a)
+        except Exception:
+            return default
 
     def new_turn(self, tid, cid=None, cids=None):
         """CIDS: every comment the turn carries (a batch); CID the first."""
@@ -340,11 +349,11 @@ class Driver(Pane):
             young = time.time() - self.started < 8
             if young or self.turn:
                 self.failures.append(time.time())
-            why = ev.get("error") or f"{self.backend.name} stopped (exit code {ev['code']})."
+            why = ev.get("error") or f"{self.backend.name} stopped (exit code {ev.get('code')})."
             self.clear_perms(f"Withdrawn: {self.backend.name} stopped.")
             if self.turn:
                 self.finish({"kind": "turn_end", "reason": "error", "error": why, "text": "", "turns": [self.turn["id"]]})
-            if young or ev["code"]:
+            if young or ev.get("code"):
                 self.error = why
                 self.note(why, MINUS)
 
@@ -366,6 +375,8 @@ class Driver(Pane):
                 ok, out = False, str(e.code)
             except OSError as e:
                 ok, out = False, f"margin: {e.strerror or e}"
+            except Exception as e:          # the agent always gets a result, or it waits forever
+                ok, out = False, f"margin: {e!r}"
         self.chat.tool_done(ev["id"], ok, out)
         self.call(self.backend.margin_done, ev["id"], ok, out)
 
@@ -446,7 +457,7 @@ class Driver(Pane):
         if t["activity"] == "Interrupting" and t["id"] and not t.get("begun") and time.time() - t["started"] > 3:
             self.finish({"kind": "turn_end", "reason": "interrupted", "text": "", "turns": [t["id"]]})
             return
-        if self.backend.alive() and self.call(self.backend.interrupt):
+        if self.safe(self.backend.alive, False) and self.call(self.backend.interrupt):
             t["activity"] = "Interrupting"
 
     def handoff(self):
@@ -456,7 +467,7 @@ class Driver(Pane):
         if self.turn or self.perms:
             self.note("Wait for the turn to end (esc interrupts it), then try again.")
             return
-        argv = self.backend.tui(self.session)
+        argv = self.safe(self.backend.tui, None, self.session)
         if not argv:
             self.note(f"{self.backend.name} has no screen of its own.")
             return
@@ -524,10 +535,10 @@ class Driver(Pane):
         """state.json: what the mod shows. permissions lists every request
         waiting, oldest first, with its preview and questions as data."""
         p = self.perm_focus()
-        st = "tui" if self.handing else "blocked" if p else "working" if self.turn else "down" if self.error and not self.backend.alive() else "ready"
+        st = "tui" if self.handing else "blocked" if p else "working" if self.turn else "down" if self.error and not self.safe(self.backend.alive, False) else "ready"
         t = self.turn
         perms = [{k: x.get(k) for k in ("id", "title", "tool", "always", "preview", "questions")} for x in self.perms.values()]
-        return {"pid": os.getpid(), "child": self.backend.pid(), "saved": self.call(self.backend.saved) or {}, "terminal": self.terminal, "backend": self.backend.name,
+        return {"pid": os.getpid(), "child": self.safe(self.backend.pid, None), "saved": self.safe(self.backend.saved, {}), "terminal": self.terminal, "backend": self.backend.name,
                 "model": self.model_label(), "effort": self.effort(), "context": self.context, "window": self.window,
                 "state": st, "comment": t and t["comment"], "comments": (t and t["comments"]) or [], "activity": t and t["activity"],
                 "permissions": perms, "error": self.error}
@@ -597,7 +608,7 @@ class Driver(Pane):
     def run(self):
         self.tty = raw_tty()
         self.chat.enter()
-        resumed = self.backend.known(self.session)
+        resumed = self.safe(self.backend.known, False, self.session)
         self.mode = self.backend.mode
         self.banner(resumed)
         if resumed:
@@ -618,13 +629,13 @@ class Driver(Pane):
         signal.set_wakeup_fd(waker, warn_on_full_buffer=False)
         sel.register(wake, selectors.EVENT_READ, "signal")
         while not self.quit:
-            if self.backend.fds() != fds:
+            if self.safe(self.backend.fds, []) != fds:
                 for f in fds:
                     try:
                         sel.unregister(f)
                     except (KeyError, ValueError):
                         pass
-                fds = self.backend.fds()
+                fds = self.safe(self.backend.fds, [])
                 for f in fds:
                     sel.register(f, selectors.EVENT_READ, "agent")
             busy = bool(self.turn and not self.perms) or any(b.state == "running" for b in self.chat.tools.values())
@@ -657,7 +668,7 @@ class Driver(Pane):
                 if self.quit:
                     break
             # A backend with nothing to wait on (a remote one without a wakeup pipe) is read every pass.
-            if not fds or any(k.data == "agent" for k, _ in ready) or not self.backend.alive():
+            if not fds or any(k.data == "agent" for k, _ in ready) or not self.safe(self.backend.alive, False):
                 for ev in self.call(self.backend.read) or []:
                     self.on(ev)
             if time.time() - last_poll > 0.3:

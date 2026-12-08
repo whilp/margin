@@ -354,7 +354,11 @@ class Process(Backend):
                 except ValueError:
                     obj = None
                 if isinstance(obj, dict):
-                    out.extend(self.parse(obj))
+                    try:
+                        out.extend(self.parse(obj))
+                    except Exception as e:     # one odd line is a note, never the whole read lost
+                        out.append({"kind": "notice", "text": f"{self.name} sent a line Margin couldn't read: {e!r}"})
+                        self.stderr = (self.stderr + [text])[-20:]
                 else:
                     self.stderr = (self.stderr + [text])[-20:]
         return out

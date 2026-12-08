@@ -7,6 +7,7 @@ import os
 import re
 import time
 
+from backend import Backend
 from screen import ACCENT, BOLD, DIM, GREY, MINUS, RESET, SPIN, WARN, Banner, cells, clip, diff, elapsed, wrap
 
 HELP = """\
@@ -95,7 +96,7 @@ class Pane:
         """Answers request RID (default: the one shown). A question is only
         allowed with an answer to each of its questions."""
         p = self.perms.get(rid) if rid else self.perm_focus()
-        if not p:
+        if not p or decision not in ("allow", "always", "deny") or (decision == "always" and not p.get("always")):
             return False
         if p.get("questions") and decision != "deny" and not (answers and all(q["question"] in answers for q in p["questions"])):
             return False
@@ -136,8 +137,10 @@ class Pane:
         self.chat.note(text, style)
 
     def has_tui(self):
-        """The agent has a screen of its own to hand the pane to (F2)."""
-        return bool(self.backend.tui(self.session))
+        """The agent has a screen of its own to hand the pane to (F2): its
+        backend has tui(). Asked every frame, so never tui() itself (for
+        Claude that reads the transcript): handoff() calls that."""
+        return type(self.backend).tui is not Backend.tui
 
     def submit(self, text):
         cmd = text.strip()
@@ -163,7 +166,7 @@ class Pane:
         elif self.turn or self.perms:
             self.queue.append(text)
         else:
-            if self.error and not self.backend.alive():
+            if self.error and not self.safe(self.backend.alive, False):
                 self.failures, self.error = [], None    # the person asked: try again
             if not self.begin(text):
                 self.editor.set(text)   # keep what they wrote
@@ -229,7 +232,7 @@ class Pane:
             # again) or dropped (clear it).
             self.editor.set(self.queue.pop())
         elif self.editor.key(k) == "submit":
-            if not self.editor.text.strip() and self.error and not self.backend.alive():
+            if not self.editor.text.strip() and self.error and not self.safe(self.backend.alive, False):
                 self.failures, self.error = [], None
                 if self.ensure():
                     self.note(f"{self.backend.name} is running again.")
@@ -502,11 +505,11 @@ class Pane:
     def footer(self, w):
         f2 = f" · F2 {self.backend.name}'s screen" if self.has_tui() else ""
         left = f"{GREY}⏎ send · ctrl-j newline · pgup scroll{f2} · /help{RESET}"
-        if self.error and not self.backend.alive():
+        if self.error and not self.safe(self.backend.alive, False):
             left = f"{MINUS}{self.error}{RESET}"
         elif self.chat.scroll:
             left = f"{GREY}reading back · ctrl-end or pgdn to return{RESET}"
-        model = self.backend.label(self.model)
+        model = self.safe(self.backend.label, None, self.model)
         right = [self.backend.name]   # which agent this pane runs, then its model
         if model:
             right.append(model)
@@ -519,7 +522,7 @@ class Pane:
         if (self.cost or 0) >= 0.01:
             right.append(f"${self.cost:.2f}")
         if self.mode:   # always named; a mode that asks first is plain, one that doesn't stands out
-            name = self.backend.mode_label(self.mode)
+            name = self.safe(self.backend.mode_label, self.mode, self.mode)
             right.append(name if self.mode in self.backend.quiet_modes else f"{WARN}{name}{GREY}")
         right = " · ".join(right)
         room = w - cells(right) - 2
