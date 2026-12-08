@@ -10,12 +10,21 @@ name=margin
 [ -d "$home" ] || { echo "$name: no Herdr app home at $home; open Herdr once first" >&2; exit 1; }
 
 mkdir -p "$home/mods/$name" "$home/layouts" "$home/themes" "$home/data/$name"
-# Copy to a temporary name, then move: every write under mods/ reloads the mod.
+# Copy to a temporary name, then move: every write under mods/ reloads the
+# mod, so main.js (what Herdr loads) and mod.json land last, after what they import.
+rm -f "$home"/data/$name/.install-*
 for f in "$here"/mods/$name/*.js "$here"/mods/$name/*.py "$here"/mods/$name/mod.json; do
   cp "$f" "$home/data/$name/.install-$(basename "$f")"
 done
 for f in "$home"/data/$name/.install-*; do
-  mv "$f" "$home/mods/$name/$(basename "$f" | sed 's/^\.install-//')"
+  case $f in */.install-main.js|*/.install-mod.json) continue ;; esac
+  mv "$f" "$home/mods/$name/${f##*/.install-}"
+done
+mv "$home/data/$name/.install-main.js" "$home/mods/$name/main.js"
+mv "$home/data/$name/.install-mod.json" "$home/mods/$name/mod.json"
+# A file the repo no longer has (a renamed backend) would still load: remove it.
+for f in "$home"/mods/$name/*.js "$home"/mods/$name/*.py; do
+  [ -e "$f" ] && [ ! -e "$here/mods/$name/${f##*/}" ] && rm -f "$f"
 done
 cp "$here/layouts/$name.json" "$here/layouts/$name.svg" "$home/layouts/"
 cp "$here/themes/pierre-dark-colorblind.json" "$home/themes/"
@@ -25,7 +34,13 @@ python3 - "$home/keys.json" "$here/keys.json" <<'PY'
 import json, os, sys
 dst, src = sys.argv[1], sys.argv[2]
 mine = json.load(open(src))
-have = json.load(open(dst)) if os.path.exists(dst) else {}
+try:
+    have = json.load(open(dst)) if os.path.exists(dst) else {}
+    assert isinstance(have, dict) and all(isinstance(v, dict) for k, v in have.items() if k in mine)
+except (ValueError, AssertionError):
+    print(f"margin: couldn't read {dst} as plain JSON sections, so its keys are not merged; add these yourself:\n"
+          + json.dumps(mine, indent=2), file=sys.stderr)
+    sys.exit(0)
 changed = False
 for section, keys in mine.items():
     cur = have.setdefault(section, {})

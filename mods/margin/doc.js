@@ -74,7 +74,7 @@ export function visibleWords(b) {
 
 // Jump labels, easiest keys first; the nearest words get one key, the rest
 // two, and no label is the start of another.
-export const HINT_KEYS = "fjdkslaghrueiwoqptyvbcnxmz";
+const HINT_KEYS = "fjdkslaghrueiwoqptyvbcnxmz";
 export function hintLabels(n, skip) {
   const keys = HINT_KEYS.replace(skip, ""), A = keys.length;
   if (n <= A) return [...keys.slice(0, n)];

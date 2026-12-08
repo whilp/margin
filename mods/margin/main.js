@@ -682,8 +682,7 @@ export default class Margin extends View {
   }
 
   command(c, cx) {
-    if (c === "focus") this.handle.focus();
-    else if (c === "edit") this.edit(!this.editing, cx);
+    if (c === "edit") this.edit(!this.editing, cx);
     else if (c === "save") this.save(cx);
     else if (c === "terminal") this.toggleTerminal(cx);
   }
@@ -736,9 +735,7 @@ export default class Margin extends View {
     const vh = this.scroll.viewport_size().height, y = this.scroll.offset().y, tops = this.tops();
     const target = Math.abs(y) + dir * (vh - 60);
     let i = tops.findIndex((t) => t >= target);
-    if (i < 0) i = this.blocks.length - 1;
-    if (dir < 0) i = Math.max(0, i);
-    this.go(i, "top");
+    this.go(i < 0 ? this.blocks.length - 1 : i, "top");
   }
 
   setSel(start, end, keepStack) {
@@ -750,7 +747,8 @@ export default class Margin extends View {
   }
 
   // The block holding source offset POS (the blank line after a block counts as it), or -1.
-  blockAt(pos) { return this.blocks.findIndex((b) => pos < b.end + 1); }
+  // The block holding POS; the last one past the end (-1 only with no blocks).
+  blockAt(pos) { const i = this.blocks.findIndex((b) => pos < b.end + 1); return i < 0 ? this.blocks.length - 1 : i; }
 
   // The cursor's whole block, from its first sentence to its last.
   selectBlock() { const b = this.blocks[this.cursor], s = sentences(b); this.setSel(s[0]?.start ?? b.start, s.at(-1)?.end ?? b.end); }
@@ -947,7 +945,7 @@ export default class Margin extends View {
     else next = dir > 0 ? (live.find((c) => c.start >= here) ?? live[0]) : ([...live].reverse().find((c) => c.start < here) ?? live.at(-1));
     this.open = next.id; this.hover = next.id;
     const i = this.blockAt(next.start);
-    this.go(i < 0 ? this.blocks.length - 1 : i);
+    this.go(i);
   }
 
   current() { return this.data.comments.find((c) => c.id === this.open) ?? this.threadsAt(this.cursor)[0] ?? null; }
@@ -1080,7 +1078,7 @@ export default class Margin extends View {
     if (!c || this.editing || this.fieldOpen()) return;
     this.open = c.id;
     const i = this.blockAt(c.start);
-    this.go(i < 0 ? this.blocks.length - 1 : i);
+    this.go(i);
   }
 
   // "<agent> needs you": every request the driver waits on, oldest first,
@@ -1163,7 +1161,6 @@ export default class Margin extends View {
     const zoom = Number(settings()?.zoom ?? 1) || 1;
     const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
     const resolved = this.data.comments.filter((c) => c.status === "resolved").length;
-    const blockAt = (pos) => { const i = this.blockAt(pos); return i < 0 ? this.blocks.length - 1 : i; };
     const rows = this.blocks.map((b, i) => {
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
@@ -1196,8 +1193,8 @@ export default class Margin extends View {
     const tops = []; let y = 0;
     for (let i = 0; i < this.blocks.length; i++) { tops.push(y + 18); y += this.bh[i] ?? 0; }
     y += 18;
-    const items = live.map((c) => ({ key: c.id, at: c.start, block: blockAt(c.start), el: () => this.card(c, t) }));
-    if (this.sel && this.composing) items.push({ key: "composer", at: this.sel.start, block: blockAt(this.sel.start), el: () => this.composer(t), first: true });
+    const items = live.map((c) => ({ key: c.id, at: c.start, block: this.blockAt(c.start), el: () => this.card(c, t) }));
+    if (this.sel && this.composing) items.push({ key: "composer", at: this.sel.start, block: this.blockAt(this.sel.start), el: () => this.composer(t), first: true });
     items.sort((p, q) => p.block - q.block || (q.first ? 1 : 0) - (p.first ? 1 : 0) || p.at - q.at);
     // The card you're working with sits exactly beside its passage; the
     // ones below it move down and the ones above it move up to make room.
