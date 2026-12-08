@@ -216,11 +216,17 @@ def main(argv):
     elif cmd == "resolve" and len(rest) in (1, 2):
         def resolve(data):
             c = find(data, rest[0])
+            if c.get("status") in ("queued", "sent"):
+                # The thread being answered stays open, so the person sees
+                # the answer; they resolve it themselves.
+                return False
             if len(rest) == 2:
                 c.setdefault("thread", []).append(said(rest[1]))
             c["status"] = "resolved"
             return c["id"]
-        print(f"resolved {update(doc, resolve)}")
+        done = update(doc, resolve)
+        print(f"resolved {done}" if done else f"left {rest[0]} open: it is the thread you are answering, so your final "
+              "message is its answer and the person resolves it")
     elif cmd == "comment" and len(rest) == 2:
         quote, text = rest
         src = read(doc)

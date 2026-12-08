@@ -82,6 +82,17 @@ class AgentReplies(unittest.TestCase):
         got = {c["id"]: c["status"] for c in json.load(open(margin.sidecar(doc)))["comments"]}
         self.assertEqual(got, {"c1": "queued", "c2": "sent", "c3": "answered"})
 
+    def test_the_thread_being_answered_stays_open(self):
+        d = tempfile.mkdtemp()
+        doc = os.path.join(d, "doc.md")
+        open(doc, "w").write("text\n")
+        json.dump({"comments": [{"id": "c1", "quote": "text", "status": "sent", "turn": "T", "thread": []},
+                                {"id": "c2", "quote": "text", "status": "answered", "thread": []}]}, open(margin.sidecar(doc), "w"))
+        for cid in ("c1", "c2"):
+            self.assertEqual(margin.main(["resolve", doc, cid, "done"]), 0)
+        got = {c["id"]: (c["status"], len(c["thread"])) for c in json.load(open(margin.sidecar(doc)))["comments"]}
+        self.assertEqual(got, {"c1": ("sent", 0), "c2": ("resolved", 1)})
+
 
 class Images(unittest.TestCase):
     def test_png_and_svg_sizes(self):

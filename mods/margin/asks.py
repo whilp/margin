@@ -37,7 +37,8 @@ def system_prompt(doc, script):
         "Your final message in the turn is shown to them in the margin next to the passage, so end with a short answer addressed to them: "
         "one to three sentences on what you changed or what you think. Light Markdown is fine.",
         f'To start a thread of your own on a passage: python3 {script} comment {doc} "exact passage" "your note".',
-        f"python3 {script} list {doc} shows the open threads; reply {doc} <id> \"text\" and resolve {doc} <id> [\"last word\"] answer or close one.",
+        f"python3 {script} list {doc} shows the open threads; reply {doc} <id> \"text\" and resolve {doc} <id> [\"last word\"] answer or close one. "
+        "Leave the thread you are answering open: your final message answers it and the person resolves it.",
     ])
 
 
