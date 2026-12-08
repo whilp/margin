@@ -41,8 +41,6 @@ class Claude(Process):
 
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
         super().__init__(cwd, doc, script, mode, allow, args)
-        if script:                # the agent runs margin.py to start and answer threads: never ask
-            self.allow.append(f"python3 {script}")
         self.prompt = system_prompt(doc, script) + "\nLook at images with your Read tool." if doc else ""
         self.ids = 0             # control request ids
         self.buf = {"out": b"", "err": b""}

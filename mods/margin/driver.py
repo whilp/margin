@@ -348,8 +348,7 @@ class Driver(Pane):
             self.note(f"Couldn't change the mode to {mode}.")
 
     def interrupt(self):
-        if self.turn and self.backend.alive():
-            self.backend.interrupt()
+        if self.turn and self.backend.alive() and self.backend.interrupt():
             self.turn["activity"] = "Interrupting"
 
     def handoff(self):

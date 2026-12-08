@@ -30,6 +30,11 @@ Calls the driver makes:
                                 running; PREVIOUS is its last state.json
   label(model) -> str           a model id as people read it
 
+A backend is made with (cwd, doc, script, mode, allow, args): the folder,
+the document, margin.py's path, the permission mode (None: the agent's
+own default), commands the agent may run without asking (python3 margin.py
+is always among them), and extra arguments for the agent.
+
 An ask: {kind: comment | reply, doc, id, line, quote, text,
 image?: {path, w, h, point?: {x, y}}}. doc is the file name, id the thread,
 line the passage's first line, quote the passage, text what the person wrote.
@@ -76,6 +81,8 @@ class Backend:
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
         self.cwd, self.doc, self.script = cwd, doc, script
         self.mode, self.allow, self.args = mode or None, list(allow), list(args)
+        if script:                # the agent runs margin.py to start and answer threads: never ask
+            self.allow.append(f"python3 {script}")
 
     # Every backend has these.
     def start(self, session):

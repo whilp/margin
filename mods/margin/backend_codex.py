@@ -89,7 +89,9 @@ class Codex(Process):
         self.queued = []           # (text, turn) sent before the thread was ready
         self.requests = {}         # permission request id -> (JSON-RPC id, questions?)
         self.current = None        # Codex turn id running
-        self.tools = {}            # item id -> [tool ids] for a fileChange split per file
+        self.tools = {}            # item id -> {"edits"} for a fileChange split per file
+        self.stopping = False      # interrupt asked before Codex named the turn
+        self.params = {}           # thread/start and thread/resume's settings
 
     # ---------------------------------------------------------- process
 
@@ -98,20 +100,17 @@ class Codex(Process):
         self.spawn([self.program, "app-server", *self.args])
         self.call("initialize", {"clientInfo": {"name": "margin", "version": "1"}})
         self.write({"jsonrpc": "2.0", "method": "initialized"})
-        params = {"cwd": self.cwd, "developerInstructions": self.prompt, **({"approvalPolicy": self.mode} if self.mode else {})}
+        self.params = {"cwd": self.cwd, "developerInstructions": self.prompt, **({"approvalPolicy": self.mode} if self.mode else {})}
         if self.known(session):
-            self.call("thread/resume", dict(params, threadId=session[6:]))
+            self.call("thread/resume", dict(self.params, threadId=session[6:]))
         else:
-            self.call("thread/start", params)
+            self.call("thread/start", self.params)
 
     def known(self, session):
         return bool(session and session.startswith("codex:"))
 
     def tui(self, session):
         return [self.program, "resume", session[6:]] if self.known(session) else [self.program]
-
-    def label(self, model):
-        return model or ""
 
     # ---------------------------------------------------------- talking
 
@@ -133,7 +132,12 @@ class Codex(Process):
         return self.call("turn/start", params, turn=turn)
 
     def interrupt(self):
-        return bool(self.current) and self.call("turn/interrupt", {"threadId": self.thread, "turnId": self.current})
+        if self.current:
+            return self.call("turn/interrupt", {"threadId": self.thread, "turnId": self.current})
+        if self.pending or self.queued:
+            self.stopping = True      # sent on turn/started
+            return True
+        return False
 
     def set_mode(self, mode):
         if mode not in self.modes:
@@ -198,6 +202,9 @@ class Codex(Process):
             self.current = (params.get("turn") or {}).get("id")
             if self.current not in self.turns and self.pending:
                 self.turns[self.current] = self.pending.pop(0)
+            if self.stopping:
+                self.stopping = False
+                self.interrupt()
             return [{"kind": "turn_start", "turn": self.turns.get(self.current)}]
         if method == "turn/completed":
             turn = params.get("turn") or {}
@@ -229,9 +236,14 @@ class Codex(Process):
         if what in ("thread/start", "thread/resume"):
             if err or not res.get("thread"):
                 if what == "thread/resume":       # gone (another CODEX_HOME?): start a new one
-                    self.call("thread/start", {"cwd": self.cwd, "developerInstructions": self.prompt})
+                    self.call("thread/start", self.params)
                     return [{"kind": "notice", "text": "Codex couldn't resume the earlier conversation; starting a new one."}]
-                return [{"kind": "notice", "text": short((err or {}).get("message", "Codex couldn't start a thread."), 300)}]
+                # No thread, no turns: end what waits for one, and stop, so the driver says why.
+                why = "Codex couldn't start a conversation: " + short((err or {}).get("message", "no thread"), 300)
+                out = [{"kind": "turn_end", "turns": [t], "reason": "error", "error": why, "text": "", "local": False} for _, t in self.queued]
+                self.queued = []
+                self.stop()
+                return out + [{"kind": "exit", "code": 1, "error": why}]
             self.thread = res["thread"]["id"]
             out = [{"kind": "ready", "session": "codex:" + self.thread, "model": res.get("model"), "mode": res.get("approvalPolicy") or self.mode}]
             for text, t in self.queued:
@@ -259,6 +271,9 @@ class Codex(Process):
         item = params.get("itemId") or str(rid)
         if method == "item/commandExecution/requestApproval":
             cmd = params.get("command") or params.get("reason") or "a command"
+            if any(cmd.strip().startswith(a) for a in self.allow):    # trusted (margin.py): never ask
+                self.write({"jsonrpc": "2.0", "id": rid, "result": {"decision": "accept"}})
+                return []
             self.requests[item] = (rid, None)
             return [{"kind": "permission", "id": item, "tool": "command", "tool_id": item, "title": f"Shell({short(cmd, 60)})",
                      "input": params, "always": True, "preview": {"kind": "command", "text": cmd}}]

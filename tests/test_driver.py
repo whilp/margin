@@ -233,6 +233,27 @@ class CodexUnit(unittest.TestCase):
         self.c.answer(q, "allow", answers={"Which?": "A"})
         self.assertEqual(self.out[-1]["result"], {"answers": {"pick": {"answers": ["A"]}}})
 
+    def test_no_thread_ends_what_waits_and_stops(self):
+        from backend_codex import Codex
+        c, out = Codex("/w"), []
+        c.write = lambda obj: out.append(obj) or True
+        c.proc = type("P", (), {"poll": lambda self: None, "pid": 1, "stdin": None})()
+        c.stop = lambda: setattr(c, "proc", None)
+        c.calls[1] = ("thread/start", None)
+        c.send({"turn": "T1", "text": "hi"})
+        evs = c.parse({"id": 1, "error": {"code": 1, "message": "not logged in"}})
+        self.assertEqual([(e["kind"], e.get("turns")) for e in evs], [("turn_end", ["T1"]), ("exit", None)])
+        self.assertIn("not logged in", evs[-1]["error"])
+
+    def test_margin_py_runs_without_asking_and_early_stop_waits(self):
+        self.assertEqual(self.c.parse({"id": 11, "method": "item/commandExecution/requestApproval",
+                                       "params": {"itemId": "i3", "command": "python3 /m/margin.py reply /w/doc.md c1 hi"}}), [])
+        self.assertEqual(self.out[-1], {"jsonrpc": "2.0", "id": 11, "result": {"decision": "accept"}})
+        self.c.send({"turn": "T1", "text": "hi"})
+        self.assertTrue(self.c.interrupt())
+        self.c.parse({"method": "turn/started", "params": {"turn": {"id": "x9"}}})
+        self.assertEqual((self.out[-1]["method"], self.out[-1]["params"]["turnId"]), ("turn/interrupt", "x9"))
+
     def test_file_changes_become_edits(self):
         diff = "--- a/doc.md\n+++ b/doc.md\n@@ -1 +1 @@\n The cat\n-sat on teh mat.\n+sat on the mat.\n"
         tools = self.c.parse({"method": "item/started", "params": {"item": {"type": "fileChange", "id": "f1", "status": "inProgress",
