@@ -224,9 +224,9 @@ export default class Margin extends View {
     this.src = src;
     this.blocks = splitBlocks(src);
     // Each table gets its own sideways scroll; handles are made here, not in render.
-    this.tscroll ??= [];
+    this.tx ??= [];               // how far each wide table has scrolled sideways, by its place among the tables
     let tables = 0;
-    for (const b of this.blocks) if ((b.table = tableOf(b.text))) b.scroll = this.tscroll[tables++] ??= ScrollHandle.new();
+    for (const b of this.blocks) if ((b.table = tableOf(b.text))) b.tix = tables++;
     if (prev !== null && remap(prev, src, this.data.comments)) this.persistAnchors = true;
     this.reanchor();
     if (this.editing && this.editor) {
@@ -1437,7 +1437,7 @@ export default class Margin extends View {
   // numbers to the right, each column as wide as its widest cell. Rows stay
   // on one line; a table wider than the measure scrolls sideways as a
   // whole, under a fade at the edge that has more.
-  tableRow(b, i, tbl, t, tinted, live) {
+  tableRow(b, i, tbl, t, tinted, live, wide) {
     const zoom = Number(settings()?.zoom ?? 1) || 1;
     const n = tbl.head.length, all = [tbl.head, ...tbl.rows];
     const plain = (x) => x.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, (m, l) => l ?? "");
@@ -1453,9 +1453,11 @@ export default class Margin extends View {
       h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1))
         .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
         .child(plain(c.text) || " "))));
-    const avail = Math.min(MEASURE, this.docW ? this.docW - 2 * PAD - GUTTER - GAP : MEASURE);
-    const sum = (a) => a.reduce((x, y) => x + y, 0);
-    const scroll = sum(w) > avail;
+    // With no card beside it, a table may run on across the gutter.
+    const W = this.docW ?? 1000, content = Math.min(W - 2 * PAD, MEASURE + GUTTER + GAP);
+    const avail = wide ? content : Math.min(MEASURE, this.docW ? W - 2 * PAD - GUTTER - GAP : MEASURE);
+    const sum = (a) => a.reduce((x, y) => x + y, 0), total = sum(w);
+    const scroll = total > avail;
     const cell = (c, r, j) => {
       // A selection or comment in a cell maps back to the file by the cell's offset.
       const tv = this.paint(TextView.markdown(`blk-${i}-${r}-${j}`, c.text || " ").selectable(true).raw_html(false)
@@ -1476,13 +1478,23 @@ export default class Margin extends View {
     };
     let body = part(0, n);
     if (scroll) {
-      const sh = b.scroll;
-      const x = sh.offset()?.x ?? 0, more = x + (sh.viewport_size()?.width ?? 0) < (sh.content_size()?.width ?? Infinity) - 1;
+      // Margin moves the table itself: a scroll area that only goes sideways
+      // turns an up or down swipe into a sideways one. Sideways gestures (or
+      // ⇧ and the wheel) move the table; the rest scroll the page.
+      const max = total - avail, x = Math.min(Math.max(this.tx[b.tix] ?? 0, 0), max), more = x < max - 1;
       const rect = PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build();
       const fade = (side) => div().absolute().top(0).h_full().w(48).when(side === "left", (el) => el.left(0).w(24)).when(side === "right", (el) => el.right(0))
         .child(globalThis.window.paint_path(rect, Background.linear_gradient(side === "left" ? 270 : 90, `${BG}00`, BG)).absolute().top(0).left(0).size_full());
-      body = div().relative().w(avail)
-        .child(div().id(`tbl-${i}`).w_full().overflow_x_scroll().track_scroll(sh).on_scroll_wheel((_e, cx) => cx.notify()).child(body))
+      body = div().id(`tbl-${i}`).relative().w(avail).overflow_x_hidden()
+        .on_scroll_wheel((e, cx) => {
+          let dx = e.delta.x;
+          if (!dx && e.modifiers?.shift) dx = e.delta.y;
+          if (Math.abs(dx) <= Math.abs(e.delta.y) && !(e.modifiers?.shift && !e.delta.x)) return;
+          cx.stop_propagation();
+          const next = Math.min(Math.max((this.tx[b.tix] ?? 0) - dx, 0), max);
+          if (next !== this.tx[b.tix]) { this.tx[b.tix] = next; cx.notify(); }
+        })
+        .child(div().ml(-x).w(total).child(body))
         .when(x > 0, (el) => el.child(fade("left")))
         .when(more, (el) => el.child(fade("right")));
     }
@@ -1517,21 +1529,6 @@ export default class Margin extends View {
     const { keys, by } = this.foldInfo();
     by.forEach((h, i) => { if (h >= 0) this.bh[i] = 0; });
     const shown = live.filter((c) => by[this.blockAt(c.start)] < 0);
-    const rows = this.blocks.map((b, i) => {
-      if (by[i] >= 0) return null;
-      const img = imageOf(b.text);
-      if (img) return this.imageRow(b, i, img, t);
-      if (b.table && !this.hints) return this.tableRow(b, i, b.table, t, tinted, live);
-      const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
-      if (hinted) return div().id(`bw-${i}`).w_full().py(9).line_height(LEADING)
-        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
-      const text = this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
-        .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, live, tinted);
-      const body = text;
-      // A heading sits closer to the text it leads than to the text above it.
-      return div().id(`bw-${i}`).w_full().pt(i && headingLevel(b.text) ? 32 : 9).pb(9).line_height(LEADING)
-        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(body);
-    });
     // The gutter: each card beside its passage, pushed down past the one above.
     const tops = []; let y = 0;
     for (let i = 0; i < this.blocks.length; i++) { tops.push(y + TOP); y += this.bh[i] ?? 0; }
@@ -1569,6 +1566,21 @@ export default class Margin extends View {
         .child(div().child("? lists every key.")) });
       pos.push(tops[0] ?? TOP);
     }
+    const rows = this.blocks.map((b, i) => {
+      if (by[i] >= 0) return null;
+      const img = imageOf(b.text);
+      if (img) return this.imageRow(b, i, img, t);
+      if (b.table && !this.hints) return this.tableRow(b, i, b.table, t, tinted, live, !pos.some((p, k) => p < tops[i] + (this.bh[i] ?? 0) && p + h(items[k]) > tops[i]));
+      const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
+      if (hinted) return div().id(`bw-${i}`).w_full().py(9).line_height(LEADING)
+        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
+      const text = this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
+        .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, live, tinted);
+      const body = text;
+      // A heading sits closer to the text it leads than to the text above it.
+      return div().id(`bw-${i}`).w_full().pt(i && headingLevel(b.text) ? 32 : 9).pb(9).line_height(LEADING)
+        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(body);
+    });
     const cards = items.map((it, i) => {
       const top = pos[i];
       return div().id(`slot-${it.key}`).absolute().top(top).left(0).w(GUTTER)
