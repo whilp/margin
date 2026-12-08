@@ -30,12 +30,14 @@ SPIN = "·✢✳✶✻✽✻✶✳✢"
 
 # ------------------------------------------------------------------ width
 
+# Terminals disagree on an emoji with U+FE0F (❤️): Ghostty (and so Herdr),
+# kitty, WezTerm and iTerm draw it two cells wide, xterm one. Set
+# MARGIN_VS16=narrow or wide to override the guess.
+VS16_WIDE = os.environ.get("MARGIN_VS16", "narrow" if os.environ.get("XTERM_VERSION") else "wide") != "narrow"
+
+
 @functools.lru_cache(maxsize=4096)
-def chw(ch):
-    """Cells one character takes: 0 for marks and joiners, 2 for East Asian
-    wide or full (emoji drawn as pictures are wide), else 1. This follows
-    wcwidth, as xterm and most terminals do: a text-style symbol such as 🌡
-    takes one cell there, and counting it as two leaves rows out of step."""
+def _chw(ch):
     o = ord(ch)
     if o < 32 or 0x7f <= o < 0xa0:
         return 0
@@ -44,20 +46,33 @@ def chw(ch):
     return 2 if unicodedata.east_asian_width(ch) in "WF" else 1
 
 
+def chw(ch, prev=""):
+    """Cells one character takes after PREV: 0 for marks and joiners, 2 for East
+    Asian wide or full (emoji drawn as pictures are wide), else 1. This follows
+    wcwidth, as xterm and most terminals do: a text-style symbol such as 🌡
+    takes one cell there, and counting it as two leaves rows out of step.
+    A U+FE0F after a one-cell character makes it two where the terminal does."""
+    if ch == "\ufe0f":
+        return 1 if VS16_WIDE and prev and _chw(prev) == 1 else 0
+    return _chw(ch)
+
+
 def cells(s):
     """Display width of S, ignoring escapes."""
     s = ANSI.sub("", s)
     if s.isascii():
         return sum(1 for c in s if c >= " " and c != "\x7f")
-    return sum(chw(c) for c in s)
+    return sum(chw(c, p) for p, c in zip("\0" + s, s))
 
 
 def split_cells(s, n):
     """S split into a head at most N cells wide (at least one character) and the rest."""
     w = 0
     for i, ch in enumerate(s):
-        cw = chw(ch)
+        cw = chw(ch, s[i - 1] if i else "")
         if w + cw > n and i:
+            if ch == "\ufe0f" and i > 1:
+                i -= 1                                     # keep ❤️ whole
             return s[:i], s[i:]
         w += cw
     return s, ""
@@ -123,8 +138,8 @@ def clip(s, width, more="…"):
         if tok.startswith(ESC):
             out += tok
             continue
-        for ch in tok:
-            cw = chw(ch)
+        for j, ch in enumerate(tok):
+            cw = chw(ch, tok[j - 1] if j else "")
             if w + cw > room:
                 return out + more + RESET
             out += ch
@@ -459,7 +474,7 @@ class Editor:
         for line in self.text.split("\n"):
             chunk, w = "", 0
             for i, ch in enumerate(line + " "):
-                cw = chw(ch)
+                cw = chw(ch, line[i - 1] if i else "")
                 if w + cw > width:
                     rows.append(chunk)
                     chunk, w = "", 0

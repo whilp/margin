@@ -8,6 +8,7 @@ import re
 import sys
 import time
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
@@ -31,6 +32,14 @@ class Width(unittest.TestCase):
     def test_text_style_emoji_take_one_cell(self):
         self.assertEqual(cells("🌡"), 1)            # wcwidth and xterm say 1
         self.assertEqual(cells("😀"), 2)
+
+    def test_emoji_variation_selector(self):
+        with unittest.mock.patch.object(screen, "VS16_WIDE", True):     # Ghostty, so Herdr
+            self.assertEqual(cells("❤️ ok"), 5)
+            self.assertEqual(cells("⭐️"), 2)                            # already wide
+            self.assertEqual(screen.split_cells("ab❤️", 3), ("ab", "❤️"))
+        with unittest.mock.patch.object(screen, "VS16_WIDE", False):    # xterm
+            self.assertEqual(cells("❤️ ok"), 4)
 
     def test_wrap_by_cells_never_overflows(self):
         text = "日本語のテキストも正しく折り返されます。" * 4 + " and some English words " * 3
