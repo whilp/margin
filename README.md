@@ -211,12 +211,14 @@ start, reply to and resolve threads of its own (see `backend.py`).
   the shape of an ask, who wrote a message.
 - `mods/margin/main.js`: the view, keys, starting the driver,
   the permission card.
-- `mods/margin/driver.py`: the main loop: the agent's events and
-  turn-to-comment mapping, permission decisions, the inbox and
-  `state.json`, Herdr status, the lock, crash recovery, the hand-off.
+- `mods/margin/driver.py`: the main loop: the agent's events (cleaned of
+  escapes) and turn-to-comment mapping, the inbox and `state.json`, Herdr
+  status, the lock, crash recovery (and Retry after its own crash), the
+  hand-off.
 - `mods/margin/threads.py`: the threads file as the queue and the record.
-- `mods/margin/pane.py`: the pane's live area and keys (status, permission
-  prompt, draft, footer, help).
+- `mods/margin/pane.py`: the pane's live area and keys (status, draft,
+  footer, help) and the permission prompt: the requests waiting and
+  answering them.
 - `mods/margin/backend.py`: the agent interface, its events, and loading a
   backend by name.
 - `mods/margin/asks.py`: a comment worded for an agent, and read back.
