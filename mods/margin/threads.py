@@ -1,0 +1,91 @@
+"""The threads file (.<doc>.comments.json) as the driver's queue and record.
+
+The mod adds comments with status queued and an ask; the driver takes the
+oldest, marks it sent with a turn id, and writes the turn's end back to
+exactly that comment. margin.py does the safe read-modify-write (a lock
+for Python writers, compare-before-replace against the mod).
+
+A turn here is the driver's dict: {id, comment, texts, count, edits, ...};
+count is the edits to the document, edits their new text (follow).
+"""
+import margin
+
+
+class Threads:
+    def __init__(self, doc, agent, warn):
+        self.doc = doc            # the document's absolute path
+        self.agent = agent        # the agent's name, for what it says
+        self.warn = warn          # warn(text): tell the person a write failed
+
+    def read(self):
+        """The threads, or None while the file is unreadable (the mod says so)."""
+        try:
+            return margin.load(self.doc)[1]
+        except SystemExit:
+            return None
+
+    def change(self, fn):
+        try:
+            return margin.update(self.doc, fn)
+        except SystemExit as e:
+            self.warn(f"Couldn't update the threads file: {e}")
+            return None
+
+    def said(self, text, **more):
+        return dict({"who": "agent", "agent": self.agent, "text": text, "at": margin.now()}, **more)
+
+    def next_queued(self):
+        d = self.read()
+        return next((c for c in d["comments"] if c.get("status") == "queued" and c.get("ask")), None) if d else None
+
+    def in_flight(self):
+        """Comments marked sent: after a crash, still waiting on an answer."""
+        d = self.read()
+        return [c for c in d["comments"] if c.get("status") == "sent"] if d else []
+
+    def take(self, c, turn):
+        """Marks queued comment C sent as TURN, if it is unchanged. Only
+        then may its ask go out: a crash can find the answer by the id."""
+        def go(d):
+            for x in d["comments"]:
+                if x.get("id") == c["id"] and x.get("status") == "queued" and x.get("ask") == c["ask"]:
+                    x.update(status="sent", asked=c["ask"], turn=turn, sent=margin.now())
+                    x.pop("ask", None)
+                    x.pop("error", None)
+                    return True
+            return False
+        return self.change(go) is True
+
+    def fail(self, cid, turn, why):
+        """The message for TURN never went out."""
+        def go(d):
+            for c in d["comments"]:
+                if c.get("id") == cid and c.get("turn") == turn:
+                    c.update(status="error", error=why)
+        self.change(go)
+
+    def answer(self, t, reason, text, error=None):
+        """Turn T ended for REASON (done, interrupted, error). A turn answers
+        only the message it carried, and a thread resolved meanwhile stays
+        resolved."""
+        def go(d):
+            for c in d["comments"]:
+                if c.get("id") != t["comment"] or c.get("turn") != t["id"]:
+                    continue
+                if reason == "done":
+                    c["thread"] = c.get("thread", []) + [self.said(text or "(No answer.)", **({"edits": t["count"]} if t["count"] else {}))]
+                    if t["edits"]:
+                        c["follow"] = t["edits"]
+                    if c.get("status") != "resolved":
+                        c["status"] = "answered"
+                elif c.get("status") != "resolved":
+                    c["status"] = reason          # interrupted or error: the mod offers Resend
+                    if t["count"]:                # edits that landed before it stopped still show
+                        c["changed"] = t["count"]
+                        c["follow"] = t["edits"]
+                    if error:
+                        c["error"] = error
+        self.change(go)
+
+    def keep_session(self, session):
+        self.change(lambda d: d.update(session=session))

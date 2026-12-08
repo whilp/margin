@@ -23,7 +23,7 @@ only. Nothing is typed into a TUI.
 
 It installs everything under the name `margin`, beside any other
 Margin: `mods/margin` (`main.js`, `doc.js`, `protocol.js`,
-`driver.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
+`driver.py`, `threads.py`, `pane.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
 `margin.py`, `mod.json`),
 `layouts/margin.json`, `themes/pierre-dark-colorblind.json`, and its
 keys merged into `keys.json` (it never replaces a key you already use).
@@ -193,8 +193,12 @@ its `pid()` is `None`.
   the shape of an ask, who wrote a message.
 - `mods/margin/main.js`: the view, keys, starting the driver,
   the permission card.
-- `mods/margin/driver.py`: the pane: the threads pump, turn-to-comment
-  mapping, the inbox and state, Herdr status, the hand-off.
+- `mods/margin/driver.py`: the main loop: the agent's events and
+  turn-to-comment mapping, permission decisions, the inbox and
+  `state.json`, Herdr status, the lock, crash recovery, the hand-off.
+- `mods/margin/threads.py`: the threads file as the queue and the record.
+- `mods/margin/pane.py`: the pane's live area and keys (status, permission
+  prompt, draft, footer, help).
 - `mods/margin/backend.py`: the agent interface, its events, and loading a
   backend by name.
 - `mods/margin/asks.py`: a comment worded for an agent, and read back.

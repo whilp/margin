@@ -371,7 +371,7 @@ class Mapping(unittest.TestCase):
         self.d.pump()
         tid = self.be.last()
         # The person resent c1 meanwhile (a new turn id): the old turn's answer must not land on it.
-        self.d.change(lambda d: d["comments"][0].update(turn="other"))
+        self.d.record.change(lambda d: d["comments"][0].update(turn="other"))
         self.end([tid], text="Old answer.")
         self.assertEqual(len(self.threads()["c1"]["thread"]), 1)
 
@@ -404,13 +404,13 @@ class Mapping(unittest.TestCase):
         self.assertEqual(next(b.state for b in self.d.chat.blocks if getattr(b, "id", None) == "t9"), "error")
 
     def test_nothing_is_sent_when_marking_sent_fails(self):
-        self.d.change = lambda fn: None
+        self.d.record.change = lambda fn: None
         self.d.pump()
         self.assertEqual(self.be.sent, [])
 
     def test_resolved_while_working_stays_resolved(self):
         self.d.pump()
-        self.d.change(lambda d: d["comments"][0].update(status="resolved"))
+        self.d.record.change(lambda d: d["comments"][0].update(status="resolved"))
         self.end([self.be.last()], text="Done anyway.")
         c1 = self.threads()["c1"]
         self.assertEqual((c1["status"], c1["thread"][-1]["text"]), ("resolved", "Done anyway."))
