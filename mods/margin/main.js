@@ -209,7 +209,9 @@ export default class Margin extends View {
         let paths;
         try { paths = await watchFolder(this.dir); } catch { paths = null; }
         if (paths === null) { await new Promise((r) => cx.timer.after(2000, r)); paths = [this.file, this.side]; }
-        if (!paths?.some((p) => p === this.file || p === this.side || p === this.dir)) continue;
+        // The watch reports real paths: on macOS /tmp/x comes back as
+        // /private/tmp/x. A path that ends with ours is ours.
+        if (!paths?.some((p) => [this.file, this.side, this.dir].some((f) => p === f || p.endsWith(f)))) continue;
         const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]).catch(() => [this.src, this.sideRaw]);
         this.setSource(src, cx);
         if (raw !== this.sideRaw) this.readThreads(raw);
