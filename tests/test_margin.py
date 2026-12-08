@@ -50,6 +50,19 @@ class Threads(unittest.TestCase):
             self.assertNotIn("Traceback", r.stderr)
             self.assertEqual(open(side, "rb").read(), bad)
 
+    def test_a_failed_write_is_a_message_not_a_traceback(self):
+        with unittest.mock.patch("tempfile.mkstemp", side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaises(SystemExit) as e:
+                margin.update(self.doc, lambda d: d["comments"].append({"id": "c1"}))
+        self.assertIn("can't write", str(e.exception.code))
+
+    def test_a_document_that_isnt_utf8_is_refused_plainly(self):
+        open(self.doc, "wb").write(b"caf\xe9 passage\n")
+        r = self.run_cli("comment", self.doc, "passage", "note")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("UTF-8", r.stderr)
+        self.assertNotIn("Traceback", r.stderr)
+
     def test_a_write_keeps_the_files_permissions(self):
         self.run_cli("comment", self.doc, "the passage", "note")
         os.chmod(margin.sidecar(self.doc), 0o664)

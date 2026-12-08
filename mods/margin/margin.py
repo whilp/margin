@@ -110,22 +110,36 @@ def update(doc, change):
             out = change(data)
             if out is False:
                 return out
-            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".margin-")
             try:
-                os.chmod(tmp, os.stat(path).st_mode & 0o777 if raw is not None else 0o644)   # mkstemp's is 0600
-                with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-                    json.dump(data, f, ensure_ascii=False, indent=2)
-                    f.write("\n")
-                # Only the mod can still write between this compare and the
-                # replace: a window of microseconds, not the whole change.
-                if read(path) == raw:
-                    os.replace(tmp, path)
+                if write_if(path, raw, data):
                     return out
-            finally:
-                if os.path.exists(tmp):
-                    os.unlink(tmp)
+            except OSError as e:    # a read-only folder, a full disk: say so, never a traceback
+                sys.exit(f"margin: can't write {path}: {e.strerror or e}")
             time.sleep(0.05)
     sys.exit("margin: the threads file keeps changing; try again")
+
+
+def write_if(path, raw, data):
+    """Writes DATA to PATH through a temporary file, only if PATH still
+    holds RAW. Only the mod can still write between this compare and the
+    replace: a window of microseconds, not the whole change."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".margin-")
+    try:
+        try:
+            mode = os.stat(path).st_mode & 0o777
+        except FileNotFoundError:
+            mode = 0o644                     # mkstemp's is 0600
+        os.chmod(tmp, mode)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+        if read(path) != raw:
+            return False
+        os.replace(tmp, path)
+        return True
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 def agent():
@@ -343,6 +357,8 @@ def main(argv):
         src = read(doc)
         if src is None:
             sys.exit(f"margin: no document at {doc}")
+        if isinstance(src, bytes):
+            sys.exit(f"margin: {doc} isn't UTF-8 text, so it can't hold threads")
         start = src.find(quote) if quote else -1
         if start < 0:
             sys.exit("margin: quote not found in the document; copy it exactly")
