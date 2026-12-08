@@ -32,7 +32,7 @@
     "state": "blocked", "comment": "c2", "activity": null,
     "permissions": [
       {"id": "p1", "title": "Edit(doc.md)", "tool": "Edit", "always": true, "preview": {"kind": "diff", "path": "/w/doc.md", "pairs": [["teh", "the"]], "whole": false}, "questions": null},
-      {"id": "p2", "title": "a question", "tool": "AskUserQuestion", "always": false, "preview": null,
+      {"id": "p2", "title": "Question(Pick)", "tool": "AskUserQuestion", "always": false, "preview": null,
        "questions": [{"question": "Which?", "header": "Pick", "multi": false, "options": [{"label": "A", "description": "a"}, {"label": "B", "description": ""}]}]}
     ],
     "error": null, "at": 1700000000001

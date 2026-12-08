@@ -13,6 +13,16 @@ def short(s, n=90):
     return s if len(s) <= n else s[:n - 1] + "…"
 
 
+def question_title(questions):
+    """A title for a question request: `Question(Pick a colour)`, from each
+    question's short header, else the first question itself."""
+    qs = [q for q in questions or [] if isinstance(q, dict)]
+    heads = [q.get("header") for q in qs if q.get("header")]
+    what = ", ".join(heads) if heads else (qs[0].get("question", "") if qs else "")
+    word = "Questions" if len(qs) > 1 else "Question"
+    return f"{word}({short(what, 60)})" if what.strip() else word
+
+
 def system_prompt(doc, script):
     """What the agent is told about the document and its margin."""
     return "\n".join([

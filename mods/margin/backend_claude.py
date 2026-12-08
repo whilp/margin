@@ -20,7 +20,7 @@ import os
 import re
 import uuid
 
-from asks import render, short, system_prompt, unrender
+from asks import question_title, render, short, system_prompt, unrender
 from backend import Process
 
 EDIT_TOOLS = ("Edit", "MultiEdit", "Write")
@@ -329,7 +329,6 @@ class Claude(Process):
         ev = {"kind": "permission", "id": rid, "tool": name, "tool_id": req.get("tool_use_id"), "input": inp, "title": self.title(name, inp),
               "always": bool(req.get("permission_suggestions")), "preview": self.preview(name, inp)}
         if name == "AskUserQuestion":
-            ev["title"] = "a question"
             ev["questions"] = [{"question": q.get("question", ""), "header": q.get("header", ""), "multi": bool(q.get("multiSelect")),
                                 "options": [{"label": o.get("label", ""), "description": o.get("description", "")} for o in q.get("options") or []]}
                                for q in inp.get("questions") or []]
@@ -369,7 +368,7 @@ class Claude(Process):
         """`Bash(ls -la)`: the tool and its one telling argument."""
         rel = lambda p: os.path.relpath(p, self.cwd) if os.path.isabs(p) and p.startswith(self.cwd + os.sep) else p
         if name == "AskUserQuestion":
-            return "a question"
+            return question_title(inp.get("questions"))
         for key in ("command", "file_path", "notebook_path", "pattern", "url", "query", "description", "skill", "prompt"):
             if isinstance(inp.get(key), str):
                 return f"{name}({short(rel(inp[key]) if key.endswith('path') else inp[key], 70)})"

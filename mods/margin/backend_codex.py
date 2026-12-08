@@ -28,7 +28,7 @@ first start makes one, later starts resume it.
 """
 import os
 
-from asks import render, short, system_prompt
+from asks import question_title, render, short, system_prompt
 from backend import Process
 
 
@@ -249,7 +249,7 @@ class Codex(Process):
         if method == "item/tool/requestUserInput":
             qs = params.get("questions") or []
             self.requests[item] = (rid, qs)
-            return [{"kind": "permission", "id": item, "tool": "question", "tool_id": None, "title": "a question", "input": params,
+            return [{"kind": "permission", "id": item, "tool": "question", "tool_id": None, "title": question_title(qs), "input": params,
                      "always": False, "questions": [{"question": q.get("question", ""), "header": q.get("header", ""), "multi": False,
                                                      "options": [{"label": o.get("label", ""), "description": o.get("description", "")}
                                                                  for o in q.get("options") or []]} for q in qs]}]

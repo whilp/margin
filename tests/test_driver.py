@@ -76,6 +76,15 @@ class ClaudeStream(unittest.TestCase):
         self.assertEqual((res["behavior"], res["updatedPermissions"][0]["mode"]), ("allow", "acceptEdits"))
         self.assertEqual(c.answer(req, "deny") and sent[-1]["response"]["response"]["behavior"], "deny")
 
+    def test_question_title_names_the_question(self):
+        c = Claude("/work", "p")
+        c.write = lambda obj: True
+        q = lambda *qs: c.parse({"type": "control_request", "request_id": "r", "request": {
+            "subtype": "can_use_tool", "tool_name": "AskUserQuestion", "input": {"questions": list(qs)}}})[0]["title"]
+        self.assertEqual(q({"question": "Which colour?", "header": "Colour", "options": []}), "Question(Colour)")
+        self.assertEqual(q({"question": "Which colour?", "options": []}), "Question(Which colour?)")
+        self.assertEqual(q({"question": "A?", "header": "A"}, {"question": "B?", "header": "B"}), "Questions(A, B)")
+
     def test_unknown_control_request_gets_an_error_not_silence(self):
         c, sent = Claude("/work", "p"), []
         c.write = lambda obj: sent.append(obj) or True
@@ -543,7 +552,7 @@ class Mapping(unittest.TestCase):
 
     def test_questions_need_answers(self):
         self.d.pump()
-        self.perm("q1", tool="AskUserQuestion", title="a question", always=False, preview=None,
+        self.perm("q1", tool="AskUserQuestion", title="Question(Pick)", always=False, preview=None,
                   questions=[{"question": "Which?", "header": "", "multi": False, "options": [{"label": "A"}, {"label": "B"}]},
                              {"question": "Also?", "header": "", "multi": True, "options": [{"label": "X"}, {"label": "Y"}]}])
         self.assertFalse(self.d.decide("allow", "margin", rid="q1"))     # no answers: refused
@@ -556,7 +565,7 @@ class Mapping(unittest.TestCase):
 
     def test_question_answered_from_the_margin(self):
         self.d.pump()
-        self.perm("q1", tool="AskUserQuestion", title="a question", always=False, preview=None,
+        self.perm("q1", tool="AskUserQuestion", title="Question(Pick)", always=False, preview=None,
                   questions=[{"question": "Which?", "header": "", "multi": False, "options": [{"label": "A"}]}])
         self.assertEqual(self.state()["permissions"][0]["questions"][0]["question"], "Which?")
         json.dump({"type": "permission", "id": "q1", "decision": "allow", "answers": {"Which?": "A"}},

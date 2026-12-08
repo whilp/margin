@@ -38,7 +38,8 @@ sys.dont_write_bytecode = True   # never write into the installed mod's folder: 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import backend  # noqa: E402
 import margin  # noqa: E402
-from pane import Pane, elapsed  # noqa: E402
+from asks import short  # noqa: E402
+from pane import Pane, current_question, elapsed  # noqa: E402
 from threads import Threads  # noqa: E402
 from screen import GREY, MINUS, RESET, Chat, Editor, Keys  # noqa: E402
 
@@ -444,7 +445,8 @@ class Driver(Pane):
             want = (s["state"] if s["state"] in ("working", "blocked") else "done" if done else "idle")
             if want != self.status and not (want == "idle" and self.status == "done"):
                 p = self.perm_focus()
-                msg = f"{self.backend.name} needs permission: {p['title']}" if p else None
+                msg = (f"{self.backend.name} asks: {short(current_question(p)['question'], 120)}" if p and p.get("questions") else
+                       f"{self.backend.name} needs permission: {p['title']}" if p else None)
                 self.chat.write(osc(want, self.backend.app, "question" if p and p.get("questions") else "permission" if p else None, msg))
                 self.status = want
         if s != self.written:
