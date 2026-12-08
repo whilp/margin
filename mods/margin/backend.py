@@ -4,7 +4,10 @@ The driver talks to one agent through a Backend. It never sees the agent's
 wire format, tools, prompt or process: only the calls and events below.
 Another agent (Codex, a remote agent behind a web or gRPC API) is one more
 file, backend_<name>.py, holding a Backend subclass; the tab's `backend`
-prop (driver.py --backend <name>) picks it.
+prop (driver.py --backend <name>) picks it. One thing it needs beyond this
+interface: to start, reply to and resolve threads of its own, the agent
+runs `python3 margin.py ...` (asks.system_prompt), so a remote agent needs
+a way to run that here, or that part of its prompt dropped.
 
 Calls the driver makes:
 
@@ -16,7 +19,10 @@ Calls the driver makes:
   interrupt()                   stop the turn
   answer(request, decision, message=None, answers=None)
                                 a permission request: allow / always / deny;
-                                ANSWERS {question: label | [labels]} for questions
+                                ANSWERS {question: label | [labels]} for questions.
+                                REQUEST is the event's copy with its strings
+                                cleaned of escapes: keep what must go back to
+                                the agent unchanged (tool input) yourself
   read() -> [event]             what it said since last time; never blocks
   fds() -> [file]               what the driver waits on before read(). With
                                 none, read() runs every pass (0.1 s busy, 0.4 s
@@ -32,8 +38,9 @@ Calls the driver makes:
   history(session) -> [event]   that record as user / text / thinking / tool / tool_done events,
                                 ending with where it stood: ready {model} and
                                 usage {context, window?, cost?}, when it knows
-  recall(session, turn) -> {done, text} | None
-                                after a crash: did TURN finish, and its last words
+  recall(session, turn) -> {done, text?, edits} | None
+                                after a crash: did TURN finish, its last words,
+                                and its edits that succeeded (as tool's edit)
   cleanup(previous, session)    after a crash: end what the dead driver left
                                 running; PREVIOUS is its last state.json
   label(model) -> str           a model id as people read it
@@ -55,9 +62,10 @@ Events are dicts with a "kind":
                                       commands: its /commands, without the slash
   mode {mode}
   turn_start {turn}                   turn None: a turn the agent began on its own
-  turn_end {turns: [turn ids], reason: done|interrupted|error, text, error?, cost?, local}
+  turn_end {turns: [turn ids] | None, reason: done|interrupted|error, text, error?, cost?, local}
                                       a turn_end naming nothing of ours never
-                                      touches the threads file
+                                      touches the threads file; turns None (a
+                                      backend without turn ids): it ends ours
   text_delta {text}, text {text}      streamed text, then the finished block
   thinking_delta {text}, thinking {text}
                                       streamed thinking, then the finished thought
@@ -75,6 +83,10 @@ Events are dicts with a "kind":
                                       so far, the conversation's cost in USD
   activity {text}, notice {text}
   exit {code, error}                  the agent stopped; comes last
+
+The driver cleans every string in an event of escapes and control
+characters before it draws or stores it, so a backend passes text as the
+agent wrote it.
 
 A preview is {kind: diff, path, pairs, whole} | {kind: command, text} |
 {kind: text, text}. A question is {question, header, multi, other,

@@ -2,7 +2,8 @@
 
 Checked against codex-cli 0.174.0: its generated JSON schema
 (`codex app-server generate-json-schema`) and a live app-server running
-against a scripted model (tests/test_codex_live.py, run by hand). The
+against a scripted model (tests/test_codex_live.py, which tests/run.sh runs
+when codex is installed). The
 app-server protocol is marked experimental: check it again when Codex
 changes.
 

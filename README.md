@@ -83,7 +83,7 @@ status line while it works (`esc` interrupts), and an input line:
   `/effort` and the rest that work headlessly. The driver's own: `/tui`,
   `/help`, `/exit`.
 - When Claude asks permission, the pane lists the choices and the margin
-  shows a **Claude needs you** card for each request waiting (Allow /
+  shows a **Claude needs you** card (named for the agent) for each request waiting (Allow /
   Always / Deny, or the answers to a question), inside the card of the
   thread Claude is answering. Whichever answers first
   wins. Several requests can wait at once; the pane takes them oldest first.
@@ -191,7 +191,8 @@ prompt's extras, `app=claude-code`, where sessions live) is in
 thread back with `thread/read` for the pane's history and for crash
 recovery. Codex questions have no multi-select. A remote agent
 (a web or gRPC service) is one more file: its `fds()` is its socket and
-its `pid()` is `None`.
+its `pid()` is `None`. It still needs a way to run `margin.py` here to
+start, reply to and resolve threads of its own (see `backend.py`).
 
 ## Code
 
@@ -216,5 +217,6 @@ its `pid()` is `None`.
   the input line.
 - `mods/margin/margin.py`: image copies, and the commands the agent
   uses to start, reply to and resolve threads.
-- `tests/run.sh`: python tests (driver against a recorded Claude stream,
-  margin.py) and the JS modules in headless Chrome.
+- `tests/run.sh`: python tests (the driver, both backends, the screen,
+  margin.py, the file contract) and the JS modules in Node (headless Chrome
+  without it). It fails when either side fails.

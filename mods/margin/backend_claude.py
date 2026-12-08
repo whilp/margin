@@ -441,13 +441,17 @@ class Claude(Process):
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
                 for line in f:
+                    if not rows and turn not in line:
+                        continue      # before our message: not even parsed (transcripts grow large)
                     try:
-                        rows.append(json.loads(line))
+                        r = json.loads(line)
                     except ValueError:
                         continue      # a torn line (the crash we recover from) or noise
+                    if rows or (r.get("uuid") == turn and r.get("type") == "user"):
+                        rows.append(r)
         except OSError:
             return None
-        at = next((i for i, r in enumerate(rows) if r.get("uuid") == turn and r.get("type") == "user"), None)
+        at = 0 if rows else None
         if at is None:
             return None
         last, mine, calls, edits = None, [], {}, []

@@ -11,6 +11,9 @@ chrome=$(command -v google-chrome || command -v chromium || command -v chromium-
 if command -v node >/dev/null 2>&1; then
   # The JS modules are plain ES modules, so Node runs them; Chrome is the fallback.
   out=$(cd "$here" && node --input-type=module -e "await import('./tests/doc.test.js')")
+elif [ -z "$chrome" ]; then
+  echo "run.sh: the JS tests need node or Chrome; found neither" >&2
+  exit 1
 else
   port=$((20000 + $$ % 10000))
   python3 -m http.server -d "$here" -b 127.0.0.1 "$port" >/dev/null 2>&1 & srv=$!

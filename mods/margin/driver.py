@@ -65,7 +65,7 @@ class Driver(Pane):
         self.chat = chat or Chat()
         self.keys = Keys()
         self.editor = Editor(os.path.join(channel, "history"))
-        # The turn running: {id, comment, texts, tools, edits, started, activity}.
+        # The turn running: {id, comment, about, texts, tools, edits, count, started, activity, out, begun?}.
         # One at a time: ours from the moment its message is sent until a
         # turn_end names it, or the agent's own (id None) while nothing of ours is.
         self.turn = None

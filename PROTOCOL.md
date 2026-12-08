@@ -76,16 +76,17 @@ and all; only the backend's wording shortens anything.
 `<Herdr app home>/data/margin/run/<doc>-<hash>/` (`protocol.js`
 `channelOf`). The mod watches it.
 
-`state.json`, written by the driver whenever it changes and removed when the
-driver stops cleanly:
+`state.json`, written by the driver (atomically) whenever it changes and
+removed when the driver stops cleanly:
 
 - `pid`, `child`: the driver's process and the agent's local process (or
-  null). `terminal`: Herdr's id for the pane's terminal, so the mod finds
+  null). The next driver reads `child` too, to end an agent a killed driver
+  left running. `terminal`: Herdr's id for the pane's terminal, so the mod finds
   its own pane.
 - `backend`: the agent's name.
 - `state`: `ready`, `working`, `blocked` (a permission waits), `down` (the
-  agent can't start; see `error`), `tui` (the agent's own screen has the
-  pane).
+  agent can't start, or the driver crashed; see `error`; a `retry` in the
+  inbox tries again), `tui` (the agent's own screen has the pane).
 - `comment`, `activity`: the comment the running turn answers (null for a
   typed message), and what it is doing.
 - `permissions`: every request waiting, oldest first:
@@ -96,7 +97,8 @@ driver stops cleanly:
 The pane shows the rest (model, mode, cost, queue); the mod does not need it.
 
 `inbox/*.json`, written by the mod, read and deleted by the driver in name
-order:
+order (a file that doesn't parse yet is left for 2 s, in case it is
+still being written):
 
 - `{type: "permission", id, decision: allow | always | deny, answers?, message?}`.
   `message` is what the agent should do instead (with deny).
