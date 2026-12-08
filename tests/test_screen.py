@@ -252,6 +252,24 @@ class Frames(unittest.TestCase):
         self.assertEqual(self.frame(c)[0], top)
         self.assertIn("more lines", self.frame(c)[6])
 
+    def test_window_matches_a_full_layout_after_changes(self):
+        c = self.chat(40, 10)
+        c.you("hello")
+        for i in range(40):
+            t = c.tool(f"t{i}", f"Bash(echo {i})")
+            c.delta(f"word {i} " * (i % 7))
+            if i % 3:
+                c.tool_done(f"t{i}", True, "out\n" * (i % 5))
+        c.toggle_all()
+        c.click(0, 3)
+        for skip in (0, 1, 7, 50, 10 ** 6):
+            total = c.count(39)
+            full = [r for i, b in enumerate(c.blocks) for r in ([("", None)] if b.gap and i else []) + [(l, b) for l in b.lines(39, c)]]
+            self.assertEqual(total, len(full))
+            hi = len(full) - min(skip, len(full))
+            self.assertEqual(c.window(39, min(skip, total), 9), full[max(0, hi - 9):hi])
+            c.delta("more text " * 9)
+
     def test_tool_folds_and_click_unfolds(self):
         c = self.chat(60, 20)
         c.tool("t1", "Bash(seq 3)")

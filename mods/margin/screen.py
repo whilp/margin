@@ -640,9 +640,13 @@ class Block:
     def __init__(self):
         self.v, self._key, self._lines = 0, None, []
         self.folded = None      # None: the block's own default
+        self.at = None          # its index in the chat, once added
+        self.watch = None       # the chat's callback when it changes
 
     def touch(self):
         self.v += 1
+        if self.watch:
+            self.watch(self)
 
     def lines(self, width, chat):
         key = (width, self.v, chat.verbose if self.foldable else None, self.folded, self.anim(chat))
@@ -836,6 +840,10 @@ class Chat:
         self.active = False
         self.stream = None               # the Agent block being streamed into
         self.tools = {}
+        # Each block's height (lines and gap) at one width, and their sum,
+        # so a frame touches only the blocks that changed, not all of them.
+        self.heights, self.height_sum, self.height_key = [], 0, None
+        self.dirty = set()
 
     # -------------------------------------------------------- terminal
 
@@ -880,7 +888,9 @@ class Chat:
     def add(self, block):
         if self.stream is not None and not isinstance(block, Agent):
             self.end_stream()
+        block.at, block.watch = len(self.blocks), self.changed
         self.blocks.append(block)
+        self.dirty.add(block.at)
         if isinstance(block, Tool):
             self.tools[block.id] = block
         return block
@@ -941,10 +951,14 @@ class Chat:
             t.done(False, why)
         self.tools.clear()
 
+    def changed(self, block):
+        self.dirty.add(block.at)
+
     def toggle_all(self):
         self.verbose = not self.verbose
         for b in self.blocks:
             b.folded = None
+        self.height_key = None
 
     # -------------------------------------------------------- scrolling
 
@@ -956,6 +970,7 @@ class Chat:
         b = self.rowmap[row] if 0 <= row < len(self.rowmap) else None
         if isinstance(b, Tool) and b.state != "running":
             b.folded = not b.is_folded(self)
+            self.changed(b)
             return True
         return False
 
@@ -969,23 +984,46 @@ class Chat:
     # -------------------------------------------------------- frames
 
     def count(self, width):
-        n = 0
-        for i, b in enumerate(self.blocks):
-            n += len(b.lines(width, self)) + (1 if b.gap and i else 0)
-        return n
+        """Lines in the whole conversation at WIDTH. Only blocks that changed
+        since the last frame are laid out again; a new width or a fold of
+        everything (ctrl-o) lays out all of them once."""
+        key = (width, self.verbose)
+        if key != self.height_key or len(self.heights) > len(self.blocks):
+            self.height_key, self.heights, self.height_sum = key, [], 0
+            self.dirty = set(range(len(self.blocks)))
+        if len(self.heights) < len(self.blocks):
+            self.heights += [0] * (len(self.blocks) - len(self.heights))
+        for i in self.dirty:
+            if i < len(self.blocks):
+                b = self.blocks[i]
+                h = len(b.lines(width, self)) + (1 if b.gap and i else 0)
+                self.height_sum += h - self.heights[i]
+                self.heights[i] = h
+        self.dirty = set()
+        return self.height_sum
 
-    def transcript(self, width, want):
-        """At least the last WANT lines of the conversation, each with its block."""
-        rows = []
-        for i in range(len(self.blocks) - 1, -1, -1):
+    def window(self, width, skip, room):
+        """The ROOM lines of the conversation that end SKIP lines before its
+        end, each with its block (None for a gap). Only the blocks in view
+        are laid out; count() must have run at this width."""
+        hi = self.height_sum - skip           # rows [lo, hi) of the whole conversation
+        lo = max(0, hi - room)
+        top, i = self.height_sum, len(self.blocks)
+        while i > 0 and top - self.heights[i - 1] >= hi:      # blocks wholly below the view
+            i -= 1
+            top -= self.heights[i]
+        parts = []
+        while i > 0 and top > lo:
+            i -= 1
             b = self.blocks[i]
             ls = [(l, b) for l in b.lines(width, self)]
             if b.gap and i:
-                ls = [("", None)] + ls
-            rows[:0] = ls
-            if len(rows) >= want:
-                break
-        return rows
+                ls.insert(0, ("", None))
+            top -= len(ls)
+            parts.append(ls)
+        rows = [r for ls in reversed(parts) for r in ls]
+        start = lo - top                      # top is now where rows[0] sits
+        return rows[start:start + (hi - lo)]
 
     def draw(self, live, cursor):
         """Draws the conversation and LIVE (styled lines); CURSOR is (row in
@@ -1007,9 +1045,7 @@ class Chat:
             self.scroll += max(0, total - self.total)      # reading back: new lines don't move the view
         self.total, self.total_width = total, width
         self.scroll = max(0, min(self.scroll, total - room))
-        lines = self.transcript(width, room + self.scroll)
-        end = len(lines) - self.scroll
-        view = lines[max(0, end - room):end]
+        view = self.window(width, self.scroll, room)
         if self.scroll:
             hint = f"{GREY}↓ {self.scroll} more line{'s' if self.scroll != 1 else ''} · pgdn, end{RESET}"
             view = view[:-1] + [(" " * max(0, width - cells(hint)) + hint, None)]
