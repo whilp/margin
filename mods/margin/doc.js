@@ -105,6 +105,34 @@ export function hintLabels(n, skip) {
   return out.slice(0, n);
 }
 
+// Plain words (a message you typed) as Markdown that shows them as typed,
+// with each web address a link: everything else escaped, line breaks kept.
+// null when the words hold no address, so they can stay plain text.
+const URL_RE = /https?:\/\/[^\s<>]+/g;
+export function linkedText(text) {
+  if (!URL_RE.test(text ?? "")) return null;
+  URL_RE.lastIndex = 0;
+  const esc = (s) => s.replace(/[\\`*_{}[\]()#+\-.!|<>~&]/g, "\\$&");
+  const line = (l) => {
+    let out = "", at = 0;
+    for (const m of l.matchAll(URL_RE)) {
+      let url = m[0];
+      // Punctuation after an address ends the sentence, not the address;
+      // a ")" stays when the address opened one.
+      for (;;) {
+        const last = url.at(-1);
+        if (/[.,;:!?'"]/.test(last) || (last === ")" && (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0))) url = url.slice(0, -1);
+        else break;
+      }
+      out += esc(l.slice(at, m.index)) + `<${url}>`;
+      at = m.index + url.length;
+    }
+    return (out + esc(l.slice(at))).replace(/^ +/, (sp) => "\u00a0".repeat(sp.length));
+  };
+  const ls = text.split("\n");
+  return ls.map((l, i) => line(l) + (i < ls.length - 1 && l.trim() && ls[i + 1].trim() ? "\\" : "")).join("\n");
+}
+
 export const lineOf = (src, at) => src.slice(0, at).split("\n").length;
 export const oneLine = (s, n) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
 // Keeps each comment on its passage as the text moves: the exact quote

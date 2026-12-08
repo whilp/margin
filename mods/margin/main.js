@@ -8,7 +8,7 @@ import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles, shared, setShared,
 } from "herdr";
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans, readline, READLINE_KEYS } from "./doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans, readline, READLINE_KEYS, linkedText } from "./doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, queueReply, resend, setResolved, unread, unanswered, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
@@ -2105,13 +2105,16 @@ export default class Margin extends View {
     const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(13)
       .child(div().flex_none().text_size(12).text_color(t.dim).child("You picked"))
       .child(div().flex_1().min_w(0).whitespace_normal().text_color(ink).child(m.text));
+    // Your words stay plain text, unless they hold a web address: then
+    // Markdown draws them as typed, with the address a link.
+    const linked = (m) => !fromAgent(m) && linkedText(m.text);
     const msg = (m, i) => m.picked ? pick(m, i) : i < c.thread.length - 2 && !this.expanded.has(c.id) ? old(m, i) : v_flex().gap(2).pt(i ? 8 : 0)
       .child(div().text_size(12).text_color(t.dim).child(authorOf(m)))
       .child(div().text_size(14).line_height(1.5).text_color(ink).whitespace_normal()
         .when(long(m, i), (el) => el.max_h(LONG_HEIGHT).overflow_hidden())
         // Markdown draws in the theme's foreground whatever colour it is given, so at rest it fades instead.
-        .when(fromAgent(m) && !active, (el) => el.opacity(0.62))
-        .child(!fromAgent(m) ? m.text : m.text.length <= LONG_ANSWER ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false)
+        .when((fromAgent(m) || Boolean(linked(m))) && !active, (el) => el.opacity(0.62))
+        .child(!fromAgent(m) ? (linked(m) ? TextView.markdown(`msg-${c.id}-${i}`, linked(m)).selectable(true).raw_html(false) : m.text) : m.text.length <= LONG_ANSWER ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false)
           : div().id(`full-${c.id}-${i}`).flex_none().on_size_change((size, _cx) => { this.full[`${c.id}-${i}`] = size.height / herdrZoom(); })
             .child(TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false))))
       .when(Boolean(m.images?.length), (el) => el.child(div().pt(4).child(this.thumbs(`${c.id}-${i}`, m.images, t))))
