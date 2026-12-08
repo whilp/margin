@@ -602,6 +602,16 @@ class Mapping(unittest.TestCase):
         self.d.key("key", "enter")
         self.assertEqual(self.be.answers, [("q1", "allow", {"Which?": "neither"})])
 
+    def test_a_secret_answer_is_never_drawn(self):
+        self.d.pump()
+        self.perm("q1", tool="question", title="a question", always=False, preview=None,
+                  questions=[{"question": "Token?", "header": "", "multi": False, "other": True, "secret": True, "options": []}])
+        self.d.key("text", "1")            # Type an answer
+        self.d.key("text", "hunter2")
+        self.assertNotIn("hunter2", "\n".join(self.d.area()[0]))
+        self.d.key("key", "enter")
+        self.assertEqual(self.be.answers, [("q1", "allow", {"Token?": "hunter2"})])
+
     def test_question_answered_from_the_margin(self):
         self.d.pump()
         self.perm("q1", tool="AskUserQuestion", title="Question(Pick)", always=False, preview=None,

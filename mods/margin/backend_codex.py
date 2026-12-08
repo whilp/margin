@@ -345,6 +345,7 @@ class Codex(Process):
             return [{"kind": "permission", "id": item, "tool": "question", "tool_id": None, "title": question_title(qs), "input": params,
                      "always": False, "questions": [{"question": q.get("question", ""), "header": q.get("header", ""), "multi": False,
                                                      "other": bool(q.get("isOther")) or not q.get("options"),
+                                                     **({"secret": True} if q.get("isSecret") else {}),
                                                      "options": [{"label": o.get("label", ""), "description": o.get("description", "")}
                                                                  for o in q.get("options") or []]} for q in qs]}]
         self.write({"jsonrpc": "2.0", "id": rid, "error": {"code": -32601, "message": "not supported by Margin"}})

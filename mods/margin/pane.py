@@ -225,6 +225,10 @@ class Pane:
             return
         self.answer_question(p, sorted(p["picked"]) if decision == "done" else label)
 
+    def secret_typing(self):
+        p = self.why and self.why_kind == "answer" and self.perms.get(self.why)
+        return bool(p and current_question(p).get("secret"))
+
     def answer_question(self, p, answer):
         """ANSWER (a label, typed words, or a list for multi) to P's open
         question; the request goes once every question has one."""
@@ -272,6 +276,9 @@ class Pane:
         else:
             hint = f"Talk to {self.backend.name}, or comment in the document above"
         shown, cur, above, below = self.editor.layout(w - 2, max(1, min(10, rows // 3)))
+        if self.secret_typing():          # a secret answer: dots, never the words
+            n = min(len(self.editor.text), w - 2)
+            shown, cur, above, below = ["•" * n], (0, n), 0, 0
         if not self.editor.text:
             out.append(f"{ACCENT}›{RESET} {GREY}{DIM}{clip(hint, w - 2)}{RESET}")
         else:

@@ -70,8 +70,9 @@ Events are dicts with a "kind":
 
 A preview is {kind: diff, path, pairs, whole} | {kind: command, text} |
 {kind: text, text}. A question is {question, header, multi, other,
-options: [{label, description}]}; other: the person may type an answer of
-their own instead (it comes back like a label).
+secret?, options: [{label, description}]}; other: the person may type an
+answer of their own instead (it comes back like a label); secret: hide
+what they type.
 """
 import importlib
 import json

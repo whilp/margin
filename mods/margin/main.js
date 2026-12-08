@@ -391,6 +391,7 @@ export default class Margin extends View {
   typeAnswer(p, q) {
     this.otherFor = { id: p.id, question: q.question };
     this.other.set_value("");
+    this.other.set_masked(Boolean(q.secret));
     this.other.focus();
   }
 

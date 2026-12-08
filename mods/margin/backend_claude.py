@@ -436,5 +436,5 @@ class Claude(Process):
     def explain(self, text):
         low = text.lower()
         if "/login" in low or "not logged in" in low or "invalid api key" in low or "oauth" in low and "expired" in low:
-            return "Claude isn't logged in. Press F2 (or type /tui) and run /login, then exit to come back."
+            return "Claude isn't logged in: run /login on its own screen, then exit to come back."
         return short(text, 400) if text else ""
