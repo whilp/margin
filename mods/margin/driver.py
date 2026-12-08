@@ -41,9 +41,10 @@ sys.dont_write_bytecode = True   # never write into the installed mod's folder: 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import backend  # noqa: E402
 import margin  # noqa: E402
-from asks import short  # noqa: E402
+from asks import short, tool_argv  # noqa: E402
+from backend import command_title  # noqa: E402
 from pane import Pane, current_question  # noqa: E402
-from threads import Threads  # noqa: E402
+from threads import SYNC, Threads  # noqa: E402
 from screen import GREY, MINUS, Chat, Editor, Keys, clean, plain  # noqa: E402
 
 def osc(state, app, kind=None, msg=None):
@@ -317,6 +318,12 @@ class Driver(Pane):
                 t["activity"] = ev["text"]
         elif k == "notice":
             self.note(ev["text"])
+        elif k == "margin":
+            self.margin(ev)
+        elif k in SYNC:
+            why = self.record.sync(ev)
+            if why:
+                self.note(why, MINUS)
         elif k == "turn_end":
             self.finish(ev)
         elif k == "exit":
@@ -330,6 +337,27 @@ class Driver(Pane):
             if young or ev["code"]:
                 self.error = why
                 self.note(why, MINUS)
+
+    def margin(self, ev):
+        """The agent's margin tool call (asks.TOOL), for an agent that has
+        no shell here: run as margin.py would, on this document, as this
+        agent; shown like a tool; the result goes back to the backend."""
+        argv = tool_argv(ev.get("input"))
+        title = command_title(argv) if argv else "Margin"
+        self.chat.tool(ev["id"], title, None, os.path.dirname(self.doc), None)
+        if argv is None:
+            ok, out = False, "margin: not a margin command; see the tool's description"
+        else:
+            try:
+                ok, out = True, margin.command(self.doc, argv, self.backend.name)
+            except margin.Usage:
+                ok, out = False, f"margin: {argv[0]} takes other arguments; see the tool's description"
+            except SystemExit as e:
+                ok, out = False, str(e.code)
+            except OSError as e:
+                ok, out = False, f"margin: {e.strerror or e}"
+        self.chat.tool_done(ev["id"], ok, out)
+        self.call(self.backend.margin_done, ev["id"], ok, out)
 
     def windows(self):
         """Context window sizes seen before, by model, so a resumed

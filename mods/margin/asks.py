@@ -24,9 +24,21 @@ def question_title(questions):
     return f"{word}({short(what, 60)})" if what.strip() else word
 
 
-def system_prompt(doc, script):
-    """What the agent is told about the document and its margin."""
-    run, d = f"python3 {shlex.quote(script)}", shlex.quote(doc)     # paths with spaces stay one argument
+def system_prompt(doc, script=None):
+    """What the agent is told about the document and its margin. With
+    SCRIPT (margin.py's path) it runs margin.py in its shell; without, it
+    has the margin tool (TOOL), which its backend hands to the driver."""
+    if script:
+        run, d = f"python3 {shlex.quote(script)}", shlex.quote(doc)     # paths with spaces stay one argument
+        reply = f'{run} reply {d} <id> "your answer"'
+        comment = f'{run} comment {d} "exact passage" "your note"'
+        rest = (f"{run} list {d} shows the open threads; reply {d} <id> \"text\" and resolve {d} <id> [\"last word\"] "
+                "answer or close one.")
+    else:
+        reply = 'your margin tool: {"command": "reply", "thread": "<id>", "text": "your answer"}'
+        comment = 'your margin tool: {"command": "comment", "quote": "exact passage", "text": "your note"}'
+        rest = ('Its command "list" shows the open threads, "show" one thread; "reply" and "resolve" (a "text" is the last word, '
+                "if any) answer or close one.")
     return "\n".join([
         f"You are paired with a Markdown document the person has open in Herdr's margin view: {doc}",
         "They read it rendered and comment on passages they select. A comment reaches you as:",
@@ -40,16 +52,45 @@ def system_prompt(doc, script):
         "Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document. "
         "Change it with your Edit tool, never sed or another shell command: Margin follows Edit to show each thread what changed.",
         "Several comments may come in one message, after a line [margin batch · <n> comments]: the person wrote them together. "
-        "Read them all before you change anything, so your edits agree. Answer each one in its own thread with "
-        f"{run} reply {d} <id> \"your answer\" (one to three sentences), then end with a one-line summary.",
+        f"Read them all before you change anything, so your edits agree. Answer each one in its own thread with {reply} "
+        "(one to three sentences), then end with a one-line summary.",
         "Messages without that header come from the person typing to you directly.",
         "Your final message in the turn is shown to them in the margin next to the passage, so end with a short answer addressed to them: "
         "one to three sentences on what you changed or what you think. Light Markdown is fine. "
         "They read the document rendered, so name passages by their words, not by line numbers or thread ids.",
-        f'To start a thread of your own on a passage: {run} comment {d} "exact passage" "your note".',
-        f"{run} list {d} shows the open threads; reply {d} <id> \"text\" and resolve {d} <id> [\"last word\"] answer or close one. "
-        "Leave the thread you are answering open: your final message answers it and the person resolves it.",
+        f"To start a thread of your own on a passage: {comment}.",
+        rest + " Leave the thread you are answering open: your final message answers it and the person resolves it.",
     ])
+
+
+# margin.py's agent commands as one tool, for an agent that has no shell
+# here: a backend offers it to the agent in the agent's own tool format
+# and hands each call to the driver as a margin event (backend.py).
+TOOL = {
+    "name": "margin",
+    "description": "Read and write the threads in the margin of the document the person has open: list the open threads, "
+                   "show one, reply to or resolve one, or start one of your own on an exact passage.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "command": {"type": "string", "enum": ["list", "show", "reply", "resolve", "comment"]},
+            "thread": {"type": "string", "description": "the thread's id (show, reply, resolve)"},
+            "quote": {"type": "string", "description": "the exact passage to comment on (comment)"},
+            "text": {"type": "string", "description": "what you say (reply, comment; optional for resolve)"},
+        },
+        "required": ["command"],
+    },
+}
+
+
+def tool_argv(inp):
+    """A margin tool call's input (TOOL) as margin.py's command line, less
+    the document: ["reply", "c3", "text"]. None when it isn't one."""
+    inp = inp if isinstance(inp, dict) else {}
+    cmd, tid, text = inp.get("command"), inp.get("thread"), inp.get("text")
+    argv = {"list": ["list"], "show": ["show", tid], "reply": ["reply", tid, text],
+            "resolve": ["resolve", tid] + ([text] if text else []), "comment": ["comment", inp.get("quote"), text]}.get(cmd)
+    return argv if argv and all(isinstance(a, str) for a in argv) else None
 
 
 def render(ask):

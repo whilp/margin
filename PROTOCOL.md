@@ -86,7 +86,13 @@ Who writes what:
   message first), replies and resolves.
 - A backend whose agent lives elsewhere may bring in what people and the
   agent wrote there: new threads (`answered` or `resolved`), messages in
-  threads (in time order), and resolves and reopens.
+  threads (in time order), and resolves and reopens. It sends these as
+  thread-sync events (`backend.py`), and the driver writes them
+  (`threads.py` `sync`); a backend never writes the file itself. Such a
+  thread has `ref`, the other side's id for it, and such a message may
+  have `ref` too, so the same event twice changes nothing. An agent that
+  isn't local starts, replies to and resolves threads through its
+  `margin` tool, which the driver runs as `margin.py` would.
   An `answered` thread whose last message a person wrote is waiting for
   an answer: the mod shows "Not answered yet" with a Reply, and keeps it open.
 

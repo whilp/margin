@@ -4,10 +4,17 @@ The driver talks to one agent through a Backend. It never sees the agent's
 wire format, tools, prompt or process: only the calls and events below.
 Another agent (Codex, a remote agent behind a web or gRPC API) is one more
 file, backend_<name>.py, holding a Backend subclass; the tab's `backend`
-prop (driver.py --backend <name>) picks it. One thing it needs beyond this
-interface: to start, reply to and resolve threads of its own, the agent
-runs `python3 margin.py ...` (asks.system_prompt), so a remote agent needs
-a way to run that here, or that part of its prompt dropped.
+prop (driver.py --backend <name>) picks it.
+
+The agent starts, replies to and resolves threads of its own. A local
+agent runs `python3 margin.py ...` in its shell (asks.system_prompt(doc,
+script)). An agent that isn't local gets asks.TOOL instead
+(asks.system_prompt(doc)): its backend offers that tool to it, hands each
+call to the driver as a margin event, and sends the driver's margin_done
+back. What people and the agent write in threads elsewhere comes in as
+thread-sync events (thread, message, resolve, reopen), which the driver
+applies to the threads file. So a remote backend is one file, and never
+writes the threads file itself (tests/test_remote.py, examples/).
 
 Calls the driver makes:
 
@@ -57,6 +64,8 @@ Calls the driver makes:
   mode_label(mode) -> str       a permission mode as the footer names it
   start_error(e) -> str         why start() failed, in words
   new_session() -> id | None    an id for a new conversation, if the agent takes ours
+  margin_done(id, ok, output)   the result of the agent's margin event ID: OUTPUT is
+                                what margin.py would print (ok) or why it failed
 
 A backend is made with (cwd, doc, script, mode, allow, args): the folder,
 the document, margin.py's path, the permission mode (None: the agent's
@@ -99,6 +108,23 @@ Events are dicts with a "kind":
                                       tokens in the context window, its size, output
                                       so far, the conversation's cost in USD
   activity {text}, notice {text}
+  margin {id, input}                  the agent called asks.TOOL (INPUT: {command, thread?,
+                                      quote?, text?}); the driver runs it on the document's
+                                      threads as this agent, shows it like a tool, and
+                                      answers with margin_done(id, ...)
+  thread {ref, quote, messages, status?}
+                                      a thread started elsewhere, on the first exact match
+                                      of QUOTE; REF is the other side's id for it; status
+                                      answered (default) or resolved
+  message {ref | id, message}         a message added elsewhere to the thread named by REF
+                                      (or by ID, Margin's own, for a thread started here)
+  resolve {ref | id, message?}, reopen {ref | id}
+                                      a thread resolved, with a last word, or reopened
+                                      elsewhere
+                                      A message: {who: you | agent, text, at?, name?, agent?,
+                                      ref?}; name: the person's handle; agent: who answered
+                                      (default: this backend's name); ref or at makes it
+                                      idempotent: the same event twice changes nothing
   exit {code, error}                  the agent stopped; comes last
 
 The driver cleans every string in an event of escapes and control
@@ -149,7 +175,13 @@ def margin_title(cmd, script):
             pass
     if not script or not argv or len(argv) < 3 or argv[1] != script:
         return None
-    verb, rest = argv[2], argv[4:]
+    return command_title(argv[2:3] + argv[4:])
+
+
+def command_title(argv):
+    """margin.py's command line, less the document (["comment", quote,
+    text]), as the pane titles it."""
+    verb, rest = (argv or [""])[0], (argv or [])[1:]
     what = {"comment": f"new thread on “{short(rest[0], 50)}”" if rest else "new thread",
             "reply": "reply", "resolve": "resolve a thread", "list": "list threads", "show": "show a thread"}.get(verb, verb)
     return f"Margin({what})"
@@ -253,6 +285,10 @@ class Backend:
         """An id for a new conversation, when the agent takes one from us;
         None when it makes its own (and reports it in ready)."""
         return None
+
+    def margin_done(self, id, ok, output):
+        """The result of the agent's margin event ID, to send back to it."""
+        pass
 
 
 class Process(Backend):

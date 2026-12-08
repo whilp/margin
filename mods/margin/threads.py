@@ -189,6 +189,103 @@ class Threads:
         self.change(go, retry=True)
 
 
+    def sync(self, ev):
+        """A thread-sync event from a backend whose agent lives elsewhere
+        (backend.py: thread, message, resolve, reopen): what people and the
+        agent wrote there, applied here, so a backend never writes the
+        threads file itself. Applying one twice changes nothing. Returns
+        why it couldn't be applied, or None."""
+        why = []
+        def go(d):
+            out = apply_sync(d, ev, self.agent, self.doc)
+            if isinstance(out, str):
+                why.append(out)
+                return False
+            return out
+        self.change(go)
+        return why[0] if why else None
+
+
+SYNC = ("thread", "message", "resolve", "reopen")
+
+
+def apply_sync(d, ev, agent, doc):
+    """One thread-sync event EV on the threads D. True when it changed
+    something, False when it was already there, or why it can't apply."""
+    k = ev.get("kind")
+    if k == "thread":
+        c = synced(d, ev)
+        if c is None:
+            quote = ev.get("quote") or ""
+            src = margin.read(doc)
+            at = margin.anchor(src, quote) if isinstance(src, str) else None
+            if not at:
+                return f"A thread from {agent} is on a passage that isn't in the document: “{quote[:60]}”"
+            c = {"id": margin.next_id(d), "ref": ev.get("ref"), "quote": quote, "start": at[0], "end": at[1],
+                 "status": "answered", "created": margin.now(), "thread": []}
+            d["comments"].append(c)
+            for m in ev.get("messages") or []:
+                add_message(c, m, agent)
+            if ev.get("status") == "resolved":
+                c["status"] = "resolved"
+            return True
+        return any([add_message(c, m, agent) for m in ev.get("messages") or []])
+    c = synced(d, ev)
+    if c is None:
+        return f"{agent} named a thread Margin doesn't have: {ev.get('ref') or ev.get('id')}"
+    if k == "message":
+        return add_message(c, ev.get("message") or {}, agent)
+    if k == "resolve":
+        changed = add_message(c, ev["message"], agent) if ev.get("message") else False
+        if c.get("status") == "resolved":
+            return changed
+        if c.get("status") in ("interrupted", "error"):
+            c["was"] = c["status"]          # as the mod's resolve keeps it, for a reopen
+        c["status"] = "resolved"
+        return True
+    if k == "reopen":
+        if c.get("status") != "resolved":
+            return False
+        c["status"] = c.pop("was", None) or "answered"
+        return True
+    return f"Margin doesn't know {agent}'s {k!r} event"
+
+
+def synced(d, ev):
+    """The comment a thread-sync event names: by REF (the other side's own
+    id for the thread), else by ID (Margin's, for a thread started here).
+    Never a draft: that is the person's until they send it."""
+    for c in d["comments"]:
+        if c.get("status") == "draft":
+            continue
+        if (ev.get("ref") and c.get("ref") == ev["ref"]) or (ev.get("id") and c.get("id") == ev["id"]):
+            return c
+    return None
+
+
+def add_message(c, m, agent):
+    """Message M (who, text, at?, name?, agent?, ref?) joins C's thread in
+    time order, unless it is there already: the same ref, or the same
+    who, text and time. Returns whether it was added."""
+    who = "you" if m.get("who") == "you" else "agent"
+    msg = {"who": who, "text": str(m.get("text") or ""), "at": m.get("at") or margin.now()}
+    if who == "agent":
+        msg["agent"] = m.get("agent") or agent
+    elif m.get("name"):
+        msg["name"] = m["name"]
+    if m.get("ref"):
+        msg["ref"] = m["ref"]
+    th = c.setdefault("thread", [])
+    if any((msg.get("ref") and x.get("ref") == msg["ref"]) or
+           (not msg.get("ref") and (x.get("who"), x.get("text"), x.get("at")) == (who, msg["text"], m.get("at"))) for x in th):
+        return False
+    i = len(th)
+    while i and (th[i - 1].get("at") or 0) > msg["at"]:
+        i -= 1
+    th.insert(i, msg)
+    return True
+
+
 ENDABLE = ("sent", "resolved", "interrupted", "error")
 
 
