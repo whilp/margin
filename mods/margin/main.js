@@ -1215,7 +1215,7 @@ export default class Margin extends View {
     items.sort((p, q) => p.block - q.block || (q.first ? 1 : 0) - (p.first ? 1 : 0) || p.at - q.at);
     // The card you're working with sits exactly beside its passage; the
     // ones below it move down and the ones above it move up to make room.
-    const h = (it) => (this.ch[it.key] ?? 80) + 10;
+    const h = (it) => (this.ch[it.key] ?? 80) + 16;
     const pos = items.map((it) => tops[it.block] ?? 0);
     let focus = items.findIndex((it) => it.key === "composer");
     if (focus < 0 && this.replyTo) focus = items.findIndex((it) => it.key === this.replyTo);
@@ -1230,7 +1230,7 @@ export default class Margin extends View {
     this.revealCard(items[focus], pos[focus], h, tops);
     if (!items.length && !this.data.comments.length && !this.sel && !this.hints) {
       // First visit: the empty margin says how to start, then never again.
-      items.push({ key: "hint", el: () => v_flex().gap(4).px(12).py(2).border_l(2).border_color(t.border).text_size(13).text_color(t.dim)
+      items.push({ key: "hint", el: () => v_flex().gap(4).py(2).text_size(13).text_color(t.dim)
         .child(div().child("Select text to comment, or press f and a word’s first letter."))
         .child(div().child("? lists every key.")) });
       pos.push(tops[0] ?? 18);
@@ -1307,12 +1307,12 @@ export default class Margin extends View {
   }
 
   composer(t) {
-    return v_flex().id("composer").gap(6).p(10).rounded(8).bg(t.popover).border_1().border_color(t.accent)
+    return v_flex().id("composer").gap(6)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .child(Textarea.new(this.draft).w_full().text_size(14).text_color(t.foreground).bg(t.popover))
-      .child(h_flex().gap(10).text_size(12).text_color(t.dim)
-        .child(div().flex_1().child("⏎ send · ⇧⏎ newline · esc"))
-        .child(div().id("c-send").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.submitComment(cx)).child("Comment")));
+      .child(Textarea.new(this.draft).w_full().px(8).py(6).rounded(6).bg(t.surface).text_size(14).text_color(tintsOf(t).text))
+      .child(h_flex().text_size(13).child(div().flex_1())
+        .child(div().id("c-send").cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => this.submitComment(cx)).child("Comment")));
   }
 
   // What a thread is waiting on, and the one thing to do about it.
@@ -1362,22 +1362,24 @@ export default class Margin extends View {
     const badge = this.pinBadge(c, t);
     if (this.folded(c)) {
       const last = c.thread[c.thread.length - 1];
-      return h_flex().id(`card-${c.id}`).px(10).py(7).gap(8).rounded(8).items_center().cursor_pointer()
-        .bg(c.id === this.hover ? t.raised : t.surface).border_l(2).border_color(fromAgent(last) ? t.done : t.input)
+      const hot = c.id === this.hover;
+      return h_flex().id(`card-${c.id}`).py(3).gap(8).items_center().cursor_pointer()
         .when(c.status === "resolved", (el) => el.opacity(0.6))
         .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
         .when(Boolean(badge), (el) => el.child(badge))
         .when(unread(c), (el) => el.child(div().flex_none().size(6).rounded(3).bg(t.accent)))
-        .child(div().flex_none().text_size(12).text_color(fromAgent(last) ? t.accent : t.dim).child(authorOf(last)))
-        .child(div().flex_1().min_w(0).truncate().text_size(14).text_color(t.muted).child(oneLine((last?.text ?? "").replace(/[*_`#>]/g, ""), 140)))
+        .child(div().flex_none().text_size(12).text_color(t.dim).child(authorOf(last)))
+        .child(div().flex_1().min_w(0).truncate().text_size(14).text_color(hot ? tintsOf(t).text : t.muted).child(oneLine((last?.text ?? "").replace(/[*_`#>]/g, ""), 140)))
         .when(c.thread.length > 2, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(String(c.thread.length))));
     }
     const replying = this.replyTo === c.id;
-    const last = c.thread[c.thread.length - 1];
     const waiting = c.status === "queued" || c.status === "sent";
     const asks = this.askingThread()?.id === c.id && !this.editing;
+    // A note at rest is grey beside the text; the one you're on reads at body colour.
+    const active = c.id === this.hover || replying || asks || this.open === c.id || (this.kb && this.current()?.id === c.id);
+    const ink = c.status === "resolved" ? t.dim : active ? tintsOf(t).text : t.muted;
     const footer = asks ? null : this.footer(c, t);
     const link = (id, label, on, color) => div().id(id).cursor_pointer().text_color(color ?? t.dim).hover((s) => s.text_color(t.foreground))
       .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
@@ -1385,26 +1387,25 @@ export default class Margin extends View {
     // read; click one to read it whole.
     const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(13)
       .on_click((_e, cx) => { this.expanded.add(c.id); cx.notify(); })
-      .child(div().flex_none().text_size(12).text_color(fromAgent(m) ? t.accent : t.dim).child(authorOf(m)))
+      .child(div().flex_none().text_size(12).text_color(t.dim).child(authorOf(m)))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(m.text.replace(/[*_`#>]/g, ""), 160)));
     // A long answer shows its first lines and "Show more", so one card
     // doesn't push the other threads far down the gutter.
     const long = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER && !this.more.has(`${c.id}-${i}`);
     const more = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER ? link(`more-${c.id}-${i}`, long(m, i) ? "Show more" : "Show less", () => {
-      const k = `${c.id}-${i}`; if (this.more.has(k)) this.more.delete(k); else this.more.add(k); }, t.accent) : null;
+      const k = `${c.id}-${i}`; if (this.more.has(k)) this.more.delete(k); else this.more.add(k); }, t.muted) : null;
     // Your answer to the agent's question: one quiet line in the thread.
     const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(13)
       .child(div().flex_none().text_size(12).text_color(t.dim).child("You picked"))
-      .child(div().flex_1().min_w(0).whitespace_normal().text_color(c.status === "resolved" ? t.muted : t.foreground).child(m.text));
+      .child(div().flex_1().min_w(0).whitespace_normal().text_color(ink).child(m.text));
     const msg = (m, i) => m.picked ? pick(m, i) : i < c.thread.length - 2 && !this.expanded.has(c.id) ? old(m, i) : v_flex().gap(2).pt(i ? 8 : 0)
-      .child(div().text_size(12).text_color(fromAgent(m) ? t.accent : t.dim).child(authorOf(m)))
-      .child(div().text_size(14).line_height(1.5).text_color(c.status === "resolved" ? t.muted : t.foreground).whitespace_normal()
+      .child(div().text_size(12).text_color(t.dim).child(authorOf(m)))
+      .child(div().text_size(14).line_height(1.5).text_color(ink).whitespace_normal()
         .when(long(m, i), (el) => el.max_h(LONG_HEIGHT).overflow_hidden())
         .child(fromAgent(m) ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))
       .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
       .when(Boolean(m.edits), (el) => el.child(div().pt(3).text_size(12).text_color(t.dim).child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
-    return v_flex().id(`card-${c.id}`).p(10).rounded(8).bg(c.id === this.hover || replying ? t.raised : t.surface)
-      .border_l(2).border_color(asks ? t.blocked : waiting ? t.working : fromAgent(last) ? t.done : t.input)
+    return v_flex().id(`card-${c.id}`).py(3)
       .when(c.status === "resolved", (el) => el.opacity(0.6))
       .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -1415,12 +1416,12 @@ export default class Margin extends View {
       .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().text_size(13).text_color(footer.color)
         .when(Boolean(footer.spin), (r) => r.child(div().flex_none().frames(["◐", "◓", "◑", "◒"], 160)))
         .child(div().flex_1().min_w(0).whitespace_normal().child(footer.text))
-        .when(Boolean(footer.action), (r) => r.child(link(`act-${c.id}`, footer.action?.[0], (cx) => footer.action[1](cx), t.accent)))))
+        .when(Boolean(footer.action), (r) => r.child(link(`act-${c.id}`, footer.action?.[0], (cx) => footer.action[1](cx), tintsOf(t).text)))))
       .when(replying, (el) => el.child(v_flex().pt(8).gap(6)
-        .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.background).text_size(14).text_color(t.foreground))
-        .child(h_flex().gap(10).text_size(12).text_color(t.dim).child(div().flex_1().child("⏎ send · esc"))
-          .child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.accent)))))
-      .when(!replying, (el) => el.child(h_flex().pt(8).gap(12).text_size(13)
+        .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.surface).text_size(14).text_color(tintsOf(t).text))
+        .child(h_flex().text_size(13).child(div().flex_1())
+          .child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.muted)))))
+      .when(!replying, (el) => el.child(h_flex().pt(6).gap(12).text_size(13).when(!active, (r) => r.opacity(0))
         .when(c.status !== "resolved" && !waiting, (r) => r.child(link(`reply-${c.id}`, "Reply", () => this.startReply(c.id))))
         .child(link(`res-${c.id}`, c.status === "resolved" ? "Reopen" : "Resolve", (cx) => this.resolve(c.id, c.status !== "resolved", cx)))
         .when(this.open === c.id, (r) => r.child(div().flex_1()).child(link(`fold-${c.id}`, "Fold", () => { this.open = null; })))));
