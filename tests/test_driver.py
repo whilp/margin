@@ -153,6 +153,33 @@ class ClaudeStream(unittest.TestCase):
                 f.write(json.dumps({"type": "assistant", "message": {"model": "<synthetic>"}}) + "\n")
             self.assertEqual(model(Claude(cwd), "s1"), "claude-sonnet-5-5")     # a resumed session keeps its model
 
+    def test_effort_as_chosen_or_claudes_default(self):
+        conf, cwd = tempfile.mkdtemp(), tempfile.mkdtemp()
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CODE_EFFORT_LEVEL"}
+        env["CLAUDE_CONFIG_DIR"] = conf
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
+            def effort(c, model="claude-opus-5-5"):
+                c.chosen_effort = c.settings_effort()      # what start() reads
+                return c.effort(model)
+            self.assertEqual(effort(Claude(cwd)), "medium")                       # Claude Code's own default
+            self.assertIsNone(effort(Claude(cwd), "claude-haiku-5-5"))            # no effort Margin can tell
+            self.assertEqual(effort(Claude(cwd, args=["--effort", "xhigh"])), "xhigh")
+            self.assertEqual(effort(Claude(cwd, args=["--effort=low"])), "low")
+            with unittest.mock.patch.dict(os.environ, {"CLAUDE_CODE_EFFORT_LEVEL": "max"}):
+                self.assertEqual(effort(Claude(cwd)), "max")
+            with open(os.path.join(conf, "settings.json"), "w") as f:
+                json.dump({"effortLevel": "high"}, f)
+            self.assertEqual(effort(Claude(cwd)), "high")
+            os.makedirs(os.path.join(cwd, ".claude"))
+            with open(os.path.join(cwd, ".claude", "settings.json"), "w") as f:
+                json.dump({"effortLevel": "low"}, f)
+            self.assertEqual(effort(Claude(cwd)), "low")                          # the project's settings win
+            c = Claude(cwd)
+            c.chosen_effort = c.settings_effort()
+            c.parse({"type": "result", "subtype": "success", "local_command": True,
+                     "result": "Set effort level to xhigh (this session only): Deeper reasoning"})
+            self.assertEqual(c.effort("claude-opus-5-5"), "xhigh")                # /effort typed in the pane
+
 
 class ClaudeTurns(unittest.TestCase):
     """Turn ids: what Claude echoes (--replay-user-messages) binds a result

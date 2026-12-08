@@ -471,7 +471,7 @@ class Driver(Pane):
         t = self.turn
         perms = [{k: x.get(k) for k in ("id", "title", "tool", "always", "preview", "questions")} for x in self.perms.values()]
         return {"pid": os.getpid(), "child": self.backend.pid(), "saved": self.call(self.backend.saved) or {}, "terminal": self.terminal, "backend": self.backend.name,
-                "model": self.model_label(),
+                "model": self.model_label(), "effort": self.effort(), "context": self.context, "window": self.window,
                 "state": st, "comment": t and t["comment"], "comments": (t and t["comments"]) or [], "activity": t and t["activity"],
                 "permissions": perms, "error": self.error}
 
@@ -482,6 +482,14 @@ class Driver(Pane):
             return (self.backend.label(self.model) or None) if self.model else None
         except Exception:
             return self.model
+
+    def effort(self):
+        """How hard the agent thinks, as the backend names it; like the
+        model's label, a backend failing to say is not the agent failing."""
+        try:
+            return self.backend.effort(self.model) or None
+        except Exception:
+            return None
 
     def sync(self, done=False):
         """Herdr's status and state.json, when either changed."""

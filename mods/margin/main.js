@@ -35,6 +35,19 @@ const BG = "#121212";
 const SANS = "IBM Plex Sans";
 const MONO = "IBM Plex Mono";
 let FILL = null;      // a path that fills its box (a table's fade), made once
+// The context donut's arc for STEP fortieths of a turn, clockwise from the
+// top (40: the whole ring, its track), made once per step.
+const RINGS = new Map();
+function ringPath(step) {
+  if (!RINGS.has(step)) {
+    const pc = (v) => `${+v.toFixed(2)}%`, r = 36, at = (f) => [pc(50 + r * Math.sin(2 * Math.PI * f)), pc(50 - r * Math.cos(2 * Math.PI * f))];
+    let b = PathBuilder.stroke(2.5).move_to("50%", pc(50 - r));
+    if (step >= 40) b = b.arc_to(pc(r), pc(r), 0, false, true, "50%", pc(50 + r)).arc_to(pc(r), pc(r), 0, false, true, "50%", pc(50 - r));
+    else b = b.arc_to(pc(r), pc(r), 0, step > 20, true, ...at(step / 40));
+    RINGS.set(step, b.build());
+  }
+  return RINGS.get(step);
+}
 // Herdr's zoom: sizes from on_size_change are zoomed, Margin's own are not.
 const herdrZoom = () => Number(settings()?.zoom ?? 1) || 1;
 // Tables: 15px text, 10px between columns; CHAR_W guesses a cell's width
@@ -1494,6 +1507,20 @@ export default class Margin extends View {
     return { text: `${n} is ready`, color: t.idle, key: "idle" };
   }
 
+  // How full the agent's context is, as a small donut; hovering says how
+  // many tokens of how many. Grey, turning yellow from 80% (time to compact).
+  contextRing(t) {
+    const d = this.driver();
+    if (!d?.context || !d?.window) return null;
+    const share = Math.min(1, d.context / d.window), step = Math.round(share * 40);
+    const bg = rgb(t.background), fg = rgb(t.muted), track = bg && fg ? mix(bg, fg, 0.35) : t.border;
+    const k = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
+    return div().id("context-ring").relative().size(13).flex_none()
+      .tooltip(`${k(d.context)} / ${k(d.window)} tokens (${Math.round(share * 100)}%)`)
+      .child(globalThis.window.paint_path(ringPath(40), track).absolute().top(0).left(0).size_full())
+      .when(step > 0, (el) => el.child(globalThis.window.paint_path(ringPath(step), share >= 0.8 ? t.blocked : t.muted).absolute().top(0).left(0).size_full()));
+  }
+
   bar(t) {
     const cl = this.agentPane(), me = this.self();
     const state = this.agentState(t);
@@ -1508,8 +1535,9 @@ export default class Margin extends View {
         // At rest the dot names the agent (and its model) in grey, so a tab says which backend it
         // runs; when the agent works or needs you, the words say so instead.
         .child(state.key === "idle" || state.key === "done"
-          ? div().text_color(t.dim).child([this.agentName(), this.drv?.model].filter(Boolean).join(" · "))
-          : div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text)))
+          ? div().text_color(t.dim).child([this.agentName(), this.drv?.model, this.drv?.effort].filter(Boolean).join(" · "))
+          : div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text))
+        .child(this.contextRing(t) ?? div()))
       .when(drafts(this.data).length > 0, (el) => el.child(btn("send-drafts", (() => { const n = drafts(this.data).length; return n === 1 ? "Send 1 draft" : `Send ${n} drafts`; })(),
         (cx) => this.sendDrafts(cx))))
       .when(resolved > 0, (el) => el.child(btn("resolved", this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`,

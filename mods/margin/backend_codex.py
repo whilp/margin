@@ -91,6 +91,7 @@ class Codex(Process):
     def reset(self):
         self.next_id = 1
         self.thread = None         # Codex thread id: Margin's session, without "codex:"
+        self.reasoning = None      # the thread's reasoning effort, as thread/start says
         self.calls = {}            # JSON-RPC id -> (method, Margin turn id)
         self.turns = {}            # Codex turn id -> Margin turn id
         self.pending = []          # Margin turn ids whose turn/start has no turn id yet
@@ -200,6 +201,9 @@ class Codex(Process):
     def known(self, session):
         return bool(session and session.startswith("codex:"))
 
+    def effort(self, model):
+        return self.reasoning
+
     def tui(self, session):
         return [self.program, "resume", session[6:]] if self.known(session) else [self.program]
 
@@ -304,6 +308,7 @@ class Codex(Process):
                 self.stop()
                 return out + [{"kind": "exit", "code": 1, "error": why}]
             self.thread = res["thread"]["id"]
+            self.reasoning = res.get("reasoningEffort")     # None: the model's own default, which Codex doesn't say
             out = [{"kind": "ready", "session": "codex:" + self.thread, "model": res.get("model"), "mode": res.get("approvalPolicy") or self.mode}]
             for text, t in self.queued:
                 self.start_turn(text, t)

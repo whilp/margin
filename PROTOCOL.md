@@ -115,7 +115,10 @@ removed when the driver stops cleanly:
 - `backend`: the agent's name as people read it (`Claude`, `Codex`), from
   the backend's own `name`; the mod shows it, so a new backend needs no
   change in the mod. `model`: the model as people read it (the backend's
-  `label`), or null until the agent says.
+  `label`), or null until the agent says. `effort`: how hard it thinks
+  (`low`, `medium`, `high`, ...; the backend's `effort`), or null when the
+  backend can't tell. `context`, `window`: tokens in the conversation's
+  context and the model's context window, each null until known.
 - `state`: `ready`, `working`, `blocked` (a permission waits), `down` (the
   agent can't start, or the driver crashed; see `error`; a `retry` in the
   inbox tries again), `tui` (the agent's own screen has the pane).

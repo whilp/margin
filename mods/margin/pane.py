@@ -510,6 +510,9 @@ class Pane:
         right = [self.backend.name]   # which agent this pane runs, then its model
         if model:
             right.append(model)
+        effort = self.effort()
+        if effort:
+            right.append(effort)
         if self.context and self.window:
             pct = round(100 * self.context / self.window)
             right.append((WARN if pct >= 80 else "") + f"{pct}% context" + (GREY if pct >= 80 else ""))

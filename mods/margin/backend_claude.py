@@ -44,7 +44,9 @@ class Claude(Process):
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
         super().__init__(cwd, doc, script, mode, allow, args)
         self.prompt = system_prompt(doc, script) + "\nLook at images with your Read tool." if doc else ""
+        self.typed_effort = None   # set with /effort in the pane: this process only, as Claude says
         self.ids = 0             # control request ids
+        self.chosen_effort = None     # the effort chosen outside Margin (settings_effort), read at start
         self.reset()
 
     def reset(self):
@@ -92,6 +94,36 @@ class Claude(Process):
             except (OSError, ValueError, AttributeError):
                 pass
         return False
+
+    def settings_effort(self):
+        """The effort the person chose outside Margin: --effort in the
+        agent's args, CLAUDE_CODE_EFFORT_LEVEL, or "effortLevel" in their
+        settings (project local, project, then user)."""
+        for i, a in enumerate(self.args):
+            if a == "--effort" and i + 1 < len(self.args):
+                return self.args[i + 1]
+            if a.startswith("--effort="):
+                return a.split("=", 1)[1]
+        if os.environ.get("CLAUDE_CODE_EFFORT_LEVEL"):
+            return os.environ["CLAUDE_CODE_EFFORT_LEVEL"]
+        for path in (os.path.join(self.cwd, ".claude", "settings.local.json"),
+                     os.path.join(self.cwd, ".claude", "settings.json"),
+                     os.path.join(config_dir(), "settings.json")):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    level = json.load(f).get("effortLevel")
+                if isinstance(level, str) and level:
+                    return level
+            except (OSError, ValueError, AttributeError):
+                pass
+        return None
+
+    def effort(self, model):
+        """Claude doesn't report its effort (not in init, result or the
+        transcript), so: what /effort set, else what the person chose, else
+        Claude Code's default, medium for Opus and Sonnet (tested 2.1.339:
+        the API request's output_config.effort)."""
+        return self.typed_effort or self.chosen_effort or ("medium" if re.search(r"opus|sonnet", model or "") else None)
 
     def default_model(self, session):
         """The --model to pass, or None to leave it to Claude. Headless Claude
@@ -143,6 +175,7 @@ class Claude(Process):
     def start(self, session):
         """Starts or resumes SESSION. Raises OSError when claude can't run."""
         self.reset()
+        self.typed_effort, self.chosen_effort = None, self.settings_effort()
         self.spawn(self.argv(session))
 
     def tui(self, session):
@@ -400,6 +433,9 @@ class Claude(Process):
                 if self.sent[first].lstrip().startswith("/"):
                     self.sent.pop(first)
                     turns = [first]
+            said = re.match(r"Set effort level to (\w+)", str(e.get("result") or "")) if e.get("local_command") else None
+            if said:
+                self.typed_effort = said.group(1)
             reason = e.get("terminal_reason") or ""
             if not e.get("is_error") and sub == "success":
                 end = {"reason": "done"}

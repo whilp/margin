@@ -52,6 +52,8 @@ Calls the driver makes:
   cleanup(saved, session)       after a crash: end what the dead driver left
                                 running; SAVED is what its saved() returned
   label(model) -> str           a model id as people read it
+  effort(model) -> str | None   how hard it thinks (low, medium, high, ...), as people
+                                read it, or None when the backend can't tell
   mode_label(mode) -> str       a permission mode as the footer names it
   start_error(e) -> str         why start() failed, in words
   new_session() -> id | None    an id for a new conversation, if the agent takes ours
@@ -233,6 +235,9 @@ class Backend:
 
     def label(self, model):
         return model or ""
+
+    def effort(self, model):
+        return None
 
     def mode_label(self, mode):
         """A permission mode as the footer names it."""
