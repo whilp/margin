@@ -8,7 +8,7 @@ import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
   theme, settings, appHome, checking, nextCommand, pickFiles,
 } from "herdr";
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf } from "./doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows as tableRowSpans } from "./doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, addComment, queueReply, resend, setResolved, unread, markSeen } from "./protocol.js";
 
 // This mod's own name: its folder, layout, keys and data all go by it, so it
@@ -140,7 +140,7 @@ export default class Margin extends View {
     this.hoverChanged = null;   // the thread whose "Changed N passages" is under the mouse
     this.editing = false;
     this.showResolved = false;
-    this.bh = []; this.ch = {}; this.expanded = new Set(); this.more = new Set();
+    this.bh = []; this.rh = {}; this.ch = {}; this.expanded = new Set(); this.more = new Set();
     this.full = {};                // a long answer's whole height, measured even while folded
     this.cardTop = {};             // where each card sat in the last frame
     this.images = new Map();       // absolute path -> { file, w, h } copied where Herdr can draw it
@@ -585,13 +585,14 @@ export default class Margin extends View {
 
   // ------------------------------------------------------------ actions
 
-  select(block, s, cx) {
+  select(block, s, cx, cell = block) {
     if (!s?.range) return;
-    // A drag that starts or ends inside a word takes the whole word.
-    let start = block.start + s.range.start, end = block.start + s.range.end;
+    // A drag that starts or ends inside a word takes the whole word. In a
+    // table, CELL is the cell's own text view, so the range stays in it.
+    let start = cell.start + s.range.start, end = cell.start + s.range.end;
     const w = /[\p{L}\p{N}'’_-]/u;
-    while (start > block.start && w.test(this.src[start - 1]) && w.test(this.src[start])) start--;
-    while (end < block.end && w.test(this.src[end]) && w.test(this.src[end - 1])) end++;
+    while (start > cell.start && w.test(this.src[start - 1]) && w.test(this.src[start])) start--;
+    while (end < cell.end && w.test(this.src[end]) && w.test(this.src[end - 1])) end++;
     const quote = this.src.slice(start, end);
     if (!quote.trim()) return;
     this.sel = { start, end, quote };
@@ -950,14 +951,15 @@ export default class Margin extends View {
     if (w) this.setSel(w.start, w.end);
   }
 
-  // Expand-region: word, sentence, block; minus walks back.
+  // Expand-region: word, sentence, block (in a table: word, sentence, cell,
+  // row, table); minus walks back.
   expand() {
     const b = this.blocks[this.cursor];
     if (!this.sel) { const s = sentences(b)[0]; if (s) this.setSel(s.start, s.end); return; }
     const { start, end } = this.sel, i = this.blockAt(start);
     const blk = this.blocks[i < 0 ? this.cursor : i], ss = sentences(blk);
     const bigger = (u) => u.start <= start && u.end >= end && u.end - u.start > end - start;
-    const unit = words(blk).find(bigger) ?? ss.find(bigger) ?? [{ start: ss[0]?.start ?? blk.start, end: ss.at(-1)?.end ?? blk.end }].find(bigger);
+    const unit = words(blk).find(bigger) ?? ss.find(bigger) ?? cells(blk).find(bigger) ?? tableRowSpans(blk).find(bigger) ?? [{ start: ss[0]?.start ?? blk.start, end: ss.at(-1)?.end ?? blk.end }].find(bigger);
     if (!unit) return;
     const stack = [...(this.grown ?? []), { start, end }];
     this.setSel(unit.start, unit.end, true);
@@ -1364,7 +1366,7 @@ export default class Margin extends View {
   // numbers to the right, each column as wide as its widest cell. Rows stay
   // on one line; a table wider than the measure scrolls sideways under a
   // fade, and its first column stays put so each row keeps its name.
-  tableRow(b, i, tbl, t, tinted) {
+  tableRow(b, i, tbl, t, tinted, live) {
     const zoom = Number(settings()?.zoom ?? 1) || 1;
     const n = tbl.head.length, all = [tbl.head, ...tbl.rows];
     const plain = (x) => x.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, (m, l) => l ?? "");
@@ -1385,18 +1387,9 @@ export default class Margin extends View {
     const scroll = sum(w) > avail;
     const cell = (c, r, j) => {
       // A selection or comment in a cell maps back to the file by the cell's offset.
-      let tv = TextView.markdown(`blk-${i}-${r}-${j}`, c.text || " ").selectable(true).raw_html(false)
-        .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: s.range.start + c.start, end: s.range.end + c.start } }, cx));
-      const at = b.start + c.start;
-      for (const cm of this.hints ? [] : tinted) {
-        if (cm.detached) continue;
-        const s = Math.max(cm.start, at), e = Math.min(cm.end, b.start + c.end);
-        if (e > s) tv = tv.highlight_range(s - at, e - at, cm.id === this.hover || cm.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
-      }
-      if (this.sel) {
-        const s = Math.max(this.sel.start, at), e = Math.min(this.sel.end, b.start + c.end);
-        if (e > s) tv = tv.highlight_range(s - at, e - at, tintsOf(t).pending);
-      }
+      const tv = this.paint(TextView.markdown(`blk-${i}-${r}-${j}`, c.text || " ").selectable(true).raw_html(false)
+        .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: s.range.start + c.start, end: s.range.end + c.start } }, cx)),
+        b.start + c.start, b.start + c.end, t, live, tinted);
       const left = j === 0 ? 0 : CELL_PAD;
       return div().flex_none().w(w[j]).pl(left).pr(CELL_PAD).py(r ? 5 : 4).whitespace_nowrap()
         .when(r === 0, (el) => el.text_color(t.muted).text_size(TABLE_TEXT - 1))
@@ -1404,8 +1397,10 @@ export default class Margin extends View {
     };
     const part = (from, to) => {
       const width = sum(w.slice(from, to));
-      return v_flex().w(width).flex_none().children(all.map((row, r) => h_flex().w(width).items_start()
+      // The first part's rows are measured, so a thread on a row sits beside it (rowTop).
+      return v_flex().w(width).flex_none().children(all.map((row, r) => h_flex().id(`tr-${i}-${from}-${r}`).w(width).items_start()
         .when(r === 0, (el) => el.border_b(1).border_color(t.border))
+        .when(from === 0, (el) => el.on_size_change((size, cx) => this.measure(this.rh[i] ??= [], r, size.height / zoom, cx)))
         .children(row.slice(from, to).map((c, k) => cell(c, r, from + k)))));
     };
     let body = part(0, n);
@@ -1455,33 +1450,12 @@ export default class Margin extends View {
       if (by[i] >= 0) return null;
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
-      if (b.table && !this.hints) return this.tableRow(b, i, b.table, t, tinted);
+      if (b.table && !this.hints) return this.tableRow(b, i, b.table, t, tinted, live);
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(9).line_height(LEADING)
         .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
-      let text = TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
-        .on_selection_change((s, cx) => this.select(b, s, cx));
-      // Only the threads you're reading tint their passage (open, or under
-      // the mouse): settled ones leave the text plain.
-      for (const c of this.hints ? [] : tinted) {
-        if (c.detached) continue;
-        const s = Math.max(c.start, b.start), e = Math.min(c.end, b.end);
-        if (e > s) text = text.highlight_range(s - b.start, e - b.start, c.id === this.hover || c.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
-      }
-      // What the agent changed shows only while you point at "Changed N
-      // passages": a big edit would otherwise light up the whole document.
-      for (const c of live) {
-        if (c.id !== this.hoverChanged || !c.follow) continue;
-        for (const f of c.follow) {
-          const at = nearest(this.src, f, c.start);
-          const s = Math.max(at, b.start), e = Math.min(at + f.length, b.end);
-          if (at >= 0 && e > s) text = text.highlight_range(s - b.start, e - b.start, tintsOf(t).changed);
-        }
-      }
-      if (this.sel) {
-        const s = Math.max(this.sel.start, b.start), e = Math.min(this.sel.end, b.end);
-        if (e > s) text = text.highlight_range(s - b.start, e - b.start, tintsOf(t).pending);
-      }
+      const text = this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
+        .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, live, tinted);
       const body = text;
       // A heading sits closer to the text it leads than to the text above it.
       return div().id(`bw-${i}`).w_full().pt(i && headingLevel(b.text) ? 32 : 9).pb(9).line_height(LEADING)
@@ -1504,7 +1478,7 @@ export default class Margin extends View {
     // The card you're working with sits exactly beside its passage; the
     // ones below it move down and the ones above it move up to make room.
     const h = (it) => (this.ch[it.key] ?? 80) + 16;
-    const pos = items.map((it) => (tops[it.block] ?? 0) + (it.dy ?? 0));
+    const pos = items.map((it) => (tops[it.block] ?? 0) + (it.dy ?? 0) + this.rowTop(it.block, it.at));
     let focus = items.findIndex((it) => it.key === "composer");
     if (focus < 0 && this.replyTo) focus = items.findIndex((it) => it.key === this.replyTo);
     if (focus < 0) focus = items.findIndex((it) => it.key === this.askingThread()?.id);
@@ -1550,13 +1524,57 @@ export default class Margin extends View {
       .child(div().absolute().top(0).left(gutterX).w(GUTTER).h(Math.max(y, bottom)).children(cards));
   }
 
+  // The tints on the source range [from, to) of one text view: threads
+  // you're reading (open, or under the mouse; settled ones leave the text
+  // plain), what a thread's edit changed while you point at "Changed N
+  // passages" (a big edit would otherwise light up the whole document),
+  // and the selection.
+  paint(text, from, to, t, live, tinted) {
+    // A range never covers source that isn't drawn (a link's "](target)"):
+    // a tint that ended there broke the view.
+    const hidden = [...this.src.slice(from, to).matchAll(/\]\([^)]*\)/g)].map((m) => [from + m.index, from + m.index + m[0].length]);
+    const lit = (s, e, color) => {
+      s = Math.max(s, from); e = Math.min(e, to);
+      for (const [hs, he] of hidden) {
+        if (he <= s || hs >= e) continue;
+        if (hs > s) text = text.highlight_range(s - from, hs - from, color);
+        s = Math.max(s, he);
+      }
+      if (e > s) text = text.highlight_range(s - from, e - from, color);
+    };
+    for (const c of this.hints ? [] : tinted) {
+      if (!c.detached) lit(c.start, c.end, c.id === this.hover || c.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
+    }
+    for (const c of live ?? []) {
+      if (c.id !== this.hoverChanged || !c.follow) continue;
+      for (const f of c.follow) { const at = nearest(this.src, f, c.start); if (at >= 0) lit(at, at + f.length, tintsOf(t).changed); }
+    }
+    if (this.sel) lit(this.sel.start, this.sel.end, tintsOf(t).pending);
+    return text;
+  }
+
+  // Where the passage at source offset AT sits below its block's top: in a
+  // table, the top of its row (rows are measured in tableRow), else 0.
+  rowTop(block, at) {
+    const b = this.blocks[block], hs = this.rh[block];
+    if (!b?.table || !hs) return 0;
+    const all = [b.table.head, ...b.table.rows];
+    let y = 10;               // the table's own top padding (tableRow)
+    for (let r = 0; r < all.length; r++) {
+      const last = all[r].filter((c) => c.end > c.start).at(-1);
+      if (last && at <= b.start + last.end) return y;
+      y += hs[r] ?? 0;
+    }
+    return 10;
+  }
+
   // In the left margin of heading I, its own # marks (## for level 2),
   // ending just before the text: grey when folded, and while open only
   // under the mouse or the keyboard. Clicking them folds or opens.
   foldMark(i, t) {
     const shut = this.folds.has(this.foldInfo().keys[i]);
     const seen = shut || this.hoverHead === i || (this.kb && this.cursor === i);
-    return h_flex().id(`fold-${i}`).absolute().left(12 - 10 - 64).top(i ? 18 : 5).w(64).h(Math.max(20, (this.bh[i] ?? 40) - (i ? 23 : 10)))
+    return h_flex().id(`fold-${i}`).absolute().left(12 - 10 - 64).top(i ? 32 : 9).w(64).h(Math.max(20, (this.bh[i] ?? 40) - (i ? 41 : 18)))
       .items_center().justify_end().cursor_pointer().font_family(mono()).text_size(14).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
       .when(!seen, (el) => el.opacity(0))
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cursor = i; this.fold(i, "toggle"); cx.notify(); })

@@ -37,20 +37,41 @@ export function splitBlocks(src) {
 
 // Keyboard selection moves by sentence and grows by word, in source
 // offsets, skipping Markdown markers so a sentence starts at its first word.
+// In a table, each cell is its own run of sentences.
 export function sentences(b) {
   const out = [];
+  const add = (body, at) => {
+    const re = /[^.!?]+(?:[.!?]+["'”’)\]*_]*|$)/g;
+    for (let m; (m = re.exec(body)) && m[0];) {
+      const t = m[0], l = t.length - t.trimStart().length, r = t.length - t.trimEnd().length;
+      if (t.trim()) out.push({ start: at + m.index + l, end: at + m.index + t.length - r });
+    }
+  };
+  const tc = tableCells(b);
+  if (tc) {
+    for (const c of tc.flat()) add(b.text.slice(c.start - b.start, c.end - b.start), c.start);
+    return out;
+  }
   let off = b.start;
   for (const line of b.text.split("\n")) {
     const lead = /^\s*(?:[-*+]\s+|\d+[.)]\s+|#{1,6}\s+|>\s*|\[[ xX]\]\s+)*/.exec(line)[0].length;
-    const re = /[^.!?]+(?:[.!?]+["'”’)\]*_]*|$)/g;
-    const body = line.slice(lead);
-    for (let m; (m = re.exec(body)) && m[0];) {
-      const t = m[0], l = t.length - t.trimStart().length, r = t.length - t.trimEnd().length;
-      if (t.trim()) out.push({ start: off + lead + m.index + l, end: off + lead + m.index + t.length - r });
-    }
+    add(line.slice(lead), off + lead);
     off += line.length + 1;
   }
   return out;
+}
+
+// A table block's cells, row by row, in source offsets (upstream's tableOf
+// parses it), without the empty ones; and each row from its first cell to
+// its last. For sentences, + and the gutter.
+function tableCells(b) {
+  const t = tableOf(b.text);
+  if (!t) return null;
+  return [t.head, ...t.rows].map((r) => r.filter((c) => c.end > c.start).map((c) => ({ start: b.start + c.start, end: b.start + c.end })));
+}
+export function cells(b) { return (tableCells(b) ?? []).flat(); }
+export function rows(b) {
+  return (tableCells(b) ?? []).filter((r) => r.length).map((r) => ({ start: r[0].start, end: r.at(-1).end }));
 }
 export function words(b) {
   const out = [];

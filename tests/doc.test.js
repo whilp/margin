@@ -1,6 +1,6 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf } from "../mods/margin/doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cells, rows } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, queueReply, resend, setResolved, unread, markSeen } from "../mods/margin/protocol.js";
 
 const results = [];
@@ -60,6 +60,18 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("no pipes rows: not a table", tableOf("a\n---"), null);
   eq("a paragraph is not a table", tableOf("Just | text\nmore"), null);
   eq("no leading pipe", tableOf("a | b\n--|--\n1 | 2").rows[0].map((c) => c.text), ["1", "2"]);
+}
+
+// tables for the keyboard: each cell is its own run of sentences; cells and rows for + and the gutter
+{
+  const src = "| Date | Ship |\n|---|:--:|\n| Oct 4 | Omni ranks. It learns |\n| | a \\| b |";
+  const [b] = splitBlocks(src);
+  eq("table: sentences stay in their cell", texts(src, sentences(b)), ["Date", "Ship", "Oct 4", "Omni ranks.", "It learns", "a \\| b"]);
+  eq("table: cells skip the dash row and empty cells", texts(src, cells(b)), ["Date", "Ship", "Oct 4", "Omni ranks. It learns", "a \\| b"]);
+  eq("table: rows run first cell to last", texts(src, rows(b)), ["Date | Ship", "Oct 4 | Omni ranks. It learns", "a \\| b"]);
+  eq("table: a paragraph has no cells", cells(splitBlocks("a | b\nc | d")[0]), []);
+  const bare = "a | b\n--|--\nc | d";
+  eq("table: no outer bars", texts(bare, cells(splitBlocks(bare)[0])), ["a", "b", "c", "d"]);
 }
 
 // images
