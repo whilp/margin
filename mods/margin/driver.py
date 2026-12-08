@@ -500,6 +500,11 @@ class Driver(Pane):
         fds = []
         last_poll = 0
         signal.signal(signal.SIGWINCH, lambda *_: self.chat.forget())
+        wake, waker = os.pipe()             # a signal (a resize) ends the wait, so the redraw is at once
+        os.set_blocking(wake, False)
+        os.set_blocking(waker, False)
+        signal.set_wakeup_fd(waker, warn_on_full_buffer=False)
+        sel.register(wake, selectors.EVENT_READ, "signal")
         while not self.quit:
             if self.backend.fds() != fds:
                 for f in fds:
@@ -522,6 +527,11 @@ class Driver(Pane):
             for k, _ in ready:
                 if k.data == "in":
                     events += self.keys.feed(dec.decode(os.read(0, 65536)))
+                elif k.data == "signal":
+                    try:
+                        os.read(wake, 512)
+                    except BlockingIOError:
+                        pass
             events += self.keys.flush()
             for kind, val in events:
                 self.key(kind, val)
