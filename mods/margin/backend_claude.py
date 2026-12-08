@@ -77,6 +77,49 @@ class Claude(Process):
         except (OSError, ValueError, AttributeError):
             return None
 
+    def settings_model(self):
+        """A model the person chose outside Margin: --model in the agent's
+        args, ANTHROPIC_MODEL, or "model" in their user or project settings."""
+        if any(a == "--model" or a.startswith("--model=") for a in self.args) or os.environ.get("ANTHROPIC_MODEL"):
+            return True
+        for path in (os.path.join(config_dir(), "settings.json"),
+                     os.path.join(self.cwd, ".claude", "settings.json"),
+                     os.path.join(self.cwd, ".claude", "settings.local.json")):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    if json.load(f).get("model"):
+                        return True
+            except (OSError, ValueError, AttributeError):
+                pass
+        return False
+
+    def default_model(self, session):
+        """The --model to pass, or None to leave it to Claude. Headless Claude
+        with no model picks a small one; interactive Claude uses Opus, so
+        Margin asks for Opus too, unless the person chose a model elsewhere.
+        A resumed session keeps the model it last used (/model changes it)."""
+        if self.settings_model():
+            return None
+        path = self.transcript(session)
+        if path:
+            last = None
+            try:
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    for line in f:
+                        if '"model"' not in line:
+                            continue
+                        try:
+                            m = (json.loads(line).get("message") or {}).get("model")
+                        except (ValueError, AttributeError):
+                            continue
+                        if isinstance(m, str) and m != "<synthetic>":
+                            last = m
+            except OSError:
+                pass
+            if last:
+                return last
+        return "opus"
+
     @classmethod
     def known(cls, session):
         return bool(cls.transcript(session))
@@ -93,7 +136,9 @@ class Claude(Process):
                                                 "--verbose", "--permission-prompt-tool", "stdio", "--replay-user-messages",
                                                 "--include-partial-messages"]
         prompt = ["--append-system-prompt", self.prompt] if self.prompt else []
-        return base + resume + mode + prompt + tools + self.args
+        model = self.default_model(session)
+        model = ["--model", model] if model else []
+        return base + resume + mode + model + prompt + tools + self.args
 
     def start(self, session):
         """Starts or resumes SESSION. Raises OSError when claude can't run."""

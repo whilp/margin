@@ -143,7 +143,7 @@ class Backend:
     name = "Agent"             # what people call it
     program = None             # the command it runs, for "isn't installed" messages
     modes = ()                 # permission modes /mode offers
-    quiet_modes = ()           # modes the pane's footer doesn't mention
+    quiet_modes = ()           # modes that ask first: the footer names them plainly, not in the warning colour
     tui_exit = "Exit it"       # how to leave its own screen (tui), said before it opens
     commands = ""              # for /help: the agent's own /commands that work here
     slash = ()                 # its /command names for tab completion, until ready lists them

@@ -120,6 +120,33 @@ class ClaudeStream(unittest.TestCase):
         self.assertIn("Bash(python3 /m/margin.py:*)", argv)
         self.assertEqual(argv[-2:], ["--model", "haiku"])
         self.assertNotIn("-p", c.tui("s"))
+        self.assertEqual(argv.count("--model"), 1)          # theirs, not Margin's opus too
+
+    def test_model_defaults_to_opus_unless_chosen(self):
+        conf, cwd = tempfile.mkdtemp(), tempfile.mkdtemp()
+        env = {k: v for k, v in os.environ.items() if k != "ANTHROPIC_MODEL"}
+        env["CLAUDE_CONFIG_DIR"] = conf
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
+            model = lambda c, s="s": (lambda a: a[a.index("--model") + 1] if "--model" in a else None)(c.argv(s))
+            self.assertEqual(model(Claude(cwd)), "opus")                        # what interactive Claude uses
+            self.assertEqual(model(Claude(cwd, args=["--model=sonnet"])), None)  # agent args: Claude reads it there
+            with unittest.mock.patch.dict(os.environ, {"ANTHROPIC_MODEL": "sonnet"}):
+                self.assertEqual(model(Claude(cwd)), None)
+            os.makedirs(os.path.join(cwd, ".claude"))
+            with open(os.path.join(cwd, ".claude", "settings.local.json"), "w") as f:
+                json.dump({"model": "sonnet"}, f)
+            self.assertEqual(model(Claude(cwd)), None)                          # the project's settings
+            os.remove(os.path.join(cwd, ".claude", "settings.local.json"))
+            with open(os.path.join(conf, "settings.json"), "w") as f:
+                json.dump({"model": "haiku"}, f)
+            self.assertEqual(model(Claude(cwd)), None)                          # the person's settings
+            os.remove(os.path.join(conf, "settings.json"))
+            os.makedirs(os.path.join(conf, "projects", "p"))
+            with open(os.path.join(conf, "projects", "p", "s1.jsonl"), "w") as f:   # /model sonnet earlier
+                f.write(json.dumps({"type": "assistant", "message": {"model": "claude-opus-5-5"}}) + "\n")
+                f.write(json.dumps({"type": "assistant", "message": {"model": "claude-sonnet-5-5"}}) + "\n")
+                f.write(json.dumps({"type": "assistant", "message": {"model": "<synthetic>"}}) + "\n")
+            self.assertEqual(model(Claude(cwd), "s1"), "claude-sonnet-5-5")     # a resumed session keeps its model
 
 
 class ClaudeTurns(unittest.TestCase):

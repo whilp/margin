@@ -124,9 +124,18 @@ for edits and commands), `acceptEdits` (edits without asking), `auto`
    Claude ignores a project's `.claude/settings.json` mode in an untrusted
    folder.)
 
-`/mode` alone shows the current mode; the pane's footer shows it when it
-isn't `manual`. "Always" on a card adds Claude's own suggested rule for the
+`/mode` alone shows the current mode; the pane's footer always names it
+(`manual` plainly, the others in the warning colour). "Always" on a card adds Claude's own suggested rule for the
 session (for an edit, usually `acceptEdits`).
+
+### Model
+
+Headless `claude -p` with no model set uses a small model, while
+interactive Claude uses Opus. So Margin passes `--model opus`, unless you
+chose a model elsewhere: `--model` in the tab's agent args, `ANTHROPIC_MODEL`,
+or `"model"` in `~/.claude/settings.json` or the project's
+`.claude/settings.json` / `settings.local.json`. A resumed conversation keeps
+the model it last used, so a `/model` switch stays. The footer shows the model.
 
 ## How it fits together
 

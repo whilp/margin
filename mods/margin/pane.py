@@ -424,7 +424,9 @@ class Pane:
         t, p = self.turn, self.perm_focus()
         if t and not p:
             spin = SPIN[int(time.time() * 6) % len(SPIN)]
-            what = t["activity"] or (f"Answering “{t['about']}”" if t.get("about") else "Working")
+            # The chat's live thinking line already says "Thinking…": don't say it twice.
+            act = None if t["activity"] == "Thinking" and self.chat.thought is not None else t["activity"]
+            what = act or (f"Answering “{t['about']}”" if t.get("about") else "Working")
             bits = [elapsed(time.time() - t["started"])]
             if t["out"] >= 20:
                 bits.append(f"↓ {t['out'] / 1000:.1f}k tokens" if t["out"] >= 1000 else f"↓ {t['out']} tokens")
@@ -511,8 +513,9 @@ class Pane:
             right.append((WARN if pct >= 80 else "") + f"{pct}% context" + (GREY if pct >= 80 else ""))
         if (self.cost or 0) >= 0.01:
             right.append(f"${self.cost:.2f}")
-        if self.mode and self.mode not in self.backend.quiet_modes:
-            right.append(f"{WARN}{self.mode}{GREY}")
+        if self.mode:   # always named; a mode that asks first is plain, one that doesn't stands out
+            name = "manual" if self.mode == "default" else self.mode
+            right.append(name if self.mode in self.backend.quiet_modes else f"{WARN}{name}{GREY}")
         right = " · ".join(right)
         room = w - cells(right) - 2
         if cells(left) > room:
