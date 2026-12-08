@@ -35,7 +35,12 @@ class CodexLive(unittest.TestCase):
         open(os.path.join(self.home, "config.toml"), "w").write(CONFIG.format(port=port))
         self.env = os.environ.get("CODEX_HOME")
         os.environ["CODEX_HOME"] = self.home
-        time.sleep(0.5)
+        for _ in range(100):          # until the mock listens (a fixed sleep raced it)
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=0.1).close()
+                break
+            except OSError:
+                time.sleep(0.05)
 
     def tearDown(self):
         self.mock.kill()

@@ -230,10 +230,24 @@ def image(path, cache):
     os.makedirs(cache, exist_ok=True)
     dest = os.path.join(cache, key + ext)
     if not os.path.exists(dest):
-        shutil.copyfile(path, dest + ".tmp")
-        os.replace(dest + ".tmp", dest)
+        with open(path, "rb") as f:
+            put(dest, f.read())
     size = image_size(path) or (0, 0)
     print(json.dumps({"file": key + ext, "w": size[0], "h": size[1]}))
+
+
+def put(path, data):
+    """Writes DATA to PATH whole, through a temporary file of its own: two
+    runs at once (two tabs showing one image) never share one."""
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".margin-")
+    try:
+        os.fchmod(fd, 0o644)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.unlink(tmp)
 
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
@@ -246,9 +260,7 @@ def keep(data, ext, dest, stem):
     os.makedirs(dest, exist_ok=True)
     path = os.path.join(os.path.abspath(dest), name)
     if not os.path.exists(path):
-        with open(path + ".tmp", "wb") as f:
-            f.write(data)
-        os.replace(path + ".tmp", path)
+        put(path, data)
     w, h = image_size(path) or (0, 0)
     print(json.dumps({"path": path, "w": w, "h": h}))
 
