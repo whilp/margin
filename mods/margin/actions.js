@@ -1,0 +1,325 @@
+// Margin's view, part: what the person does with threads (comment, reply, resend, resolve, drafts) and the Markdown editor.
+// Its methods join the Margin class (main.js, mixin in ui.js).
+import { EditorState } from "gpui-base";
+import { readTextFile, writeTextFile, theme } from "herdr";
+import { ownParagraph, readline, quoteOf } from "./doc.js";
+import { tintsOf, snapWords } from "./view.js";
+import { fromAgent, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, canReply, resend, setResolved } from "./protocol.js";
+import { KEYS, FOLD_KEYS } from "./keys.js";
+
+export class Actions {
+
+  select(block, s, cx) {
+    if (!s?.range) return;
+    // A drag that starts or ends inside a word takes the whole word. (A
+    // table's cells pass ranges already offset into the block.)
+    const [start, end] = snapWords(this.src, block.start + s.range.start, block.start + s.range.end, block.start, block.end);
+    const quote = this.src.slice(start, end);
+    if (!quote.trim()) return;
+    this.sel = { start, end, quote };
+    this.quoteSel = null;
+    this.cursor = this.blocks.indexOf(block);
+    this.replyTo = null;
+    this.composing = true;
+    this.draft.focus();
+    cx.notify();
+  }
+
+  // NOW: send it to the agent at once; else it waits as a draft, so you
+  // can write several and send them together (sendDrafts).
+  submitComment(cx, now = false) {
+    const { text, images } = this.boxContent("draft");
+    if ((!text && !images.length) || !this.sel) return;
+    const sel = this.sel;
+    this.sel = null; this.composing = false;
+    this.draft.set_value(""); this.attach.draft = [];
+    this.handle.focus();
+    cx.spawn(async (cx) => {
+      let id = null;
+      const ok = await this.mutate((d) => { id = addComment(d, sel, text, now ? (c) => this.message(c, text, false, images) : null, Date.now(), images); }, cx);
+      // The new thread is the one you're working with: it sits beside its
+      // passage and the others fold, so it never lands below the fold.
+      if (ok) { this.open = id; this.replyTo = null; }
+      else if (!this.sel && !this.replyTo) {   // not saved: the words come back
+        this.sel = sel; this.composing = true; this.draft.set_value(text); this.attach.draft = images; this.draft.focus();
+      }
+      cx.notify();
+    });
+    cx.notify();
+  }
+
+  // The draft message the reply box edits, or null.
+  editingAt(id) { return this.editMsg && this.editMsg.id === id && this.replyTo === id ? this.editMsg.i : null; }
+
+  // On a draft, the box adds to it or edits it, and it stays a draft; NOW
+  // (⌃⏎) sends it too. On any other thread the reply goes at once.
+  submitReply(cx, now = false) {
+    const { text, images } = this.boxContent("reply"), id = this.replyTo;
+    if ((!text && !images.length) || !id) return;
+    const at = this.editingAt(id), draft = this.data.comments.find((x) => x.id === id)?.status === "draft";
+    this.replyTo = null; this.editMsg = null;
+    this.reply.set_value(""); this.attach.reply = [];
+    this.handle.focus();
+    if (draft) {
+      cx.spawn(async (cx) => {
+        let kept = false;
+        const ok = await this.mutate((d) => {
+          kept = at !== null ? editDraft(d, id, at, text, images) : addToDraft(d, id, text, Date.now(), images);
+          if (kept && now) sendDrafts(d, (c, a) => this.message(c, a.text, false, a.images), [id]);
+          return kept;
+        }, cx);
+        if (!(ok && kept) && this.data.comments.some((x) => x.id === id)) {
+          this.replyTo = id; this.editMsg = at !== null ? { id, i: at } : null; this.reply.set_value(text); this.attach.reply = images;
+        }
+        cx.notify();
+      });
+      return;
+    }
+    cx.spawn(async (cx) => {
+      let kept = false;
+      // A retry runs this again on fresh data. The thread may have changed
+      // since the box opened (the agent took it, it was resolved): then
+      // queueReply refuses, and the words come back.
+      const ok = await this.mutate((d) => { kept = queueReply(d, id, text, (c) => this.message(c, text, true, images), Date.now(), images); return kept; }, cx);
+      if (!(ok && kept) && this.data.comments.some((x) => x.id === id)) {
+        this.replyTo = id; this.reply.set_value(text); this.attach.reply = images;   // give the words back
+      }
+      cx.notify();
+    });
+  }
+
+  // Puts an interrupted or failed message back in the queue.
+  resend(id, cx) {
+    cx.spawn(async (cx) => { await this.mutate((d) => resend(d, id), cx); cx.notify(); });
+  }
+
+  startReply(id) {
+    const c = this.data.comments.find((x) => x.id === id);
+    if (!canReply(c)) return;
+    // Words selected in this thread open the reply quoted, the caret after the quote.
+    const quote = this.quoteSel?.id === id ? quoteOf(this.quoteSel.text) : "";
+    this.quoteSel = null;
+    this.open = id; this.replyTo = id; this.editMsg = null; this.sel = null; this.composing = false;
+    this.reply.set_value(quote); this.attach.reply = [];
+    this.reply.set_selected_range({ start: quote.length, end: quote.length });
+    this.reply.focus();
+  }
+
+  // Words selected in a thread while its reply box is open go in where the
+  // caret is, as a quote of their own.
+  insertQuote() {
+    const q = this.quoteSel; if (!q || q.id !== this.replyTo) return;
+    this.quoteSel = null;
+    const v = this.reply.value(), r = this.reply.selected_range();
+    this.reply.replace(ownParagraph(v, r.start, r.end, quoteOf(q.text).trimEnd()) + (v.slice(r.end) ? "" : "\n\n"));
+    this.reply.focus();
+  }
+
+  // A settled selection in a thread's message (KEY names the view, MD is
+  // its Markdown): kept so Reply or r quotes it; cleared when that view's
+  // selection goes.
+  quoteSelect(c, key, md, s, cx) {
+    let text = s?.text?.trim();
+    // A drag that starts or ends inside a word takes the whole word, as in the document.
+    if (text && s.range) {
+      // The drag's text is trimmed; the word snap adds only what lies beyond its ends.
+      const [a, b] = snapWords(md, s.range.start, s.range.end);
+      text = md.slice(a, s.range.start) + text + md.slice(s.range.end, b);
+    }
+    if (text && !["resolved", "queued", "sent"].includes(c.status)) this.quoteSel = { id: c.id, key, text };
+    else if (this.quoteSel?.key === key) this.quoteSel = null;
+    else return;
+    cx.notify();
+  }
+
+  // Edits your last message on a draft, in the reply box.
+  startEdit(id) {
+    const c = this.data.comments.find((x) => x.id === id);
+    if (c?.status !== "draft") return;
+    const i = c.thread.findLastIndex((m) => !fromAgent(m));
+    if (i < 0) return;
+    this.open = id; this.replyTo = id; this.editMsg = { id, i }; this.sel = null; this.composing = false;
+    this.reply.set_value(c.thread[i].text ?? ""); this.attach.reply = [...(c.thread[i].images ?? [])];
+    this.reply.focus();
+  }
+
+  // Drafts go to the agent: one (ID) or all, oldest first. All of them go
+  // as one turn (a batch); the agent answers each in its own thread.
+  sendDrafts(cx, id = null) {
+    cx.spawn(async (cx) => {
+      await this.mutate((d) => { sendDrafts(d, (c, a) => this.message(c, a.text, false, a.images), id ? [id] : null); }, cx);
+      cx.notify();
+    });
+  }
+
+  discard(id, cx) {
+    cx.spawn(async (cx) => {
+      if (await this.mutate((d) => { dropDraft(d, id); }, cx) && this.open === id) this.open = null;
+      cx.notify();
+    });
+  }
+
+  resolve(id, resolved, cx) {
+    // Resolving the thread the agent is answering stops it too: its card is
+    // gone. Decided on the file as written, so a comment the driver just
+    // took is stopped too; the driver ignores a stop for a turn that ended.
+    cx.spawn(async (cx) => {
+      let stop = null;
+      if (await this.mutate((d) => { stop = setResolved(d, id, resolved); }, cx) && stop) this.tell({ type: "interrupt", turn: stop });
+      cx.notify();
+    });
+  }
+
+  cancel(cx) {
+    if (this.hints) { this.hints = null; cx.notify(); return true; }
+    if (this.finding) { this.endFind(false, cx); return true; }
+    if (this.help) { this.help = false; cx.notify(); return true; }
+    if (this.otherFor) { this.otherFor = null; this.other.set_value(""); this.handle.focus(); cx.notify(); return true; }
+    if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.draft.set_value(""); this.reply.set_value(""); this.attach = { draft: [], reply: [] }; this.handle.focus(); cx.notify(); return true; }
+    return false;
+  }
+
+
+  edit(on, cx) {
+    if (on === this.editing || this.src === null) return;
+    if (on) {
+      const t = theme();
+      this.editor = EditorState.new({ language: "markdown", value: this.src, line_numbers: false, folding: false, soft_wrap: true,
+        syntax: { ...tintsOf(t).syntax, comment: t.dim } });
+      this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.base; this.editedAt = Date.now(); cx.notify(); });
+      this.editor.on("paste_other", (_e, cx) => this.pasteIntoDoc(["paste"], cx));
+      this.base = this.src;   // what the editor started from: saves expect the file to still say this
+      this.editing = true;
+      // The caret starts where you were reading: the selection, else the block.
+      const at = this.sel?.start ?? this.blocks[this.cursor]?.start ?? 0;
+      this.editor.set_selected_range({ start: at, end: at });
+      this.sel = null; this.replyTo = null;
+      this.editor.focus();
+    } else {
+      this.save(cx, () => { this.editor?.release(); this.editor = null; this.editing = false; this.handle.focus(); });
+    }
+    cx.notify();
+  }
+
+  save(cx, then) {
+    if (!this.editor) { then?.(); return; }
+    const text = this.editor.value(), was = this.base;
+    if (text === was) { this.dirty = false; then?.(); cx.notify(); return; }
+    if (this.saving) { cx.timer.after(150, (cx) => this.save(cx, then)); return; }
+    this.saving = true;
+    cx.spawn(async (cx) => {
+      try {
+        await writeTextFile(this.file, text, was);
+        this.base = text;
+        this.dirty = this.editor ? this.editor.value() !== text : false;
+        this.setSource(text, cx);
+        this.banner = null;
+        then?.();
+      } catch {
+        this.conflict = true;
+        this.banner = "The file changed on disk while you were editing.";
+      }
+      this.saving = false;
+      cx.notify();
+    });
+  }
+
+  discardEdits(cx) {
+    cx.spawn(async (cx) => {
+      const src = await readTextFile(this.file);
+      this.dirty = false; this.banner = null; this.conflict = false;
+      this.src = null; this.setSource(src, cx);
+      this.base = this.src; this.editor?.set_value(this.src ?? ""); this.editor?.focus();
+      cx.notify();
+    });
+  }
+
+  command(c, cx) {
+    // An older keys.json binds ctrl-e to edit; in text, ctrl-e is the line's end.
+    if (c === "edit" && this.readlineKey("ctrl-e")) cx.notify();
+    else if (c === "edit") this.edit(!this.editing, cx);
+    else if (c === "save") this.save(cx);
+    else if (c === "terminal") this.toggleTerminal(cx);
+    else if (c === "reopen") this.reopen(cx);
+  }
+
+  // A field (comment, reply, find) has the keys. Its focus event can come a
+  // tick or more after we focus it, and keys typed before then must not run
+  // document commands (e opened the editor and the comment went into the file).
+  fieldOpen() { return Boolean(this.typing.size || this.composing || this.replyTo || this.finding || this.otherFor); }
+
+  key(e, cx) {
+    const k = e.keystroke;
+    if (this.hints) { this.hintKey(k, cx); return cx.stop_propagation(); }
+    if (k === "escape" && this.zPending) { this.zPending = false; cx.stop_propagation(); return cx.notify(); }
+    if (k === "escape") { if (this.cancel(cx)) return cx.stop_propagation(); if (this.editing) { this.edit(false, cx); cx.stop_propagation(); } return; }
+    if (this.readlineKey(k)) { cx.stop_propagation(); return cx.notify(); }
+    this.killing = null;
+    if (k === "ctrl-e" || k === "cmd-e") { this.edit(!this.editing, cx); return cx.stop_propagation(); }
+    if (k === "ctrl-s" || k === "cmd-s") { this.save(cx); return cx.stop_propagation(); }
+    if (k === "ctrl-enter" || k === "cmd-enter") {
+      if (this.composing && this.sel) { this.submitComment(cx, true); return cx.stop_propagation(); }
+      if (!this.fieldOpen() && !this.editing && drafts(this.data).length) { this.sendDrafts(cx); return cx.stop_propagation(); }
+    }
+    if (this.editing || this.fieldOpen() || !this.blocks.length) { this.zPending = false; return; }
+    if (this.sel?.point && this.nudge(k)) { this.kb = true; cx.stop_propagation(); return cx.notify(); }
+    if (this.zPending) {
+      this.zPending = false;
+      if (FOLD_KEYS[k]) { this.kb = true; FOLD_KEYS[k](this); }
+      cx.stop_propagation(); return cx.notify();
+    }
+    const act = KEYS[k];
+    if (!act) return;
+    this.kb = true;
+    act(this, cx);
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  // Readline keys (ctrl-a, ctrl-k, ctrl-y…) in whichever text has the keys:
+  // the editor, or a comment, reply, find or answer box. Herdr's fields don't
+  // have them all, and not on every platform, so Margin does them itself.
+  // One kill ring for all of them; kills in a row add up, as in Emacs.
+  readlineKey(k, bound = false) {
+    // Which box: the one whose focus event came, else the one open (focus
+    // events can lag, or not come for a box focused by a click). Only a bound
+    // chord guesses: it comes only while a box inside Margin has the keys.
+    const name = [...this.typing].pop() ?? (!bound ? null
+      : this.finding ? "find" : this.otherFor ? "other" : this.replyTo ? "reply" : this.composing ? "draft" : null);
+    const f = this.editing && this.editor ? this.editor
+      : { draft: this.draft, reply: this.reply, find: this.find, other: this.other }[name];
+    if (!f) return false;
+    // A field takes a new caret on its next frame, so keys in quick
+    // succession (a held ctrl-n) would each start from the old one. Until the
+    // field shows a change, go on from where the last key left it.
+    let text = f.value(), r = f.selected_range();
+    const sh = this.rlShadow, same = (x, y) => x.start === y.start && x.end === y.end;
+    if (sh?.f === f && text === sh.readText && same(r, sh.readSel)) { text = sh.text; r = sh.sel; }
+    const op = readline(k, text, r.start, r.end);
+    if (!op) return false;
+    const was = this.killing; this.killing = null;
+    let next = text, at = r;
+    if (op.yank) {
+      if (!this.killed) return true;
+      f.set_selected_range(r); f.replace(this.killed);
+      next = text.slice(0, r.start) + this.killed + text.slice(r.end);
+      at = { start: r.start + this.killed.length, end: r.start + this.killed.length };
+    } else if (op.to !== undefined) {
+      at = { start: op.to, end: op.to };
+      f.set_selected_range(at);
+    } else {
+      const [a, b] = op.cut ?? op.del;
+      if (a >= b) return true;
+      if (op.cut) {
+        const piece = text.slice(a, b), back = b <= r.start && a < r.start;
+        this.killed = was ? (back ? piece + this.killed : this.killed + piece) : piece;
+        this.killing = true;
+      }
+      f.set_selected_range({ start: a, end: b });
+      f.replace("");
+      next = text.slice(0, a) + text.slice(b); at = { start: a, end: a };
+    }
+    this.rlShadow = { f, readText: f.value(), readSel: f.selected_range(), text: next, sel: at };
+    return true;
+  }
+}
