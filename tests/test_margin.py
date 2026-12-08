@@ -69,6 +69,20 @@ class Threads(unittest.TestCase):
         self.assertEqual((c["status"], c["thread"][-1]["who"], c["thread"][-1]["agent"]), ("resolved", "agent", "Codex"))
 
 
+class AgentReplies(unittest.TestCase):
+    def test_a_reply_never_takes_a_thread_out_of_the_drivers_hands(self):
+        d = tempfile.mkdtemp()
+        doc = os.path.join(d, "doc.md")
+        open(doc, "w").write("text\n")
+        json.dump({"comments": [{"id": "c1", "quote": "text", "status": "queued", "ask": {"text": "x"}, "thread": []},
+                                {"id": "c2", "quote": "text", "status": "sent", "turn": "T", "thread": []},
+                                {"id": "c3", "quote": "text", "status": "error", "thread": []}]}, open(margin.sidecar(doc), "w"))
+        for cid in ("c1", "c2", "c3"):
+            self.assertEqual(margin.main(["reply", doc, cid, "noted"]), 0)
+        got = {c["id"]: c["status"] for c in json.load(open(margin.sidecar(doc)))["comments"]}
+        self.assertEqual(got, {"c1": "queued", "c2": "sent", "c3": "answered"})
+
+
 class Images(unittest.TestCase):
     def test_png_and_svg_sizes(self):
         d = tempfile.mkdtemp()

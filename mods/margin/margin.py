@@ -209,8 +209,8 @@ def main(argv):
         def reply(data):
             c = find(data, rest[0])
             c.setdefault("thread", []).append(said(rest[1]))
-            if c.get("status") != "resolved":
-                c["status"] = "answered"
+            if c.get("status") in ("interrupted", "error"):
+                c["status"] = "answered"      # queued and sent belong to the driver; resolved stays
             return c["id"]
         print(f"replied to {update(doc, reply)}")
     elif cmd == "resolve" and len(rest) in (1, 2):
