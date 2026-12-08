@@ -556,6 +556,16 @@ class Mapping(unittest.TestCase):
         self.d.key("text", "1")
         self.assertEqual(self.be.answers, [])
 
+    def test_resume_shows_model_and_context_at_once(self):
+        self.d.on({"kind": "ready", "session": "s1", "model": "m-1"})
+        self.d.on({"kind": "usage", "context": 10, "window": 1000})      # a window seen once is remembered
+        d = Driver(self.doc, os.path.join(self.dir, "chan"), "s1", self.be, FakeScreen())
+        self.be.history = lambda s: [{"kind": "text", "text": "hi"}, {"kind": "ready", "model": "m-1"},
+                                     {"kind": "usage", "context": 500, "window": None, "cost": 0.5}]
+        d.replay()
+        self.assertEqual((d.model, d.context, d.window, d.cost), ("m-1", 500, 1000, 0.5))
+        self.assertIn("50% context", d.footer(120))
+
     def test_questions_need_answers(self):
         self.d.pump()
         self.perm("q1", tool="AskUserQuestion", title="Question(Pick)", always=False, preview=None,

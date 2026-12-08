@@ -195,6 +195,7 @@ class Claude(Process):
 
     def replay(self, path, limit=400):
         out, keep = [], (self.tools, self.busy, self.out)
+        model, ctx, cost = None, None, None
         self.tools = {}
         try:
             with open(path, encoding="utf-8", errors="replace") as f:
@@ -203,9 +204,15 @@ class Claude(Process):
                         e = json.loads(line)
                     except ValueError:
                         continue
+                    if e.get("type") == "cost-state" and isinstance(e.get("totalCostUSD"), (int, float)):
+                        cost = e["totalCostUSD"]
                     if e.get("isSidechain") or e.get("isMeta") or e.get("type") not in ("user", "assistant"):
                         continue
-                    content = (e.get("message") or {}).get("content")
+                    msg = e.get("message") if isinstance(e.get("message"), dict) else {}
+                    if e["type"] == "assistant" and msg.get("model") not in (None, "<synthetic>"):
+                        model = msg["model"]
+                        ctx = (self.usage(msg.get("usage")) or [{}])[0].get("context", ctx)
+                    content = msg.get("content")
                     if e["type"] == "user":
                         words = content if isinstance(content, str) else " ".join(
                             b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text")
@@ -222,7 +229,10 @@ class Claude(Process):
             return []
         finally:
             self.tools, self.busy, self.out = keep
-        return out[-limit:]
+        # Where the conversation stood: the model, how full its context was, and what it cost.
+        tail = ([{"kind": "ready", "model": model}] if model else []) + \
+               ([{"kind": "usage", "context": ctx, "window": self.window, "cost": cost}] if ctx or cost is not None else [])
+        return out[-limit:] + tail
 
     def parse(self, e):
         t, sub = e.get("type"), e.get("subtype")

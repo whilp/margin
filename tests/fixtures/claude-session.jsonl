@@ -19,3 +19,6 @@
 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Thanks, I'll trim that one."}]}}
 {"type": "user", "message": {"role": "user", "content": "wide text"}}
 {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "日本語のテキストも正しく折り返されます。全角文字は二つのセルを使います 🙂 絵文字も同じです 🎉。This line mixes English and 日本語 so the wrap has to count cells, not characters."}]}}
+{"type": "assistant", "message": {"role": "assistant", "model": "claude-sonnet-5-5", "content": [{"type": "text", "text": "Done."}], "usage": {"input_tokens": 10, "cache_read_input_tokens": 120000, "cache_creation_input_tokens": 2000, "output_tokens": 5}}}
+{"type": "assistant", "message": {"role": "assistant", "model": "<synthetic>", "content": [{"type": "text", "text": "local"}], "usage": {"input_tokens": 1}}}
+{"type": "cost-state", "totalCostUSD": 0.42, "modelUsage": {}}

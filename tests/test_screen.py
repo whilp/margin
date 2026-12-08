@@ -321,6 +321,9 @@ class ClaudePartial(unittest.TestCase):
         self.assertNotIn("subagent noise", [e.get("text") for e in ev])
         self.assertIn("tool_done", kinds)
         self.assertEqual(next(e for e in ev if e["kind"] == "tool" and e["name"] == "Edit")["edit"]["pairs"], [("teh", "the")])
+        # It ends with where the conversation stood, so the footer is right before the first turn.
+        self.assertEqual(ev[-2:], [{"kind": "ready", "model": "claude-sonnet-5-5"},
+                                   {"kind": "usage", "context": 122010, "window": None, "cost": 0.42}])
 
 
 if __name__ == "__main__":

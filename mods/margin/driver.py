@@ -205,7 +205,9 @@ class Driver(Pane):
     def on(self, ev):
         k, t = ev["kind"], self.turn
         if k == "ready":
-            self.model = ev.get("model") or self.model
+            if ev.get("model") and ev["model"] != self.model:
+                self.model = ev["model"]
+                self.window = self.windows().get(self.model) or self.window
             self.mode = ev.get("mode") or self.mode
             if ev.get("session") and ev["session"] != self.session:
                 self.session = ev["session"]
@@ -252,7 +254,11 @@ class Driver(Pane):
                 self.show_perm()
         elif k == "usage":
             self.context = ev.get("context", self.context)
-            self.window = ev.get("window") or self.window
+            if ev.get("cost") is not None:
+                self.cost = ev["cost"]
+            if ev.get("window") and ev["window"] != self.window:
+                self.window = ev["window"]
+                self.remember_window()
             if t and ev.get("output"):
                 t["out"] = max(t["out"], ev["output"])
         elif k == "activity":
@@ -273,6 +279,28 @@ class Driver(Pane):
             if young or ev["code"]:
                 self.error = why
                 self.note(why, MINUS)
+
+    def windows(self):
+        """Context window sizes seen before, by model, so a resumed
+        conversation shows how full it is before its first turn."""
+        try:
+            with open(os.path.join(self.channel, "windows.json"), encoding="utf-8") as f:
+                w = json.load(f)
+            return w if isinstance(w, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def remember_window(self):
+        if not self.model:
+            return
+        w = self.windows()
+        if w.get(self.model) != self.window:
+            w[self.model] = self.window
+            try:
+                with open(os.path.join(self.channel, "windows.json"), "w", encoding="utf-8") as f:
+                    json.dump(w, f)
+            except OSError:
+                pass
 
     def resolve(self, rid, said):
         done = self.asks.pop(rid, None)
@@ -471,7 +499,7 @@ class Driver(Pane):
         if not events:
             return
         for ev in events:
-            if ev["kind"] in ("user", "text", "tool", "tool_done", "notice"):
+            if ev["kind"] in ("user", "text", "tool", "tool_done", "notice", "ready", "usage"):
                 self.on(ev)
         self.chat.end_stream()
         self.chat.end_tools("No result")

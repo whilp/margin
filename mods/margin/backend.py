@@ -29,7 +29,9 @@ Calls the driver makes:
   env() -> dict                 the environment for its processes
   set_mode(mode) -> bool        change the permission mode (one of `modes`)
   known(session) -> bool        it has a record of SESSION (resume, not start)
-  history(session) -> [event]   that record as user / text / tool / tool_done events
+  history(session) -> [event]   that record as user / text / tool / tool_done events,
+                                ending with where it stood: ready {model} and
+                                usage {context, window?, cost?}, when it knows
   recall(session, turn) -> {done, text} | None
                                 after a crash: did TURN finish, and its last words
   cleanup(previous, session)    after a crash: end what the dead driver left
@@ -60,7 +62,9 @@ Events are dicts with a "kind":
   tool_done {id, ok, output}
   permission {id, tool, tool_id, title, input, always, preview?, questions?}
   permission_cancel {id}
-  usage {context?, window?, output?}  tokens in the context window, its size, output so far
+  usage {context?, window?, output?, cost?}
+                                      tokens in the context window, its size, output
+                                      so far, the conversation's cost in USD
   activity {text}, notice {text}
   exit {code, error}                  the agent stopped; comes last
 

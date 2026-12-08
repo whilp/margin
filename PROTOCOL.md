@@ -99,4 +99,6 @@ order:
 - `{type: "tui"}`: hand the pane to the agent's own screen.
 
 Other files there: `lock` (one driver per document), `mode` (the mode set
-with `/mode`), `history` (the pane's input history).
+with `/mode`), `history` (the pane's input history), `windows.json`
+(context window sizes by model, so a resumed conversation shows how full it
+is at once).
