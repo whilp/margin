@@ -39,7 +39,7 @@ import subprocess
 import time
 
 from asks import question_title, render, short, system_prompt, unrender
-from backend import Process, allowed
+from backend import Process, allowed, margin_title
 
 
 def edits(changes):
@@ -357,7 +357,7 @@ class Codex(Process):
             return [] if started else [{"kind": "text", "text": item.get("text", "")}]
         if kind == "commandExecution":
             if started:
-                return [{"kind": "tool", "id": iid, "name": "command", "title": f"Shell({short(item.get('command', ''), 60)})"}]
+                return [{"kind": "tool", "id": iid, "name": "command", "title": margin_title(item.get("command"), self.script) or f"Shell({short(item.get('command', ''), 60)})"}]
             ok = item.get("status") == "completed" and item.get("exitCode") in (0, None)
             return [{"kind": "tool_done", "id": iid, "ok": ok, "output": item.get("aggregatedOutput") or ""}]
         if kind == "fileChange":

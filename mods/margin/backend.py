@@ -107,6 +107,25 @@ def allowed(cmd, rules):
     return any(argv[:len(r)] == r for r in (shlex.split(rule) for rule in rules) if r)
 
 
+def margin_title(cmd, script):
+    """A shell command that runs margin.py, as the pane titles it:
+    `Margin(new thread on “passage”)` instead of the script's full path.
+    None for any other command."""
+    argv = None
+    for end in ("", '"', "'"):          # a command still streaming may lack its closing quote
+        try:
+            argv = shlex.split((cmd or "") + end)
+            break
+        except ValueError:
+            pass
+    if not script or not argv or len(argv) < 3 or argv[1] != script:
+        return None
+    verb, rest = argv[2], argv[4:]
+    what = {"comment": f"new thread on “{short(rest[0], 50)}”" if rest else "new thread",
+            "reply": "reply", "resolve": "resolve a thread", "list": "list threads", "show": "show a thread"}.get(verb, verb)
+    return f"Margin({what})"
+
+
 class Backend:
     app = "agent"              # OSC 7501 app=: what Herdr calls it
     name = "Agent"             # what people call it

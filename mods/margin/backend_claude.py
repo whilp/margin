@@ -21,7 +21,7 @@ import re
 import uuid
 
 from asks import question_title, render, short, system_prompt, unrender
-from backend import Process
+from backend import Process, margin_title
 
 EDIT_TOOLS = ("Edit", "MultiEdit", "Write")
 TITLE_KEYS = ("command", "file_path", "notebook_path", "pattern", "url", "query", "description", "skill", "prompt")
@@ -419,6 +419,8 @@ class Claude(Process):
         rel = lambda p: os.path.relpath(p, self.cwd) if os.path.isabs(p) and p.startswith(self.cwd + os.sep) else p
         if name == "AskUserQuestion":
             return question_title(inp.get("questions"))
+        if name == "Bash" and margin_title(inp.get("command"), self.script):
+            return margin_title(inp["command"], self.script)
         for key in TITLE_KEYS:
             if isinstance(inp.get(key), str):
                 return f"{name}({short(rel(inp[key]) if key.endswith('path') else inp[key], 70)})"

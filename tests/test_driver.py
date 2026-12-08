@@ -93,6 +93,14 @@ class ClaudeStream(unittest.TestCase):
         self.assertEqual(q({"question": "Which colour?", "options": []}), "Question(Which colour?)")
         self.assertEqual(q({"question": "A?", "header": "A"}, {"question": "B?", "header": "B"}), "Questions(A, B)")
 
+    def test_margin_commands_are_titled_by_what_they_do(self):
+        c = Claude("/work", "/work/d.md", "/m/margin.py")
+        bash = lambda cmd: c.title("Bash", {"command": cmd})
+        self.assertEqual(bash('python3 /m/margin.py comment /work/d.md "The next survey" "Still true?"'), "Margin(new thread on “The next survey”)")
+        self.assertEqual(bash('python3 /m/margin.py comment /work/d.md "The next'), "Margin(new thread on “The next”)")
+        self.assertEqual(bash("python3 /m/margin.py reply /work/d.md c1 ok"), "Margin(reply)")
+        self.assertEqual(bash("python3 /other/margin.py list d.md"), "Bash(python3 /other/margin.py list d.md)")
+
     def test_unknown_control_request_gets_an_error_not_silence(self):
         c, sent = Claude("/work", "p"), []
         c.write = lambda obj: sent.append(obj) or True
