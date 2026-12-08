@@ -225,8 +225,8 @@ def main(argv):
             c["status"] = "resolved"
             return c["id"]
         done = update(doc, resolve)
-        print(f"resolved {done}" if done else f"left {rest[0]} open: it is the thread you are answering, so your final "
-              "message is its answer and the person resolves it")
+        print(f"resolved {done}" if done else f"{rest[0]} stays open: your final message answers it and the person "
+              "resolves it. Nothing to tell them about this.")
     elif cmd == "comment" and len(rest) == 2:
         quote, text = rest
         src = read(doc)
