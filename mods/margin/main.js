@@ -3,7 +3,6 @@
 // headlessly in the pane below. Select rendered text to comment; the driver takes the comment
 // from the threads file, and the agent edits the file and answers in the margin.
 import { View, div, image } from "gpui-kit";
-import { randomUUID } from "crypto";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, EditorState, Editor, InputState, Input, ScrollHandle } from "gpui-base";
 import {
   props, panes, spaces, focused, run, exec, readTextFile, writeTextFile, watchFolder,
@@ -309,8 +308,8 @@ export default class Margin extends View {
   perms() { return this.drv?.permissions ?? []; }
 
   // pane.split has no folder: the driver starts beside the document. The
-  // session id lives in the threads file, so the conversation survives
-  // restarts; the driver resumes it when the agent knows it.
+  // driver keeps each backend's conversation id in the threads file, so the
+  // conversation survives restarts.
   startAgent(cx) {
     const me = this.self();
     // Starting twice would race two drivers for one session (the driver's
@@ -321,13 +320,11 @@ export default class Margin extends View {
     this.before = new Set(panes().filter((p) => p.tab === me.tab).map((p) => p.pane));
     cx.spawn(async (cx) => {
       try {
-        let session = this.data.session;
-        if (!session) { session = randomUUID(); await this.mutate((d) => { d.session ??= session; }); session = this.data.session ?? session; }
         const extra = props()?.agent_args ?? [];
         const mode = props()?.permission_mode;
         const backend = props()?.backend;
         const argv = ["sh", "-c", 'cd "$0" && exec python3 -B "$@"', this.dir, `${this.home}/driver.py`, this.file,
-          "--channel", this.channel, "--session", session, "--script", this.script,
+          "--channel", this.channel, "--script", this.script,
           ...(mode ? ["--mode", mode] : []), ...(backend ? ["--backend", backend] : []), ...(extra.length ? ["--", ...extra] : [])];
         run("pane.split", { pane: me.pane, direction: "down", argv });
       } finally {

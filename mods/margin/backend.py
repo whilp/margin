@@ -29,6 +29,7 @@ Calls the driver makes:
   cleanup(previous, session)    after a crash: end what the dead driver left
                                 running; PREVIOUS is its last state.json
   label(model) -> str           a model id as people read it
+  new_session() -> id | None    an id for a new conversation, if the agent takes ours
 
 A backend is made with (cwd, doc, script, mode, allow, args): the folder,
 the document, margin.py's path, the permission mode (None: the agent's
@@ -77,6 +78,7 @@ class Backend:
     modes = ()                 # permission modes /mode offers
     quiet_modes = ()           # modes the pane's footer doesn't mention
     commands = ""              # for /help: the agent's own /commands that work here
+    key = None                 # the name it was loaded by (backend_<key>.py); load() sets it
 
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
         self.cwd, self.doc, self.script = cwd, doc, script
@@ -133,6 +135,11 @@ class Backend:
 
     def label(self, model):
         return model or ""
+
+    def new_session(self):
+        """An id for a new conversation, when the agent takes one from us;
+        None when it makes its own (and reports it in ready)."""
+        return None
 
 
 class Process(Backend):
@@ -220,5 +227,7 @@ def load(name, **kw):
         raise LookupError(f"no backend {name!r}") from None
     for v in vars(mod).values():
         if isinstance(v, type) and issubclass(v, Backend) and v.__module__ == mod.__name__:
-            return v(**kw)
+            agent = v(**kw)
+            agent.key = name
+            return agent
     raise LookupError(f"backend_{name}.py has no Backend")

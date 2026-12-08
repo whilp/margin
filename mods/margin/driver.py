@@ -2,7 +2,7 @@
 """Margin's driver: runs in the terminal pane below the document and drives
 a coding agent headlessly for it.
 
-  driver.py DOC --channel DIR --session ID [--script MARGIN_PY] [--mode MODE]
+  driver.py DOC --channel DIR [--session ID] [--script MARGIN_PY] [--mode MODE]
             [--allow CMD]... [--backend claude] [-- AGENT ARGS]
 
 It owns one agent process for the document's conversation, shows that
@@ -86,6 +86,13 @@ class Driver(Pane):
         self.quit = False
         self.terminal = os.environ.get("HC_TERMINAL_ID")   # Herdr's id for this pane's terminal
         self.record = Threads(self.doc, backend.name, lambda text: self.note(text, MINUS))
+        self.backend_key = backend.key or backend.name.lower()
+        if not self.session:      # each backend keeps its own conversation for this document
+            self.session = self.record.session(self.backend_key)
+            if not self.session:
+                self.session = backend.new_session()
+                if self.session:
+                    self.record.keep_session(self.backend_key, self.session)
 
     def perm_focus(self):
         """The request the pane's prompt shows: the oldest one waiting."""
@@ -195,7 +202,7 @@ class Driver(Pane):
             self.mode = ev.get("mode") or self.mode
             if ev.get("session") and ev["session"] != self.session:
                 self.session = ev["session"]
-                self.record.keep_session(self.session)
+                self.record.keep_session(self.backend_key, self.session)
         elif k == "mode":
             self.mode = ev.get("mode") or self.mode
         elif k == "turn_start":
@@ -605,7 +612,7 @@ def main(argv):
     ap = argparse.ArgumentParser(prog="driver.py")
     ap.add_argument("doc")
     ap.add_argument("--channel", required=True)
-    ap.add_argument("--session", required=True)
+    ap.add_argument("--session", default=None, help="the conversation; default: the backend's from the threads file")
     ap.add_argument("--script", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "margin.py"))
     ap.add_argument("--mode", default=None, help="the agent's permission mode; /mode in the pane overrides it")
     ap.add_argument("--allow", action="append", default=[], help="a command the agent may run without asking")

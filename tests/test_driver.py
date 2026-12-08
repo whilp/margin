@@ -271,6 +271,16 @@ class Loading(unittest.TestCase):
             with self.assertRaises(LookupError):
                 backend.load(bad, cwd="/w")
 
+    def test_a_new_driver_makes_or_finds_its_backends_session(self):
+        d = tempfile.mkdtemp()
+        doc = os.path.join(d, "doc.md")
+        open(doc, "w").write("x\n")
+        json.dump({"version": 1, "session": "old-claude", "comments": []}, open(margin.sidecar(doc), "w"))
+        claude = backend.load("claude", cwd=d)
+        self.assertEqual(Driver(doc, os.path.join(d, "ch"), None, claude, FakeScreen()).session, "old-claude")
+        codex = backend.load("codex", cwd=d)
+        self.assertIsNone(Driver(doc, os.path.join(d, "ch"), None, codex, FakeScreen()).session)   # Codex makes its own
+
     def test_claude_trusts_its_own_script(self):
         c = backend.load("claude", cwd="/w", doc="/w/d.md", script="/m/margin.py")
         argv = c.argv("s")
@@ -543,7 +553,7 @@ class Mapping(unittest.TestCase):
 
     def test_new_session_id_is_kept(self):
         self.d.on({"kind": "ready", "session": "s2", "model": "m"})
-        self.assertEqual(json.load(open(self.side))["session"], "s2")
+        self.assertEqual(json.load(open(self.side))["sessions"], {"claude": "s1", "fake": "s2"})   # the old top-level one was Claude's
 
     def test_shutdown_leaves_no_state(self):
         self.d.terminal = "t9"

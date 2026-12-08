@@ -26,11 +26,16 @@ class Contract(unittest.TestCase):
         open(self.doc, "w").write(C["doc"])
         json.dump(C["threads"], open(margin.sidecar(self.doc), "w"))
         self.be = FakeBackend()
-        self.d = Driver(self.doc, os.path.join(self.dir, "chan"), C["threads"]["session"], self.be, FakeScreen())
+        self.d = Driver(self.doc, os.path.join(self.dir, "chan"), None, self.be, FakeScreen())
         self.d.GUARD = 0
 
     def tearDown(self):
         shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_each_backend_has_its_own_session(self):
+        t = Threads(self.doc, "Fake", print)
+        self.assertEqual((t.session("claude"), t.session("codex"), t.session("fake")),
+                         (C["threads"]["sessions"]["claude"], C["threads"]["sessions"]["codex"], None))
 
     def test_the_queue(self):
         t = Threads(self.doc, "Fake", print)

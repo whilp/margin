@@ -145,7 +145,7 @@ session (for an edit, usually `acceptEdits`).
   from older threads still reads as Claude). Every writer compares before
   it replaces, the Python writers (the driver and `margin.py`) also take
   turns on a lock file beside it, and an unreadable file is never
-  overwritten. It also keeps the session id, so the conversation resumes
+  overwritten. It also keeps each backend's session id, so the conversation resumes
   after restarts.
 - **The channel**, `~/.config/herdr-app/data/margin/run/<doc>-<hash>/`:
   the driver writes `state.json` (what it's doing, its pane's terminal id,

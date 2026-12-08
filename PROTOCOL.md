@@ -18,8 +18,10 @@ record. Every writer compares before it replaces. The Python writers
 (`threads.py` through `margin.py`) also take turns on `<file>.lock`. An
 unreadable file is never overwritten.
 
-Top level: `version` (1), `session` (the agent's conversation id, so it
-resumes after restarts), `comments` (oldest first).
+Top level: `version` (1), `sessions` (each backend's conversation id, by
+backend name, so it resumes after restarts: `{"claude": "<uuid>", "codex":
+"codex:<thread>"}`; the driver writes it, and reads an older file's
+top-level `session` as Claude's), `comments` (oldest first).
 
 A comment:
 

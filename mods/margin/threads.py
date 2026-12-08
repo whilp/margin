@@ -92,5 +92,18 @@ class Threads:
                         c["error"] = error
         self.change(go)
 
-    def keep_session(self, session):
-        self.change(lambda d: d.update(session=session))
+    def session(self, key):
+        """The conversation id backend KEY keeps for this document. Each
+        backend has its own: ids mean nothing to another agent. (The
+        top-level session of older files was Claude's.)"""
+        d = self.read() or {}
+        return (d.get("sessions") or {}).get(key) or (d.get("session") if key == "claude" else None)
+
+    def keep_session(self, key, session):
+        def go(d):
+            if (d.get("sessions") or {}).get(key) == session and "session" not in d:
+                return False
+            d.setdefault("sessions", {})[key] = session
+            if "session" in d:            # an older file's: Claude's
+                d["sessions"].setdefault("claude", d.pop("session"))
+        self.change(go)

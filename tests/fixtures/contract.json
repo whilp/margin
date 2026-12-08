@@ -6,7 +6,7 @@
                       "image": {"path": "/w/cat.png", "w": 640, "h": 480, "point": {"x": 0.25, "y": 0.5}}},
   "threads": {
     "version": 1,
-    "session": "3f1e3c2a-1111-4222-8333-444455556666",
+    "sessions": {"claude": "3f1e3c2a-1111-4222-8333-444455556666", "codex": "codex:01a256b0-70c3-73c0-be92-b046bcf30983"},
     "comments": [
       {"id": "c1", "quote": "teh mat", "start": 15, "end": 22, "status": "queued", "created": 1, "thread": [{"who": "you", "text": "fix this\n- and keep the cat", "at": 1}],
        "ask": {"kind": "comment", "doc": "doc.md", "id": "c1", "line": 1, "text": "fix this\n- and keep the cat", "quote": "teh mat"}},

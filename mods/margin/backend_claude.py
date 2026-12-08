@@ -18,6 +18,7 @@ import glob
 import json
 import os
 import re
+import uuid
 
 from asks import render, said, short, system_prompt
 from backend import Process
@@ -104,6 +105,9 @@ class Claude(Process):
     def tui(self, session):
         """The interactive program for the same conversation (the escape hatch)."""
         return self.argv(session, interactive=True)
+
+    def new_session(self):
+        return str(uuid.uuid4())        # Claude takes --session-id; it must be a UUID
 
     def label(self, model):
         """claude-opus-5-5 -> opus 5.5"""
