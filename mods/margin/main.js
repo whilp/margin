@@ -127,6 +127,7 @@ export default class Margin extends View {
     this.sel = null;               // { start, end, quote } awaiting a comment
     this.replyTo = null;           // thread id with an open reply box
     this.hover = null;
+    this.hoverChanged = null;   // the thread whose "Changed N passages" is under the mouse
     this.editing = false;
     this.showResolved = false;
     this.bh = []; this.ch = {}; this.expanded = new Set(); this.more = new Set();
@@ -1384,8 +1385,10 @@ export default class Margin extends View {
         const s = Math.max(c.start, b.start), e = Math.min(c.end, b.end);
         if (e > s) text = text.highlight_range(s - b.start, e - b.start, c.id === this.hover || c.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
       }
+      // What the agent changed shows only while you point at "Changed N
+      // passages": a big edit would otherwise light up the whole document.
       for (const c of live) {
-        if (c.id !== this.hover || !c.follow) continue;
+        if (c.id !== this.hoverChanged || !c.follow) continue;
         for (const f of c.follow) {
           const at = nearest(this.src, f, c.start);
           const s = Math.max(at, b.start), e = Math.min(at + f.length, b.end);
@@ -1628,7 +1631,10 @@ export default class Margin extends View {
         .child(fromAgent(m) ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))
       .when(Boolean(m.images?.length), (el) => el.child(div().pt(4).child(this.thumbs(`${c.id}-${i}`, m.images, t))))
       .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
-      .when(Boolean(m.edits), (el) => el.child(div().pt(3).text_size(12).text_color(t.dim).child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
+      .when(Boolean(m.edits), (el) => el.child(div().id(`chg-${c.id}-${i}`).pt(3).text_size(12).text_color(t.dim)
+        .when(Boolean(c.follow), (d) => d.cursor_pointer().hover((s) => s.text_color(t.foreground))
+          .on_hover((h, cx) => { const next = h ? c.id : this.hoverChanged === c.id ? null : this.hoverChanged; if (next !== this.hoverChanged) { this.hoverChanged = next; cx.notify(); } }))
+        .child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
     return v_flex().id(`card-${c.id}`).py(3)
       .when(c.status === "resolved", (el) => el.opacity(0.6))
       .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
