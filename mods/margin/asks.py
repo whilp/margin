@@ -36,7 +36,8 @@ def system_prompt(doc, script):
         "A comment or reply may end with lines like [attached image: <path> (<w>×<h>)]: pictures the person pasted with it. "
         "Look at each one.",
         "A reply in a thread reaches you as: [margin <doc> <id> · line <n>] reply: <their reply>. A comment may run over several lines.",
-        "Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document.",
+        "Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document. "
+        "Change it with your Edit tool, never sed or another shell command: Margin follows Edit to show each thread what changed.",
         "Several comments may come in one message, after a line [margin batch · <n> comments]: the person wrote them together. "
         "Read them all before you change anything, so your edits agree. Answer each one in its own thread with "
         f"{run} reply {d} <id> \"your answer\" (one to three sentences), then end with a one-line summary.",
