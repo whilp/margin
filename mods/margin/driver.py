@@ -622,7 +622,10 @@ def echo(ask, passage=None):
         quote = os.path.basename(img.get("path", "")) or "the image"
         if img.get("point"):
             quote += f", at {round(img['point']['x'] * 100)}% across, {round(img['point']['y'] * 100)}% down"
-    return ask.get("text", ""), head, passage if reply else quote
+    text, n = ask.get("text", ""), len(ask.get("images") or [])
+    if n:
+        text += f"{' ' if text else ''}[{n} image{'s' if n > 1 else ''}]"
+    return text, head, passage if reply else quote
 
 
 class Stop(Exception):

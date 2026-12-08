@@ -33,6 +33,8 @@ def system_prompt(doc, script):
         '[margin <doc> <id> · line <n>] on "<selected passage>": <their comment>',
         "or, for a comment on an image or a point in it: [margin <doc> <id> · line <n>] on image <path> (<w>×<h>) at <x>% from the left, "
         "<y>% from the top: <their comment>. Look at the image itself.",
+        "A comment or reply may end with lines like [attached image: <path> (<w>×<h>)]: pictures the person pasted with it. "
+        "Look at each one.",
         "A reply in a thread reaches you as: [margin <doc> <id> · line <n>] reply: <their reply>. A comment may run over several lines.",
         "Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document.",
         "Messages without that header come from the person typing to you directly.",
@@ -52,6 +54,7 @@ def render(ask):
     the passage are escaped, so unrender() reads it back exactly."""
     at = f"[margin {ask.get('doc', '')} {ask.get('id', '')} · line {ask.get('line', 1)}]"
     text = str(ask.get("text", "")).strip()
+    text += attached(ask.get("images"))
     if ask.get("kind") == "reply":
         return f"{at} reply: {text}"
     img = ask.get("image")
@@ -62,6 +65,27 @@ def render(ask):
         return f"{at} on image {img.get('path', '')}{size}{where}: {text}"
     quote = short(ask.get("quote", ""), 400).replace("\\", "\\\\").replace('"', '\\"')
     return f'{at} on "{quote}": {text}'
+
+
+def attached(images):
+    """The pictures the person attached, one line each, after their words."""
+    out = ""
+    for im in images or []:
+        size = f" ({im['w']}×{im['h']})" if im.get("w") else ""
+        out += f"\n[attached image: {im.get('path', '')}{size}]"
+    return out
+
+
+ATTACHED = re.compile(r"\n\[attached image: (.+?)(?: \(\d+×\d+\))?\]$")
+
+
+def detach(text):
+    """Text and the attached image paths render() put after it."""
+    images = []
+    while (m := ATTACHED.search(text)):
+        images.insert(0, m.group(1))
+        text = text[:m.start()]
+    return text, images
 
 
 # The document's name and an image's path may hold spaces.
@@ -76,5 +100,9 @@ def unrender(text):
     if m:
         cid, quote, reply, img, body = m.groups()
         quote = quote and re.sub(r"\\(.)", r"\1", quote)
-        return {"kind": "user", "text": body, "head": "reply" if reply else "comment", "comment": cid, "quote": quote or img}
+        body, images = detach(body)
+        out = {"kind": "user", "text": body, "head": "reply" if reply else "comment", "comment": cid, "quote": quote or img}
+        if images:
+            out["images"] = images
+        return out
     return {"kind": "user", "text": text}

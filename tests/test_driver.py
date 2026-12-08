@@ -18,7 +18,7 @@ import margin  # noqa: E402
 import screen  # noqa: E402
 import backend  # noqa: E402
 from backend_claude import Claude  # noqa: E402
-from driver import Driver  # noqa: E402
+from driver import Driver, echo  # noqa: E402
 
 FIXTURE = os.path.join(HERE, "fixtures", "claude-stream.jsonl")
 
@@ -346,6 +346,17 @@ class Loading(unittest.TestCase):
                 backend.load(bad, cwd="/w")
 
 
+
+    def test_attached_images_are_worded_and_read_back(self):
+        from asks import render, unrender
+        a = {"kind": "comment", "doc": "d.md", "id": "c8", "line": 1, "text": "like this", "quote": "x",
+             "images": [{"path": "/a b/one.png", "w": 3, "h": 4}, {"path": "/two.png"}]}
+        self.assertEqual(render(a), '[margin d.md c8 · line 1] on "x": like this\n[attached image: /a b/one.png (3×4)]\n[attached image: /two.png]')
+        back = unrender(render(a))
+        self.assertEqual((back["text"], back["images"]), ("like this", ["/a b/one.png", "/two.png"]))
+        r = dict(a, kind="reply", text="")
+        self.assertEqual(unrender(render(r))["images"], ["/a b/one.png", "/two.png"])
+        self.assertEqual(echo(a)[0], "like this [2 images]")
 
     def test_paths_with_spaces_stay_whole(self):
         from asks import render, unrender, system_prompt

@@ -96,6 +96,12 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 {
   const d = parse("");
   const ask = (c) => ({ kind: "comment", id: c.id });
+  {
+    const d2 = { comments: [] }, im = [{ path: "/i/a.png", w: 3, h: 4, extra: 1 }];
+    addComment(d2, { quote: "q", start: 0, end: 1 }, "", (c) => ({ images: c.thread[0].images }), 9, im);
+    eq("comment: pasted images ride on the message and the ask", [d2.comments[0].thread[0].images, d2.comments[0].ask.images], [[{ path: "/i/a.png", w: 3, h: 4 }], [{ path: "/i/a.png", w: 3, h: 4 }]]);
+    eq("comment: no images, no field", "images" in (addComment(d2, { quote: "q", start: 0, end: 1 }, "x", () => ({}), 9), d2.comments[1].thread[0]), false);
+  }
   const id = addComment(d, { quote: "q", start: 0, end: 1, point: { x: 0.12345, y: 0.5 } }, "why?", ask, 7);
   const c = d.comments[0];
   eq("add: next id, queued with its ask, point rounded", [id, c.status, c.ask, c.point, nextId(d)], ["c1", "queued", { kind: "comment", id: "c1" }, { x: 0.123, y: 0.5 }, "c2"]);
@@ -135,6 +141,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   const byId = Object.fromEntries(C.threads.comments.map((c) => [c.id, c]));
   eq("contract: the ask the mod writes", askOf(C.ask_input), byId.c1.ask);
   eq("contract: an image ask", askOf(C.image_ask_input), byId.c7.ask);
+  eq("contract: an ask with pasted images", askOf(C.pasted_ask_input), byId.c8.ask);
   eq("contract: the threads file parses", parse(JSON.stringify(C.threads))?.comments.length, C.threads.comments.length);
   eq("contract: authors", byId.c6.thread.map(authorOf), ["Codex", "Claude", "jdoe"]);
   eq("contract: permission previews", C.state.permissions.map((p) => previewLines(p)), [["- teh", "+ the"], []]);

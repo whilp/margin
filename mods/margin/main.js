@@ -72,6 +72,7 @@ const KEYS = {
   "alt-shift-left": (v) => v.growStart(-1), "alt-shift-right": (v) => v.growStart(1),
   "shift-v": (v) => v.selectBlock(),
   "c": (v) => v.compose(), "enter": (v) => v.compose(),
+  "cmd-v": (v, cx) => v.docPaste(cx), "ctrl-v": (v, cx) => v.docPaste(cx),
   "/": (v) => v.startFind(), "ctrl-f": (v) => v.startFind(),
   "n": (v) => v.findFrom((v.sel?.start ?? 0) + 1, 1), "shift-n": (v) => v.findFrom((v.sel?.start ?? 1) - 1, -1),
   "]": (v) => v.thread(1), "[": (v) => v.thread(-1),
@@ -96,7 +97,7 @@ const HELP = [
   ["+ -", "grow to sentence, block; back"], ["⇧← ⇧→", "end in, out by a word"],
   ["/ n N", "find, next, previous"],
   ["Discuss"],
-  ["c ⏎", "comment on the selection"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
+  ["c ⏎", "comment on the selection"], ["⌘v", "comment with the image you copied"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"],
   ["⇧r", "resend an interrupted message"], ["y a d", "allow, always allow, deny the first request"],
   ["1–9", "answer the first question"],
   ["Document"],
@@ -139,6 +140,10 @@ export default class Margin extends View {
     this.reply = TextareaState.new({ placeholder: "Reply…" });
     this.reply.set_auto_grow(1, 6);
     this.reply.on("submit", (e, cx) => { if (!e.shift) this.submitReply(cx); });
+    // Pictures pasted or dropped into a box, [{path, w, h}], sent with its words.
+    this.attach = { draft: [], reply: [] };
+    this.draft.on("paste_other", (_e, cx) => this.pasteImage("draft", cx));
+    this.reply.on("paste_other", (_e, cx) => this.pasteImage("reply", cx));
     this.other = InputState.new({ placeholder: "Your answer" });
     this.otherFor = null;          // { id, question }: the question whose own answer is being typed
     this.other.on("submit", (_e, cx) => { this.submitOther(); cx.notify(); });
@@ -540,9 +545,9 @@ export default class Margin extends View {
 
   // What the driver hands the agent: the comment as data. The backend
   // words it for its agent.
-  message(c, text, reply) {
+  message(c, text, reply, images) {
     const img = !reply && imageOf(c.quote), it = img && this.imageFor(img.src);
-    return askOf({ doc: this.name, id: c.id, line: lineOf(this.src ?? "", c.start), text, reply, quote: c.quote,
+    return askOf({ doc: this.name, id: c.id, line: lineOf(this.src ?? "", c.start), text, reply, quote: c.quote, images,
       image: img && { path: it.abs ?? img.src, w: it.w, h: it.h, point: c.point } });
   }
 
@@ -566,20 +571,20 @@ export default class Margin extends View {
   }
 
   submitComment(cx) {
-    const text = this.draft.value().trim();
-    if (!text || !this.sel) return;
+    const text = this.draft.value().trim(), images = this.attach.draft;
+    if ((!text && !images.length) || !this.sel) return;
     const sel = this.sel;
     this.sel = null; this.composing = false;
-    this.draft.set_value("");
+    this.draft.set_value(""); this.attach.draft = [];
     this.handle.focus();
     cx.spawn(async (cx) => {
       let id = null;
-      const ok = await this.mutate((d) => { id = addComment(d, sel, text, (c) => this.message(c, text, false)); }, cx);
+      const ok = await this.mutate((d) => { id = addComment(d, sel, text, (c) => this.message(c, text, false, images), Date.now(), images); }, cx);
       // The new thread is the one you're working with: it sits beside its
       // passage and the others fold, so it never lands below the fold.
       if (ok) { this.open = id; this.replyTo = null; }
       else if (!this.sel && !this.replyTo) {   // not saved: the words come back
-        this.sel = sel; this.composing = true; this.draft.set_value(text); this.draft.focus();
+        this.sel = sel; this.composing = true; this.draft.set_value(text); this.attach.draft = images; this.draft.focus();
       }
       cx.notify();
     });
@@ -587,19 +592,19 @@ export default class Margin extends View {
   }
 
   submitReply(cx) {
-    const text = this.reply.value().trim(), id = this.replyTo;
-    if (!text || !id) return;
+    const text = this.reply.value().trim(), id = this.replyTo, images = this.attach.reply;
+    if ((!text && !images.length) || !id) return;
     this.replyTo = null;
-    this.reply.set_value("");
+    this.reply.set_value(""); this.attach.reply = [];
     this.handle.focus();
     cx.spawn(async (cx) => {
       let kept = false;
       // A retry runs this again on fresh data. The thread may have changed
       // since the box opened (the agent took it, it was resolved): then
       // queueReply refuses, and the words come back.
-      const ok = await this.mutate((d) => { kept = queueReply(d, id, text, (c) => this.message(c, text, true)); return kept; }, cx);
+      const ok = await this.mutate((d) => { kept = queueReply(d, id, text, (c) => this.message(c, text, true, images), Date.now(), images); return kept; }, cx);
       if (!(ok && kept) && this.data.comments.some((x) => x.id === id)) {
-        this.replyTo = id; this.reply.set_value(text);   // give the words back
+        this.replyTo = id; this.reply.set_value(text); this.attach.reply = images;   // give the words back
       }
       cx.notify();
     });
@@ -633,7 +638,7 @@ export default class Margin extends View {
     if (this.finding) { this.endFind(false, cx); return true; }
     if (this.help) { this.help = false; cx.notify(); return true; }
     if (this.otherFor) { this.otherFor = null; this.other.set_value(""); this.handle.focus(); cx.notify(); return true; }
-    if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.draft.set_value(""); this.reply.set_value(""); this.handle.focus(); cx.notify(); return true; }
+    if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.draft.set_value(""); this.reply.set_value(""); this.attach = { draft: [], reply: [] }; this.handle.focus(); cx.notify(); return true; }
     return false;
   }
 
@@ -646,6 +651,7 @@ export default class Margin extends View {
       this.editor = EditorState.new({ language: "markdown", value: this.src, line_numbers: false, folding: false, soft_wrap: true,
         syntax: { ...tintsOf(t).syntax, comment: t.dim } });
       this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.base; this.editedAt = Date.now(); cx.notify(); });
+      this.editor.on("paste_other", (_e, cx) => this.pasteIntoDoc(["paste"], cx));
       this.base = this.src;   // what the editor started from: saves expect the file to still say this
       this.editing = true;
       // The caret starts where you were reading: the selection, else the block.
@@ -890,6 +896,72 @@ export default class Margin extends View {
     this.imagesChanged = true;
   }
 
+  // ------------------------------------------------------------ pasted images
+
+  // margin.py saves the clipboard's image (paste) or copies a dropped file
+  // (attach) into DIR, named by its content, and says where and how big.
+  async keepImage(args, dir, stem) {
+    const r = await exec("python3", [this.script, ...args, dir, stem]).catch((e) => ({ code: 1, stderr: String(e) }));
+    if (r.code === 0) { try { return JSON.parse(r.stdout); } catch { /* fall through */ } }
+    this.banner = (r.stderr || "").trim().split("\n").pop() || "Couldn’t keep that image.";
+    return null;
+  }
+
+  // Comment pictures stay out of sight beside the threads file.
+  get imageDir() { return `${this.dir}/.${this.name}.margin/images`; }
+
+  // The clipboard held something that isn't text: attach it to BOX.
+  pasteImage(box, cx) {
+    cx.spawn(async (cx) => { const im = await this.keepImage(["paste"], this.imageDir, "c"); if (im) this.attach[box].push(im); cx.notify(); });
+  }
+
+  // ⌘V on the document: an image starts a comment with it on the selection.
+  docPaste(cx) {
+    if (cx.read_from_clipboard?.() !== undefined) return;
+    this.compose();
+    this.pasteImage("draft", cx);
+  }
+
+  // Files dropped on Margin: into the doc while editing, else onto the open box
+  // (a new comment on the selection when none is open).
+  drop(paths, cx) {
+    if (this.editing) return this.pasteIntoDoc(null, cx, paths);
+    if (!this.replyTo && !this.composing) this.compose();
+    const box = this.replyTo ? "reply" : "draft";
+    cx.spawn(async (cx) => {
+      for (const p of paths) { const im = await this.keepImage(["attach", p], this.imageDir, "c"); if (im) this.attach[box].push(im); }
+      cx.notify();
+    });
+  }
+
+  // An image pasted (ARGS ["paste"]) or dropped (PATHS) in the editor goes to
+  // assets/ beside the document, and a link to it lands at the caret.
+  pasteIntoDoc(args, cx, paths) {
+    const stem = this.name.replace(/\.[^.]*$/, "").replace(/[^\w.-]+/g, "-") || "image";
+    cx.spawn(async (cx) => {
+      const links = [];
+      for (const a of args ? [args] : paths.map((p) => ["attach", p])) {
+        const im = await this.keepImage(a, `${this.dir}/assets`, stem);
+        if (im) links.push(`![](assets/${encodeURI(im.path.split("/").pop())})`);
+      }
+      if (links.length && this.editor) { this.editor.replace(links.join("\n\n")); this.editor.focus(); }
+      cx.notify();
+    });
+  }
+
+  // Small pictures in a row; REMOVE(i) adds an × to each.
+  thumbs(key, list, t, remove) {
+    return h_flex().flex_wrap().gap(6).children(list.map((im, i) => {
+      const it = this.imageFor(im.path), H = 64;
+      const w = im.w && im.h ? Math.max(24, Math.min(160, Math.round(H * im.w / im.h))) : H;
+      return div().id(`th-${key}-${i}`).relative().w(w).h(H).rounded(4).overflow_hidden().bg(t.surface)
+        .child(it.loading || it.missing ? div() : image(`data/${MOD}/img/${it.file}`).size_full())
+        .when(Boolean(remove), (el) => el.child(div().id(`thx-${key}-${i}`).absolute().top(0).right(0).px(5).rounded(4).bg(t.background)
+          .cursor_pointer().text_size(12).text_color(t.muted).hover((s) => s.text_color(t.foreground))
+          .on_click((_e, cx) => { remove(i); cx.notify(); }).child("×")));
+    }));
+  }
+
   // A point on an image is a selection of the whole image plus where, as
   // fractions of its width and height from the top left.
   pointAt(i, x, y) {
@@ -1000,7 +1072,8 @@ export default class Margin extends View {
     const root = v_flex().id("margin").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .on_size_change((size, _cx) => { const z = Number(settings()?.zoom ?? 1) || 1, h = size.height / z; if (this.self()?.zoomed) this.height = h; else this.fitNow(h); })
-      .on_mouse_down("left", (_e, _cx) => { if (!this.editing && !this.sel && !this.replyTo) this.handle.focus(); });
+      .on_mouse_down("left", (_e, _cx) => { if (!this.editing && !this.sel && !this.replyTo) this.handle.focus(); })
+      .on_drop((e, cx) => { if (this.src !== null && e.paths?.length) this.drop(e.paths, cx); });
     if (!this.file) return root.items_center().justify_center().gap(10)
       .child(div().text_size(17).text_color(t.muted).child("Margin"))
       .child(div().id("pick").px(14).py(7).rounded(7).border_1().border_color(t.input).text_size(14).cursor_pointer()
@@ -1311,6 +1384,7 @@ export default class Margin extends View {
   composer(t) {
     return v_flex().id("composer").gap(6)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .when(this.attach.draft.length > 0, (el) => el.child(this.thumbs("draft", this.attach.draft, t, (i) => this.attach.draft.splice(i, 1))))
       .child(Textarea.new(this.draft).w_full().px(8).py(6).rounded(6).bg(t.surface).text_size(14).text_color(tintsOf(t).text))
       .child(h_flex().text_size(13).child(div().flex_1())
         .child(div().id("c-send").cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
@@ -1407,6 +1481,7 @@ export default class Margin extends View {
         // Markdown draws in the theme's foreground whatever colour it is given, so at rest it fades instead.
         .when(fromAgent(m) && !active, (el) => el.opacity(0.62))
         .child(fromAgent(m) ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))
+      .when(Boolean(m.images?.length), (el) => el.child(div().pt(4).child(this.thumbs(`${c.id}-${i}`, m.images, t))))
       .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
       .when(Boolean(m.edits), (el) => el.child(div().pt(3).text_size(12).text_color(t.dim).child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
     return v_flex().id(`card-${c.id}`).py(3)
@@ -1422,6 +1497,7 @@ export default class Margin extends View {
         .child(div().flex_1().min_w(0).whitespace_normal().child(footer.text))
         .when(Boolean(footer.action), (r) => r.child(link(`act-${c.id}`, footer.action?.[0], (cx) => footer.action[1](cx), tintsOf(t).text)))))
       .when(replying, (el) => el.child(v_flex().pt(8).gap(6)
+        .when(this.attach.reply.length > 0, (r) => r.child(this.thumbs("reply", this.attach.reply, t, (i) => this.attach.reply.splice(i, 1))))
         .child(Textarea.new(this.reply).w_full().px(8).py(6).rounded(6).bg(t.surface).text_size(14).text_color(tintsOf(t).text))
         .child(h_flex().text_size(13).child(div().flex_1())
           .child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.muted)))))

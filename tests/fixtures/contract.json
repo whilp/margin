@@ -4,6 +4,8 @@
   "ask_input": {"doc": "doc.md", "id": "c1", "line": 1, "text": "fix this\n- and keep the cat", "quote": "teh mat"},
   "image_ask_input": {"doc": "doc.md", "id": "c7", "line": 3, "text": "what is here?", "quote": "![a cat](cat.png)",
                       "image": {"path": "/w/cat.png", "w": 640, "h": 480, "point": {"x": 0.25, "y": 0.5}}},
+  "pasted_ask_input": {"doc": "doc.md", "id": "c8", "line": 1, "text": "like this", "quote": "The cat", "reply": false,
+                       "images": [{"path": "/w/.doc.md.margin/images/c-1a2b3c4d.png", "w": 120, "h": 80}]},
   "threads": {
     "version": 1,
     "sessions": {"claude": "3f1e3c2a-1111-4222-8333-444455556666", "codex": "codex:01a256b0-70c3-73c0-be92-b046bcf30983"},
@@ -25,7 +27,11 @@
       {"id": "c7", "quote": "![a cat](cat.png)", "start": 25, "end": 42, "status": "queued", "created": 7, "point": {"x": 0.25, "y": 0.5},
        "thread": [{"who": "you", "text": "what is here?", "at": 7}],
        "ask": {"kind": "comment", "doc": "doc.md", "id": "c7", "line": 3, "text": "what is here?", "quote": "![a cat](cat.png)",
-               "image": {"path": "/w/cat.png", "w": 640, "h": 480, "point": {"x": 0.25, "y": 0.5}}}}
+               "image": {"path": "/w/cat.png", "w": 640, "h": 480, "point": {"x": 0.25, "y": 0.5}}}},
+      {"id": "c8", "quote": "The cat", "start": 0, "end": 7, "status": "queued", "created": 8,
+       "thread": [{"who": "you", "text": "like this", "at": 8, "images": [{"path": "/w/.doc.md.margin/images/c-1a2b3c4d.png", "w": 120, "h": 80}]}],
+       "ask": {"kind": "comment", "doc": "doc.md", "id": "c8", "line": 1, "text": "like this",
+               "images": [{"path": "/w/.doc.md.margin/images/c-1a2b3c4d.png", "w": 120, "h": 80}], "quote": "The cat"}}
     ]
   },
   "state": {

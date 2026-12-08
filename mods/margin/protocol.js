@@ -36,10 +36,19 @@ function queue(c, ask) {
   for (const k of ["turn", "asked", "sent", "error", "changed"]) delete c[k];
 }
 
+// A message from the person; IMAGES ([{path, w, h}]) are pictures they
+// pasted or dropped with it.
+const yours = (text, now, images) => {
+  const m = { who: "you", text, at: now };
+  if (images?.length) m.images = images.map(imageOf);
+  return m;
+};
+const imageOf = ({ path, w, h }) => (w ? { path, w, h } : { path });
+
 // A new thread on SEL ({quote, start, end, point?}); ASK(c) makes its ask. Returns its id.
-export function addComment(data, sel, text, ask, now = Date.now()) {
+export function addComment(data, sel, text, ask, now = Date.now(), images = []) {
   const c = { id: nextId(data), quote: sel.quote, start: sel.start, end: sel.end, created: now,
-    thread: [{ who: "you", text, at: now }] };
+    thread: [yours(text, now, images)] };
   if (sel.point) c.point = { x: Math.round(sel.point.x * 1000) / 1000, y: Math.round(sel.point.y * 1000) / 1000 };
   queue(c, ask(c));
   data.comments.push(c);
@@ -49,10 +58,10 @@ export function addComment(data, sel, text, ask, now = Date.now()) {
 // A reply, queued; false when the thread can't take one now: the agent is
 // on it (sent), it already waits (queued: this would replace that ask), or
 // it is resolved.
-export function queueReply(data, id, text, ask, now = Date.now()) {
+export function queueReply(data, id, text, ask, now = Date.now(), images = []) {
   const c = data.comments.find((x) => x.id === id);
   if (!c || ["sent", "queued", "resolved"].includes(c.status)) return false;
-  c.thread.push({ who: "you", text, at: now });
+  c.thread.push(yours(text, now, images));
   queue(c, ask(c));
   return true;
 }
@@ -107,8 +116,11 @@ export function channelOf(root, file) {
 // agent. The backend (backend_claude.py for Claude) words it. The driver
 // maps the answer by turn id, not by text.
 // Text and quote stay whole: cutting or reflowing them is wording.
-export function askOf({ doc, id, line, text, reply, quote, image }) {
+// IMAGES are the pictures the person attached ([{path, w, h}]); IMAGE is
+// the image in the document the comment is on.
+export function askOf({ doc, id, line, text, reply, quote, image, images }) {
   const a = { kind: reply ? "reply" : "comment", doc, id, line, text };
+  if (images?.length) a.images = images.map(imageOf);
   if (!reply) a.quote = quote ?? "";
   if (!reply && image) {
     a.image = { path: image.path };

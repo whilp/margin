@@ -17,6 +17,9 @@ For the mod:
 
   margin.py image   PATH CACHE_DIR      copy an image where Herdr can show it;
                                         prints {"file", "w", "h"}
+  margin.py paste   DIR STEM            save the clipboard's image as DIR/STEM-<hash>.png;
+                                        prints {"path", "w", "h"}, or exits 1 with why
+  margin.py attach  PATH DIR STEM       copy a dropped image file into DIR the same way
 """
 import contextlib
 import fcntl
@@ -215,6 +218,53 @@ def image(path, cache):
     print(json.dumps({"file": key + ext, "w": size[0], "h": size[1]}))
 
 
+IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
+
+
+def keep(data, ext, dest, stem):
+    """Write image bytes as DEST/STEM-<hash><ext>, once per content, and
+    print where they went and their size."""
+    name = f"{stem}-{hashlib.sha1(data).hexdigest()[:8]}{ext}"
+    os.makedirs(dest, exist_ok=True)
+    path = os.path.join(os.path.abspath(dest), name)
+    if not os.path.exists(path):
+        with open(path + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(path + ".tmp", path)
+    w, h = image_size(path) or (0, 0)
+    print(json.dumps({"path": path, "w": w, "h": h}))
+
+
+def clipboard_png():
+    """The clipboard's image as PNG bytes, or None. macOS through osascript
+    (no install), Wayland through wl-paste, X11 through xclip."""
+    import subprocess
+    def run(*cmd):
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        return r.stdout if r.returncode == 0 else None
+    if sys.platform == "darwin":
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "clip.png")
+            ok = run("osascript", "-e", f'set f to open for access POSIX file "{out}" with write permission',
+                     "-e", "try", "-e", "write (the clipboard as «class PNGf») to f",
+                     "-e", "on error", "-e", "close access f", "-e", "error number -1", "-e", "end try",
+                     "-e", "close access f")
+            if ok is None or not os.path.getsize(out):
+                return None
+            with open(out, "rb") as f:
+                return f.read()
+    if os.environ.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
+        types = (run("wl-paste", "--list-types") or b"").decode(errors="replace").split()
+        return run("wl-paste", "--no-newline", "--type", "image/png") if "image/png" in types else None
+    if shutil.which("xclip"):
+        types = (run("xclip", "-selection", "clipboard", "-t", "TARGETS", "-o") or b"").decode(errors="replace").split()
+        return run("xclip", "-selection", "clipboard", "-t", "image/png", "-o") if "image/png" in types else None
+    return None
+
+
 def main(argv):
     if len(argv) < 2 or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -222,6 +272,20 @@ def main(argv):
     cmd, doc, rest = argv[0], argv[1], argv[2:]
     if cmd == "image" and len(rest) == 1:
         image(doc, rest[0])
+    elif cmd == "paste" and len(rest) == 1:
+        data = clipboard_png()
+        if not data or not data.startswith(b"\x89PNG"):
+            print("The clipboard holds no image" + ("" if data is not None or sys.platform == "darwin"
+                  or shutil.which("xclip") or shutil.which("wl-paste") else " (install xclip or wl-clipboard)"), file=sys.stderr)
+            return 1
+        keep(data, ".png", doc, rest[0])
+    elif cmd == "attach" and len(rest) == 2:
+        ext = os.path.splitext(doc)[1].lower()
+        if ext not in IMAGE_EXT:
+            print(f"{os.path.basename(doc)} isn't an image", file=sys.stderr)
+            return 1
+        with open(doc, "rb") as f:
+            keep(f.read(), ".jpg" if ext == ".jpeg" else ext, rest[0], rest[1])
     elif cmd == "list":
         _, data = load(doc)
         open_ = [c for c in data["comments"] if c.get("status") != "resolved"]

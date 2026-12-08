@@ -37,7 +37,9 @@ A comment:
   backend may bring in threads people wrote elsewhere) has `name`, their
   handle. A `you` message with `picked: true` is the person's answer to
   the agent's question during that turn (the driver writes it; the
-  answer, or `•••` for a secret one). `who: "claude"` is an older name for
+  answer, or `•••` for a secret one). A `you` message may have `images`:
+  `[{path, w, h}]`, pictures the person pasted or dropped with it (absolute
+  paths, kept in `.<doc>.margin/images/` beside the document). `who: "claude"` is an older name for
   `agent`; read it, never write it.
 - `status`, one of:
   - `queued`: waiting for the driver. Has `ask`.
@@ -70,9 +72,10 @@ Who writes what:
 ## The ask
 
 The comment as data, never worded for one agent (`protocol.js` `askOf`):
-`{kind: comment | reply, doc, id, line, text, quote?, image?}`. `doc` is
+`{kind: comment | reply, doc, id, line, text, quote?, image?, images?}`. `doc` is
 the file name, `line` the passage's first line, `quote` the passage (not on
-a reply), `image` `{path, w, h, point?}`. Text and quote are whole, newlines
+a reply), `image` `{path, w, h, point?}` (the image in the document the
+comment is on), `images` `[{path, w, h}]` (pictures the person attached). Text and quote are whole, newlines
 and all; only the backend's wording shortens anything.
 
 ## The channel

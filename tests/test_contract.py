@@ -47,7 +47,7 @@ class Contract(unittest.TestCase):
             ask = c.get("ask") or c.get("asked")
             if ask:
                 self.assertTrue(asks.render(ask).startswith(f"[margin doc.md {c['id']} "))
-                self.assertEqual(echo(ask)[0], ask["text"])
+                self.assertTrue(echo(ask)[0].startswith(ask["text"]))
 
     def test_state_has_the_fields_the_mod_reads(self):
         for p in C["state"]["permissions"]:

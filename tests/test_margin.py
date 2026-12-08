@@ -122,3 +122,20 @@ class Images(unittest.TestCase):
         svg = os.path.join(d, "b.svg")
         open(svg, "w").write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"></svg>')
         self.assertEqual((tuple(margin.image_size(png)), margin.image_size(svg)), ((640, 480), (200, 100)))
+
+    def test_attach_copies_once_by_content(self):
+        import contextlib, io
+        d = tempfile.mkdtemp()
+        png = os.path.join(d, "shot.png")
+        open(png, "wb").write(b"\x89PNG\r\n\x1a\n" + b"\0\0\0\rIHDR" + (3).to_bytes(4, "big") + (4).to_bytes(4, "big"))
+        dest = os.path.join(d, "imgs")
+        outs = []
+        for _ in range(2):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(margin.main(["attach", png, dest, "c"]), 0)
+            outs.append(json.loads(buf.getvalue()))
+        self.assertEqual(outs[0], outs[1])
+        self.assertEqual((outs[0]["w"], outs[0]["h"], os.listdir(dest)), (3, 4, [os.path.basename(outs[0]["path"])]))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(margin.main(["attach", os.path.join(d, "notes.txt"), dest, "c"]), 1)
