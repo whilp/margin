@@ -86,11 +86,25 @@ import importlib
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import time
 
 from asks import short
+
+
+def allowed(cmd, rules):
+    """CMD (a shell command line) is one of RULES (command prefixes, such
+    as "python3 /path/margin.py") with plain arguments: nothing that could
+    chain, substitute or redirect another command."""
+    if re.search(r"[;&|$`()<>\n\\]", cmd or ""):
+        return False
+    try:
+        argv = shlex.split(cmd)
+    except ValueError:
+        return False
+    return any(argv[:len(r)] == r for r in (shlex.split(rule) for rule in rules) if r)
 
 
 class Backend:
@@ -198,22 +212,34 @@ class Process(Backend):
     def read(self):
         """Drains what the process wrote: each JSON line on stdout goes to
         parse(); other lines are kept for explain(). An `exit` event comes
-        last once the process has ended."""
+        last once the process has ended, after everything it wrote."""
+        out = self.drain()
+        if self.proc and self.proc.poll() is not None:
+            out += self.drain(final=True)    # what it wrote just before it went, a last unended line too
+            code = self.proc.returncode
+            self.stop()
+            out.append({"kind": "exit", "code": code, "error": self.explain("\n".join(self.stderr[-6:]))})
+        return out
+
+    def drain(self, final=False):
         out = []
-        for key, f in (("out", self.proc and self.proc.stdout), ("err", self.proc and self.proc.stderr)):
-            if not f:
+        for key in ("out", "err"):
+            f = self.proc and (self.proc.stdout if key == "out" else self.proc.stderr)
+            if not f:             # also when parse() stopped the process midway
                 continue
             while True:
                 try:
                     chunk = os.read(f.fileno(), 65536)
                 except BlockingIOError:
                     break
-                except OSError:
+                except (OSError, ValueError):    # ValueError: closed under us
                     chunk = b""
                 if not chunk:
                     break
                 self.buf[key] += chunk
             *lines, self.buf[key] = self.buf[key].split(b"\n")
+            if final:
+                lines, self.buf[key] = lines + [self.buf[key]], b""
             for line in lines:
                 text = re.sub(r"\x1b\[[0-9;]*m", "", line.decode("utf-8", "replace")).strip()
                 if not text:
@@ -226,10 +252,6 @@ class Process(Backend):
                     out.extend(self.parse(obj))
                 else:
                     self.stderr = (self.stderr + [text])[-20:]
-        if self.proc and self.proc.poll() is not None:
-            code = self.proc.returncode
-            self.proc = None
-            out.append({"kind": "exit", "code": code, "error": self.explain("\n".join(self.stderr[-6:]))})
         return out
 
     def parse(self, obj):

@@ -39,7 +39,7 @@ import subprocess
 import time
 
 from asks import question_title, render, short, system_prompt, unrender
-from backend import Process
+from backend import Process, allowed
 
 
 def edits(changes):
@@ -327,7 +327,7 @@ class Codex(Process):
         item = params.get("itemId") or str(rid)
         if method == "item/commandExecution/requestApproval":
             cmd = params.get("command") or params.get("reason") or "a command"
-            if any(cmd.strip().startswith(a) for a in self.allow):    # trusted (margin.py): never ask
+            if allowed(cmd, self.allow):    # trusted (margin.py): never ask
                 self.write({"jsonrpc": "2.0", "id": rid, "result": {"decision": "accept"}})
                 return []
             self.requests[item] = (rid, None)
