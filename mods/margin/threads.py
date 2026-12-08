@@ -107,6 +107,17 @@ class Threads:
         if self.change(go) is None:
             self.unwritten.append(go)
 
+    def picked(self, t, text):
+        """The person answered the agent's question during turn T: the
+        answer joins the thread, before the agent's own answer."""
+        def go(d):
+            for c in d["comments"]:
+                if c.get("id") == t["comment"] and c.get("turn") == t["id"] and c.get("status") == "sent":
+                    c["thread"] = c.get("thread", []) + [{"who": "you", "text": text, "at": margin.now(), "picked": True}]
+                    return True
+            return False
+        self.change(go)
+
     def session(self, key):
         """The conversation id backend KEY keeps for this document. Each
         backend has its own: ids mean nothing to another agent. (The

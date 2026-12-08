@@ -102,6 +102,8 @@ class Pane:
         shown = p is self.perm_focus()
         del self.perms[p["id"]]
         self.backend.answer(p, decision, message=message, answers=answers)
+        if p.get("questions") and answers and decision != "deny":
+            self.picked(p, answers)
         said = {"allow": "Allowed", "always": "Allowed for the rest of this session", "deny": "Denied"}[decision]
         if p.get("questions"):
             said = "Skipped" if decision == "deny" else "Answered"
@@ -117,6 +119,9 @@ class Pane:
         self.sync()
         return True
 
+
+    def picked(self, p, answers):
+        """A question was answered: the driver keeps the answer in its thread."""
 
     def perm_detail(self, ev, w):
         """What a permission request would do, as rows W cells wide."""

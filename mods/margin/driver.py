@@ -445,6 +445,12 @@ class Driver(Pane):
                 "state": st, "comment": t and t["comment"], "activity": t and t["activity"],
                 "permissions": perms, "error": self.error}
 
+    def picked(self, p, answers):
+        if self.turn and self.turn.get("comment"):
+            secret = {q["question"] for q in p["questions"] if q.get("secret")}
+            text = "; ".join("•••" if q in secret else ", ".join(a) if isinstance(a, list) else str(a) for q, a in answers.items())
+            self.record.picked(self.turn, text)
+
     def sync(self, done=False):
         """Herdr's status and state.json, when either changed."""
         s = self.state()

@@ -1370,7 +1370,11 @@ export default class Margin extends View {
       .on_click((_e, cx) => { this.expanded.add(c.id); cx.notify(); })
       .child(div().flex_none().text_size(11).text_color(fromAgent(m) ? t.accent : t.dim).child(authorOf(m)))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(m.text.replace(/[*_`#>]/g, ""), 160)));
-    const msg = (m, i) => i < c.thread.length - 2 && !this.expanded.has(c.id) ? old(m, i) : v_flex().gap(2).pt(i ? 8 : 0)
+    // Your answer to the agent's question: one quiet line in the thread.
+    const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(12)
+      .child(div().flex_none().text_size(11).text_color(t.dim).child("You picked"))
+      .child(div().flex_1().min_w(0).whitespace_normal().text_color(c.status === "resolved" ? t.muted : t.foreground).child(m.text));
+    const msg = (m, i) => m.picked ? pick(m, i) : i < c.thread.length - 2 && !this.expanded.has(c.id) ? old(m, i) : v_flex().gap(2).pt(i ? 8 : 0)
       .child(div().text_size(11).text_color(fromAgent(m) ? t.accent : t.dim).child(authorOf(m)))
       .child(div().text_size(13).line_height(1.5).text_color(c.status === "resolved" ? t.muted : t.foreground).whitespace_normal()
         .child(fromAgent(m) ? TextView.markdown(`msg-${c.id}-${i}`, m.text).selectable(true).raw_html(false) : m.text))

@@ -811,6 +811,16 @@ class Mapping(unittest.TestCase):
                   open(os.path.join(self.dir, "chan", "inbox", "1.json"), "w"))
         self.d.inbox()
         self.assertEqual(self.be.answers, [("q1", "allow", {"Which?": "A"})])
+        self.assertEqual(self.threads()["c1"]["thread"][-1], dict(self.threads()["c1"]["thread"][-1], who="you", text="A", picked=True))
+
+    def test_a_secret_pick_is_kept_masked(self):
+        self.d.pump()
+        self.perm("q1", tool="question", title="a question", always=False, preview=None,
+                  questions=[{"question": "Token?", "header": "", "multi": False, "other": True, "secret": True, "options": []}])
+        self.d.key("text", "1")
+        self.d.key("text", "hunter2")
+        self.d.key("key", "enter")
+        self.assertEqual(self.threads()["c1"]["thread"][-1]["text"], "•••")
 
     def test_a_stop_for_an_old_turn_is_ignored(self):
         self.d.pump()

@@ -35,7 +35,9 @@ A comment:
   `agent`), `text`, `at` (ms), and for the agent `agent` (its name) and
   `edits` (passages it changed). A `you` message from another person (a
   backend may bring in threads people wrote elsewhere) has `name`, their
-  handle. `who: "claude"` is an older name for
+  handle. A `you` message with `picked: true` is the person's answer to
+  the agent's question during that turn (the driver writes it; the
+  answer, or `•••` for a secret one). `who: "claude"` is an older name for
   `agent`; read it, never write it.
 - `status`, one of:
   - `queued`: waiting for the driver. Has `ask`.
