@@ -7,7 +7,7 @@ import os
 import re
 import time
 
-from screen import ACCENT, BOLD, DIM, GREY, MINUS, RESET, SPIN, WARN, Banner, cells, clip, diff, wrap
+from screen import ACCENT, BOLD, DIM, GREY, MINUS, RESET, SPIN, WARN, Banner, cells, clip, diff, elapsed, wrap
 
 HELP = """\
 Margin sends each comment here as a message and puts the answer in the margin.
@@ -29,11 +29,6 @@ When {name} asks for permission: ↑ ↓ and ⏎, or a number. tab moves between
 the request and your draft. Several requests wait in line.
 
 Other /commands go to {name}{commands}."""
-
-
-def elapsed(s):
-    s = int(s)
-    return f"{s}s" if s < 60 else f"{s // 60}m {s % 60:02d}s"
 
 
 OWN_COMMANDS = ("exit", "help", "mode", "mouse", "tui")

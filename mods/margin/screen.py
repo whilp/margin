@@ -152,6 +152,11 @@ def clip(s, width, more="…"):
 CONTROL = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b.?|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
+def elapsed(s):
+    s = int(s)
+    return f"{s}s" if s < 60 else f"{s // 60}m {s % 60:02d}s"
+
+
 def clean(x):
     """X from outside (an agent's event: strings, lists, dicts) with no
     escapes or control characters but tabs and newlines in any string, so
@@ -1050,6 +1055,17 @@ class Chat:
 
     def note(self, text, style=GREY, gap=True, lead=""):
         return self.add(Note(plain(text), style, gap, lead))
+
+    def outcome(self, text, style=GREY):
+        """How a turn ended, hung under it: └  Interrupted."""
+        return self.note(text, style, gap=False, lead=f"  {GREY}└{RESET}  ")
+
+    def worked(self, took):
+        return self.note(f"✻ Worked for {elapsed(took)}", GREY, gap=False, lead="  ")
+
+    def history_end(self):
+        """The line under a conversation read back from the agent's record."""
+        return self.note("Earlier conversation above.", GREY, lead=f"{GREY}─── {RESET}")
 
     def you(self, text, head=None, quote=None):
         return self.add(You(plain(text), head and plain(head), quote and plain(quote)))

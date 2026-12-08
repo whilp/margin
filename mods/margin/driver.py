@@ -39,9 +39,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import backend  # noqa: E402
 import margin  # noqa: E402
 from asks import short  # noqa: E402
-from pane import Pane, current_question, elapsed  # noqa: E402
+from pane import Pane, current_question  # noqa: E402
 from threads import Threads  # noqa: E402
-from screen import GREY, MINUS, RESET, Chat, Editor, Keys, clean, plain  # noqa: E402
+from screen import GREY, MINUS, Chat, Editor, Keys, clean, plain  # noqa: E402
 
 def osc(state, app, kind=None, msg=None):
     """Herdr's agent status (OSC 7501): drives the sidebar dots, sounds,
@@ -347,16 +347,15 @@ class Driver(Pane):
             self.chat.end_tools("Interrupted" if ev["reason"] == "interrupted" else "Stopped")
         if ev.get("cost") is not None:
             self.cost = ev["cost"]
-        lead = f"  {GREY}└{RESET}  "
         if ev.get("local") and ev.get("text"):
-            self.chat.note(ev["text"].strip(), "", gap=False, lead=lead)
+            self.chat.outcome(ev["text"].strip(), "")
         if ev["reason"] == "interrupted":
-            self.chat.note("Interrupted.", GREY, gap=False, lead=lead)
+            self.chat.outcome("Interrupted.")
         elif ev["reason"] == "error":
-            self.chat.note(ev.get("error") or "Something went wrong.", MINUS, gap=False, lead=lead)
+            self.chat.outcome(ev.get("error") or "Something went wrong.", MINUS)
         took = time.time() - t["started"] if t else 0
         if took > 60:
-            self.chat.note(f"✻ Worked for {elapsed(took)}", GREY, gap=False, lead="  ")
+            self.chat.worked(took)
         if mine and mine["comment"]:
             self.record.answer(mine, ev["reason"], ev.get("text") or (mine["texts"][-1] if mine["texts"] else ""), ev.get("error"))
         self.status = None   # a finished turn always reports, even done after done
@@ -533,7 +532,7 @@ class Driver(Pane):
                 self.on(ev)
         self.chat.end_stream()
         self.chat.end_tools("No result")
-        self.chat.note("Earlier conversation above.", GREY, lead=f"{GREY}─── {RESET}")
+        self.chat.history_end()
 
     # ------------------------------------------------------------ main loop
 

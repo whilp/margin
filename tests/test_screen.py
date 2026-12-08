@@ -6,7 +6,6 @@ import json
 import os
 import re
 import sys
-import time
 import unittest
 import unittest.mock
 
@@ -313,7 +312,7 @@ class Frames(unittest.TestCase):
         c = self.chat(40, 10)
         c.you("hello")
         for i in range(40):
-            t = c.tool(f"t{i}", f"Bash(echo {i})")
+            c.tool(f"t{i}", f"Bash(echo {i})")
             c.delta(f"word {i} " * (i % 7))
             if i % 3:
                 c.tool_done(f"t{i}", True, "out\n" * (i % 5))

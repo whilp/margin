@@ -1,6 +1,5 @@
 """The Codex backend against a real `codex app-server` and a scripted model
 (tests/mock_responses.py). Skipped when codex isn't installed."""
-import json
 import os
 import shutil
 import socket
