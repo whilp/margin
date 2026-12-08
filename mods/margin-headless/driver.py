@@ -35,6 +35,7 @@ text, error?, cost?, local}, exit {code, error}.
 import argparse
 import base64
 import codecs
+import fcntl
 import json
 import os
 import re
@@ -123,6 +124,15 @@ class Driver:
                 if c.get("id") == cid:
                     fn(c)
         return self.change(go)
+
+    def lock(self):
+        """One driver per document: the lock dies with its holder, even on kill -9."""
+        self.lockf = open(os.path.join(self.channel, "lock"), "a+")
+        try:
+            fcntl.flock(self.lockf, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except OSError:
+            return False
 
     def orphan(self):
         """An agent process an earlier driver left behind (it was killed
@@ -596,6 +606,10 @@ class Driver:
     # ------------------------------------------------------------ main loop
 
     def run(self):
+        if not self.lock():
+            print(f"Another Margin terminal is already driving {self.name}; this one closes.")
+            time.sleep(3)
+            return
         self.tty = raw_tty()
         self.screen.write("\x1b[?2004h")
         resumed = getattr(self.backend, "known", lambda s: False)(self.session)

@@ -291,7 +291,7 @@ class Screen:
     def size():
         try:
             s = os.get_terminal_size(sys.stdout.fileno())
-            return max(20, s.columns), max(5, s.lines)
+            return max(20, s.columns), max(1, s.lines)
         except OSError:
             return 80, 24
 
@@ -316,15 +316,17 @@ class Screen:
 
     def draw(self, area, cursor):
         """Draws AREA again, unless it is what is already there."""
-        frame = (tuple(area), cursor, self.size()[0])
+        frame = (tuple(area), cursor, *self.size())
         if frame == getattr(self, "last", None):
             return
         self.write(self.clear_area() + self.paint(area, cursor))
 
     def paint(self, area, cursor):
         """AREA: the live lines; CURSOR: (line, cell) where the caret goes."""
-        cols = self.size()[0]
-        self.last = (tuple(area), cursor, cols)
+        cols, rows = self.size()
+        self.last = (tuple(area), cursor, cols, rows)
+        if len(area) >= rows:
+            area = []        # a pane squeezed to a line or two (hidden behind a zoom): draw nothing
         if not area:
             self.drawn, self.row, self.col = [], 0, 0
             return ""

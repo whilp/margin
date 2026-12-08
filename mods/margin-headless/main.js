@@ -267,7 +267,9 @@ export default class Margin extends View {
   // restarts; the driver resumes it when the agent knows it.
   startAgent(cx) {
     const me = this.self();
-    if (!me || this.starting) return;
+    // Starting twice would race two drivers for one session (the driver's
+    // lock turns the second away, but not before it shows up).
+    if (!me || this.starting || Date.now() - (this.startedAt ?? 0) < 8000) return;
     this.starting = true;
     this.startedAt = Date.now();
     cx.spawn(async (cx) => {
