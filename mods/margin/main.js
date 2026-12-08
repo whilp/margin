@@ -1034,10 +1034,13 @@ export default class Margin extends View {
   }
 
   helpCard(t) {
-    return v_flex().absolute().bottom(18).right(20).w(330).px(16).py(12).gap(4).rounded(10).bg(t.popover).border_1().border_color(t.border).text_size(12)
+    // With the terminal open the pane is short: the list scrolls rather than run off the top.
+    const room = (this.scroll.viewport_size().height || 600) + 34 - 60;
+    return div().absolute().bottom(18).right(20).w(330).rounded(10).bg(t.popover).border_1().border_color(t.border)
+      .child(v_flex().id("help").max_h(Math.max(160, room)).overflow_y_scroll().px(16).py(12).gap(4).text_size(12)
       .children(HELP.map(([k, what], i) => what === undefined
         ? div().pt(i ? 8 : 0).text_size(11).text_color(t.dim).child(k)
-        : h_flex().gap(12).child(div().w(96).flex_none().text_color(t.foreground).font_family("JetBrains Mono").text_size(11.5).child(k)).child(div().flex_1().min_w(0).text_color(t.muted).child(what))));
+        : h_flex().gap(12).child(div().w(96).flex_none().text_color(t.foreground).font_family("JetBrains Mono").text_size(11.5).child(k)).child(div().flex_1().min_w(0).text_color(t.muted).child(what)))));
   }
 
   // One line on the agent, from Herdr's status (the same dot the sidebar
