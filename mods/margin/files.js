@@ -146,6 +146,7 @@ export class Files {
   // the driver or agent writes) if it changed in between. FN may return
   // false to change nothing. True once the change is in the file.
   async mutate(fn, cx) {
+    if (this.moving) { this.banner = "The document is being renamed; try again in a moment."; return false; }
     for (let i = 0; i < 8; i++) {
       if (i) await new Promise((r) => cx.timer.after(25 * i, r));
       // A read that fails is not a missing file (null): writing then would drop every thread.

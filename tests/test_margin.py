@@ -140,6 +140,33 @@ class AgentReplies(unittest.TestCase):
         c = json.load(open(margin.sidecar(doc)))["comments"][0]
         self.assertEqual((c["status"], c["was"]), ("resolved", "interrupted"))
 
+class Move(unittest.TestCase):
+    """margin.move renames a document with what Margin keeps beside it."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.doc = os.path.join(self.dir, "a.md")
+        open(self.doc, "w").write("A\n")
+
+    def test_no_threads_or_pictures(self):
+        new = margin.move(self.doc, "b.md")
+        self.assertEqual((new, open(new).read(), os.path.exists(self.doc)), (os.path.join(self.dir, "b.md"), "A\n", False))
+
+    def test_refuses_paths_hidden_names_and_taken_names(self):
+        for bad in ("", "x/b.md", "..", ".b.md"):
+            with self.assertRaises(margin.MarginError):
+                margin.move(self.doc, bad)
+        open(margin.sidecar(os.path.join(self.dir, "b.md")), "w").write("{}")
+        with self.assertRaises(margin.MarginError):
+            margin.move(self.doc, "b.md")               # b.md's threads are there: not ours to take
+        self.assertTrue(os.path.exists(self.doc))
+
+    def test_an_unreadable_threads_file_moves_as_it_is(self):
+        open(margin.sidecar(self.doc), "w").write("not json")
+        new = margin.move(self.doc, "b.md")
+        self.assertEqual(open(margin.sidecar(new)).read(), "not json")
+
+
 class Images(unittest.TestCase):
     def test_no_clipboard_reader_is_not_an_empty_clipboard(self):
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY")}

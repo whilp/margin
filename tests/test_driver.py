@@ -1216,5 +1216,66 @@ class Mapping(unittest.TestCase):
         with self.assertRaises(driver.Stop):
             self.d.on({"kind": "text", "text": "x"})
 
+class Rename(unittest.TestCase):
+    """A backend renames the document: the mod says it holds nothing
+    unsaved, the driver moves Margin's files and the backend's, and
+    state.json tells the mod where the document went."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.doc = os.path.join(self.dir, "Old.md")
+        open(self.doc, "w").write("# Old\n\nText.\n")
+        self.pic = os.path.join(self.dir, ".Old.md.margin", "images", "c-1.png")
+        os.makedirs(os.path.dirname(self.pic))
+        open(self.pic, "wb").close()
+        json.dump({"comments": [{"id": "c1", "quote": "Text", "status": "open", "images": [{"path": self.pic}]}]},
+                  open(os.path.join(self.dir, ".Old.md.comments.json"), "w"))
+        self.chan = os.path.join(self.dir, "chan")
+        self.be = FakeBackend()
+        self.be.moves = []
+        self.be.moved = lambda old, new: self.be.moves.append((old, new))
+        self.d = Driver(self.doc, self.chan, "s1", self.be, FakeScreen())
+
+    def tell(self, msg):
+        json.dump(msg, open(os.path.join(self.chan, "inbox", "1.json"), "w"))
+        self.d.inbox()
+
+    def test_waits_for_the_mod_then_moves(self):
+        self.d.handle({"kind": "rename", "name": "New.md"})
+        self.assertEqual(self.d.state()["rename"], "New.md")
+        self.assertFalse(self.d.want_move())             # the mod may hold unsaved edits
+        self.tell({"type": "rename_ready", "name": "Other.md"})
+        self.assertFalse(self.d.want_move())             # ready for another name: not this one
+        self.tell({"type": "rename_ready", "name": "New.md"})
+        self.d.turn = {"id": "t1"}
+        self.assertFalse(self.d.want_move())             # a turn runs
+        self.d.turn = None
+        self.assertTrue(self.d.want_move())
+        self.d.move()
+        new = os.path.join(self.dir, "New.md")
+        self.assertEqual(self.be.moves, [(self.doc, new)])
+        self.assertTrue(self.d.quit)
+        st = self.d.state()
+        self.assertEqual((st.get("moved"), st.get("rename")), (new, None))
+        self.assertEqual(open(new).read(), "# Old\n\nText.\n")
+        self.assertFalse(os.path.exists(self.doc))
+        moved = os.path.join(self.dir, ".New.md.margin", "images", "c-1.png")
+        self.assertTrue(os.path.exists(moved))
+        t = json.load(open(os.path.join(self.dir, ".New.md.comments.json")))
+        self.assertEqual(t["comments"][0]["images"][0]["path"], moved)
+
+    def test_a_name_that_is_taken_is_noted_and_dropped(self):
+        open(os.path.join(self.dir, "New.md"), "w").write("someone else's\n")
+        self.d.handle({"kind": "rename", "name": "New.md"})
+        self.tell({"type": "rename_ready", "name": "New.md"})
+        self.d.move()
+        self.assertEqual((self.d.rename, self.d.moved, self.d.quit, self.be.moves), (None, None, False, []))
+        self.assertTrue(os.path.exists(self.doc))
+
+    def test_its_own_name_is_no_rename(self):
+        self.d.handle({"kind": "rename", "name": "Old.md"})
+        self.assertNotIn("rename", self.d.state())
+
+
 if __name__ == "__main__":
     unittest.main()

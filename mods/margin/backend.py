@@ -71,6 +71,10 @@ Calls the driver makes:
   mode_label(mode) -> str       a permission mode as the footer names it
   start_error(e) -> str         why start() failed, in words
   new_session() -> id | None    an id for a new conversation, if the agent takes ours
+  moved(old, new)               the document was renamed from OLD to NEW (after a rename
+                                event; Margin's own files moved already): move what the
+                                backend keeps beside it. The driver stops the agent next,
+                                and the mod reopens NEW with a new driver (optional)
   margin_done(id, ok, output)   the result of the agent's margin event ID: OUTPUT is
                                 what margin.py would print (ok) or why it failed. A
                                 margin event replayed with the same ID is not run
@@ -150,6 +154,10 @@ Events are dicts with a "kind":
                                       ref?}; name: the person's handle; agent: who answered
                                       (default: this backend's name); ref or at makes it
                                       idempotent: the same event twice changes nothing
+  rename {name}                       the document should be called NAME (a file name in
+                                      its folder). Once nothing is unsaved or running, the
+                                      driver moves it with its threads file and pictures,
+                                      calls moved(), and the mod reopens it under NAME
   exit {code, error}                  the agent stopped; comes last
 
 The driver cleans every string in an event of escapes and control
@@ -333,6 +341,10 @@ class Backend:
 
     def margin_done(self, id, ok, output):
         """The result of the agent's margin event ID, to send back to it."""
+        pass
+
+    def moved(self, old, new):
+        """The document was renamed from OLD to NEW: nothing of ours to move."""
         pass
 
 

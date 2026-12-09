@@ -234,6 +234,7 @@ export class Agent {
       this.tuckCheck = false;
       if (me.zoomed && cl.status === "blocked") this.openTerminal();
     }
+    this.follow(cx);
     if (this.drv?.pid && Date.now() - (this.pidCheckedAt ?? 0) > 2500) this.checkDriver(cl, cx);
     if (this.ownPane && !cl && !this.drv) this.ownPane = null;   // its pane closed before the driver said anything
     if (this.editing && this.dirty && !this.saving && !this.conflict && Date.now() - this.editedAt > 700) this.save(cx);
@@ -276,6 +277,25 @@ export class Agent {
       if (tab) run("tab.move", { index: tab.index });
       run("tab.close", { id: me.tab, confirmed: true });
     });
+  }
+
+  // The backend renames the document (state.json's rename: a file name).
+  // Once nothing here is unsaved, the driver may move it; then this tab
+  // reopens on the new path (state.json's moved), so the tab, its props and
+  // the next driver all name the new file.
+  follow(cx) {
+    const want = this.drv?.rename, moved = this.drv?.moved;
+    if (moved && moved !== this.file && !this.reopening) {
+      if (!this.self()) return;          // found by the old name: before the name changes
+      this.file = moved; this.moving = false;
+      if (this.editing) { this.editor?.release(); this.editor = null; this.editing = false; }
+      this.reopen(cx);
+      return;
+    }
+    if (!want) { this.moving = false; this.renameSent = null; return; }
+    if (this.renameSent === want || (this.editing && this.dirty) || this.saving) return;
+    this.moving = true; this.renameSent = want;
+    this.tell({ type: "rename_ready", name: want });
   }
 
   // The tab goes by the document's name, not the agent's (Herdr names an

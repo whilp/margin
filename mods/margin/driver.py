@@ -89,6 +89,9 @@ class Driver(Pane):
         self.ctrl_c = 0
         self.quit = False
         self.reload = False       # the code changed while idle: run() ends and main() starts the new code
+        self.rename = None        # the file name the backend asked for, until the document moves
+        self.rename_ready = None  # the name the mod said it holds nothing unsaved for
+        self.moved = None         # the document's new path: run() ends, the mod reopens it there
         self.code = self.code_stamp()
         self.code_at, self.code_seen = time.time(), None
         self.terminal = os.environ.get("HC_TERMINAL_ID")   # Herdr's id for this pane's terminal
@@ -351,6 +354,10 @@ class Driver(Pane):
             why = self.record.sync(ev)
             if why:
                 self.note(clean(why), MINUS)
+        elif k == "rename":
+            name = ev.get("name") or None
+            if name != self.name:
+                self.rename, self.rename_ready = name, None
         elif k == "turn_end":
             self.finish(ev)
         elif k == "exit":
@@ -541,6 +548,8 @@ class Driver(Pane):
                     self.interrupt()
             elif msg.get("type") == "tui":
                 self.handoff()
+            elif msg.get("type") == "rename_ready":
+                self.rename_ready = msg.get("name")
             elif msg.get("type") == "retry":       # try the agent again now, as PROTOCOL says
                 self.failures, self.error = [], None
                 self.ensure()
@@ -555,7 +564,8 @@ class Driver(Pane):
         return {"pid": os.getpid(), "child": self.safe(self.backend.pid, None), "saved": self.safe(self.backend.saved, {}), "terminal": self.terminal, "backend": self.backend.name,
                 "model": self.model_label(), "effort": self.effort(), "context": self.context, "window": self.window,
                 "state": st, "comment": t and t["comment"], "comments": (t and t["comments"]) or [], "activity": t and t["activity"],
-                "permissions": perms, "error": self.error}
+                "permissions": perms, "error": self.error,
+                **({"rename": self.rename} if self.rename else {}), **({"moved": self.moved} if self.moved else {})}
 
     def model_label(self):
         """The model as people read it, for the mod; a backend's label
@@ -757,10 +767,36 @@ class Driver(Pane):
                 self.pump()
                 if self.code_changed():
                     self.reload = self.quit = True
+                elif self.want_move():
+                    self.move()
             self.sync()
             if not self.handing:
                 self.draw()
         self.shutdown()
+
+    def want_move(self):
+        """A rename waits, the mod said it holds nothing unsaved for it, and
+        nothing runs here."""
+        return bool(self.rename) and self.rename_ready == self.rename and self.idle()
+
+    def move(self):
+        """Renames the document as the backend asked, once the mod holds
+        nothing unsaved and nothing is running: Margin's files move
+        (margin.move), then the backend's (moved). The agent stops, and
+        state.json's moved tells the mod to reopen the new path."""
+        name, self.rename, self.rename_ready = self.rename, None, None
+        try:
+            new = margin.move(self.doc, name)
+        except (margin.MarginError, OSError) as e:
+            self.note(f"Margin couldn't rename {self.name} to {name}: {plain(str(e))}", MINUS)
+            return
+        try:
+            self.backend.moved(self.doc, new)
+        except Exception as e:
+            self.note(f"{self.backend.name} couldn't follow the rename: {plain(repr(e))}", MINUS)
+        self.note(f"Renamed to {os.path.basename(new)}.")
+        self.moved, self.quit = new, True
+        self.safe(self.backend.stop, None)
 
     def shutdown(self, crashed=None):
         """Stops cleanly, also when the pane was closed under us (SIGHUP):
@@ -904,6 +940,12 @@ def main(argv):
     signal.signal(signal.SIGHUP, bye)
     try:
         d.run()
+        if d.moved:
+            # The document moved: state.json says where, and the mod reopens
+            # it there, stopping this driver. Until then, wait.
+            d.write_state(d.state())          # run() ended with shutdown(), which removed it
+            while True:
+                signal.pause()
         if d.reload:
             # Margin was installed again: the new code takes over this terminal
             # (same process, so the mod sees no stop) and resumes the conversation.

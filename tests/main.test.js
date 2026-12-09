@@ -178,6 +178,35 @@ A last line here.
   eq("the document is untouched", fs.get(file), DOC);
 }
 
+// a rename the backend asks for: wait for unsaved edits, then reopen where it went
+{
+  const { v, cx, file, side } = await mount(DOC, { version: 1, comments: [] });
+  v.channel = "/chan";
+  const inbox = () => [...fs.keys()].filter((k) => k.startsWith("/chan/inbox/")).map((k) => JSON.parse(fs.get(k)));
+  v.drv = { rename: "New.md" };
+  v.editing = true; v.dirty = true;
+  v.follow(cx);
+  await settle();
+  eq("a rename waits while edits are unsaved", [inbox(), Boolean(v.moving)], [[], false]);
+  v.editing = false; v.dirty = false;
+  v.follow(cx); v.follow(cx);
+  await settle();
+  eq("then the mod says it is ready, once", inbox(), [{ type: "rename_ready", name: "New.md" }]);
+  const before = fs.get(side);
+  const ok = await v.mutate((d) => { d.comments.push({ id: "c9" }); }, cx);
+  v.edit(true, cx);
+  eq("and writes no thread and starts no edit until it moved", [ok, fs.get(side) === before, v.editing], [false, true, false]);
+  const moved = file.replace("doc.md", "New.md");
+  state.panes = [{ pane: "p1", tab: "t1", mod: "margin", name: file }];
+  sent.length = 0;
+  v.drv = { moved };
+  v.follow(cx);
+  await settle();
+  const opened = sent.find(([name]) => name === "tab.new");
+  eq("moved: the tab reopens on the new path", [v.file, opened?.[1]?.props?.file, sent.some(([name]) => name === "tab.close")], [moved, moved, true]);
+  state.panes = [];
+}
+
 // a threads file written underneath: mutate reads again
 {
   const { v, cx, side } = await mount(DOC, { version: 1, comments: [] });

@@ -128,6 +128,53 @@ def update(doc, change):
     raise MarginError("margin: the threads file keeps changing; try again")
 
 
+def beside(doc, suffix):
+    """.<name><suffix> beside DOC: where Margin keeps what belongs to it."""
+    d, name = os.path.split(os.path.abspath(doc))
+    return os.path.join(d, "." + name + suffix)
+
+
+def move(doc, name):
+    """Renames DOC to NAME in the same folder, with what Margin keeps beside
+    it: the threads file and the comment pictures (.<name>.margin), whose
+    paths in the threads file follow. Returns the new path. MarginError
+    when NAME is not a plain file name or something is there already."""
+    doc = os.path.abspath(doc)
+    if not name or name != os.path.basename(name) or name in (".", "..") or name.startswith("."):
+        raise MarginError(f"margin: {name!r} is not a file name")
+    new = os.path.join(os.path.dirname(doc), name)
+    if new == doc:
+        return doc
+    pics, new_pics = beside(doc, ".margin"), beside(new, ".margin")
+    if any(os.path.lexists(p) for p in (new, sidecar(new), new_pics)):
+        raise MarginError(f"margin: {new} is there already")
+    with locked(doc):
+        os.rename(doc, new)
+        if os.path.isdir(pics):
+            os.rename(pics, new_pics)
+        if os.path.exists(sidecar(doc)):
+            raw = read(sidecar(doc))
+
+            def follow(v):
+                if isinstance(v, str) and v.startswith(pics + os.sep):
+                    return new_pics + v[len(pics):]
+                if isinstance(v, list):
+                    return [follow(x) for x in v]
+                if isinstance(v, dict):
+                    return {k: follow(x) for k, x in v.items()}
+                return v
+            try:
+                data = follow(parse(raw))
+            except ValueError:
+                data = None                  # unreadable: moved as it is, for someone to fix
+            os.rename(sidecar(doc), sidecar(new))
+            if data is not None:
+                write_if(sidecar(new), raw, data)
+    with contextlib.suppress(OSError):
+        os.unlink(sidecar(doc) + ".lock")
+    return new
+
+
 def write_if(path, raw, data):
     """Writes DATA to PATH through a temporary file, only if PATH still
     holds RAW. Only the mod can still write between this compare and the
