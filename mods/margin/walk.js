@@ -175,14 +175,15 @@ export class Walk {
   }
 
   // A few lines of the document around C, its passage tinted.
-  excerpt(c, t) {
+  excerpt(c, t, when) {
     const ex = excerptOf(this.blocks, c);
     if (!ex) return null;
     const b = this.blocks[ex.block];
     const text = imageOf(b.text) || b.table ? oneLine(c.quote ?? "", 200) : this.src.slice(ex.from, ex.to);
     const tv = this.paint(TextView.markdown(`ex-${c.id}`, text).selectable(true).raw_html(false), ex.from, ex.to, t, null, [c]);
     return v_flex().gap(4)
-      .when(Boolean(ex.heading), (el) => el.child(div().text_size(12).text_color(t.dim).child(ex.heading)))
+      // Where it is and how long ago it changed, on one quiet line.
+      .child(div().text_size(12).text_color(t.dim).child([ex.heading, when].filter(Boolean).join(" · ")))
       .child(div().w_full().line_height(LEADING).child(tv));
   }
 
@@ -210,10 +211,8 @@ export class Walk {
         .child(v_flex().id(`lx-${c.id}`).flex_1().min_w(0).max_w(MEASURE).gap(10)
           .child(div().id(`le-${c.id}`).cursor_pointer().when(!on, (el) => el.opacity(0.45))
             .on_click((_e, cx) => { if (this.open !== c.id) { this.open = c.id; cx.notify(); } })
-            .child(this.excerpt(c, t) ?? div()))
-          .child(h_flex().gap(16).items_start()
-            .child(div().flex_1().min_w(0).child(this.card(c, t)))
-            .child(div().flex_none().pt(4).text_size(12).text_color(t.dim).child(ago(lastAt(c), now)))))
+            .child(this.excerpt(c, t, ago(lastAt(c), now)) ?? div()))
+          .child(this.card(c, t)))
         .child(div().w(cols.gutter).flex_none()));
     });
     if (!list.length) kids.push(div().w_full().max_w(w).text_size(14).text_color(t.dim).child("No open threads."));
