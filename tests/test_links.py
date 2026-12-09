@@ -83,6 +83,18 @@ class Resolve(unittest.TestCase):
         self.assertIn("climbs out", got["error"])
         self.assertEqual(self.go("https://gh/notes/blob/main/plan.md"), {"path": os.path.join(self.root, "notes", "plan.md")})
 
+    def test_a_rule_of_the_wrong_shape_is_said(self):
+        for bad, why in (({"match": "^x:", "path": 1}, '"path" must be a string'),
+                         ({"match": "^x:", "backend": ["fake"]}, '"backend" must be a string'),
+                         ({"match": "^x:", "backend": "fake", "args": "http://a"}, '"args" must be a list of strings')):
+            self.rule(bad)
+            self.assertIn(why, self.go("x:1")["error"])
+
+    def test_a_local_file_never_runs(self):
+        self.assertEqual(self.go("pic.png"), {"url": "file://" + os.path.join(self.root, "docs", "pic.png")})
+        self.assertEqual(self.go("tool.command"), {"url": "file://" + os.path.join(self.root, "docs")})   # its folder
+        self.assertEqual(self.go("../notes"), {"url": "file://" + os.path.join(self.root, "notes")})
+
     def test_file_links(self):
         plan = os.path.join(self.root, "notes", "plan.md")
         self.assertEqual(self.go("file://" + plan + "#part"), {"path": plan})
@@ -165,6 +177,13 @@ class Command(unittest.TestCase):
             self.assertEqual(self.margin("open", *bad).returncode, 2)
         self.assertIn("no backend 'nope'", self.margin("open", doc, "--backend", "nope", "--dry-run").stderr)
         self.assertIn("isn't a Markdown file", self.margin("open", os.path.join(root, "a.txt"), "--dry-run").stderr)
+        # A file: URL is decoded as a link is; localhost is this machine.
+        spaced = os.path.join(root, "a b.md")
+        self.assertEqual(tab("file://" + root.replace(" ", "%20") + "/a%20b.md")["props"]["file"], spaced)
+        self.assertEqual(tab("file://localhost" + doc)["props"]["file"], doc)
+        # A missing folder is said, not a traceback.
+        r = self.margin("open", os.path.join(root, "nodir", "x.md"))
+        self.assertEqual((r.returncode, r.stderr.strip()), (1, f"margin: no folder {os.path.join(root, 'nodir')}"))
 
     def test_help_is_self_documenting(self):
         r = self.margin()

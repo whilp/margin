@@ -25,8 +25,10 @@ regular expression, searched in the link) fits wins:
 With no rule that fits, a backend that claims the link (Backend.links, or
 the describe of a margin-<name> program in data/margin/backends/: see
 cli.py) opens it. With none, a link to a Markdown file (relative to the
-document, or file://) opens in a new Margin tab with the same agent;
-anything else goes to the system (a browser).
+document, or file://) opens in a new Margin tab with the same agent; a
+local file of a kind in SHOWN (a picture, a PDF) goes to the system, and
+any other local file shows in its folder, so a click never runs a
+program or script; anything else goes to the system (a browser).
 
 resolve() answers with one of {path, backend?, args?} (open it in Margin),
 {url} (hand it to the system) or {error}.
@@ -38,6 +40,9 @@ import re
 import urllib.parse
 
 MARKDOWN = (".md", ".markdown")
+# Local files the system may open itself: kinds it shows, not runs.
+SHOWN = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".tif", ".tiff", ".heic", ".pdf",
+         ".txt", ".csv", ".tsv", ".json", ".log", ".mp3", ".m4a", ".wav", ".mp4", ".mov", ".webm")
 
 
 def default_rules():
@@ -62,6 +67,11 @@ def read_rules(path):
     for i, r in enumerate(rules):
         if not isinstance(r, dict) or not isinstance(r.get("match"), str) or not (r.get("path") or r.get("backend")):
             raise ValueError(f"{path}: rule {i + 1} needs \"match\" and \"path\" or \"backend\"")
+        for k in ("path", "backend"):
+            if k in r and not isinstance(r[k], str):
+                raise ValueError(f"{path}: rule {i + 1}: \"{k}\" must be a string")
+        if "args" in r and not (isinstance(r["args"], list) and all(isinstance(a, str) for a in r["args"])):
+            raise ValueError(f"{path}: rule {i + 1}: \"args\" must be a list of strings")
         try:
             re.compile(r["match"])
         except re.error as e:
@@ -121,10 +131,13 @@ def by_backend(url, m, name, cls, args, work_root, out):
 
 def resolve(url, doc=None, rules_path=None, find_class=None, data=None, claimers=None):
     """Where URL, clicked in DOC, goes (see the module's docstring).
-    FIND_CLASS is backend.find_class; CLAIMERS, backend.claimers, lists
-    the (name, class) of backends whose own link patterns are tried after
-    the rules; DATA the folder for working copies (default: beside the
-    rules)."""
+    FIND_CLASS (default backend.find_class) loads a rule's backend;
+    CLAIMERS (default backend.claimers) lists the (name, class) of
+    backends whose own link patterns are tried after the rules; DATA the
+    folder for working copies (default: beside the rules)."""
+    if find_class is None or claimers is None:
+        import backend
+        find_class, claimers = find_class or backend.find_class, claimers or backend.claimers
     rules_path = rules_path or default_rules()
     work_root = data or os.path.dirname(os.path.abspath(rules_path))
     doc_dir = os.path.dirname(os.path.abspath(doc)) if doc else os.getcwd()
@@ -146,14 +159,12 @@ def resolve(url, doc=None, rules_path=None, find_class=None, data=None, claimers
             if not os.path.isfile(p):
                 return {"error": f"{url} matches a rule, but {p} isn't there"}
             return {"path": p, **out}
-        if find_class is None:
-            return {"error": f"{url} needs backend {r['backend']!r}, which can't load here"}
         try:
             cls = find_class(r["backend"])
         except Exception as e:
             return {"error": f"{r['backend']} couldn't open {url}: {e}"}
         return by_backend(url, m, r["backend"], cls, r.get("args"), work_root, out)
-    for name, cls in (claimers() if claimers else []):
+    for name, cls in claimers():
         for pat in getattr(cls, "links", ()) or ():
             try:
                 m = re.search(pat, url)
@@ -164,6 +175,8 @@ def resolve(url, doc=None, rules_path=None, find_class=None, data=None, claimers
     p = local(url, doc_dir)
     if p and p.lower().endswith(MARKDOWN):
         return {"path": p} if os.path.isfile(p) else {"error": f"{p} isn't there"}
+    if p and not p.lower().endswith(SHOWN) and not os.path.isdir(p):
+        p = os.path.dirname(p)      # shown in its folder, never run
     if p:
         return {"url": "file://" + urllib.parse.quote(p)}
     return {"url": url}

@@ -417,6 +417,15 @@ A last line here.
   v.sel = null;
 }
 
+// the regenerate command in a document with no generator does nothing
+{
+  const { v, cx } = await mount("# Plain\n");
+  v.command("regenerate", cx);
+  v.edit(true, cx);
+  eq("regenerate with no generator leaves editing possible", [v.making ?? false, v.editing], [false, true]);
+  v.edit(false, cx);
+}
+
 // a tab a link opened shows the document as it is; Refresh runs the generator
 {
   const file = `/w${++n}/foo.md`;

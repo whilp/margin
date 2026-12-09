@@ -125,6 +125,15 @@ class Programs(unittest.TestCase):
             child = int(f.read())
         self.assertFalse(alive(child))      # killed with its group
 
+    def test_a_relative_answer_is_in_workdir(self):
+        self.program("rel", """case "$1" in
+describe) echo '{"name": "Rel", "links": ["^rel:"], "features": ["open-link"]}';;
+open) echo '# r' > "$3/doc.md"; echo '{"path": "doc.md"}';;
+esac
+""")
+        got = links.resolve("rel:x", os.path.join(self.data, "d.md"), None, backend.find_class, claimers=backend.claimers)
+        self.assertEqual(got, {"path": os.path.join(self.data, "links", "rel", "doc.md"), "backend": "rel"})
+
     def test_wrong_protocol_is_refused(self):
         self.program("future", """echo '{"name": "F", "protocol": 9}'\n""")
         with self.assertRaisesRegex(LookupError, "protocol 9"):

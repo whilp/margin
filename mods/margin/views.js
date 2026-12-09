@@ -42,7 +42,7 @@ export class Views {
   // Runs the generator (margin.py make): what it prints becomes the
   // document. Never while the person edits the source.
   makeDoc(cx) {
-    if (!this.file || checking() || this.editing || this.moving || this.making) return;
+    if (!this.file || !this.generatorPath || checking() || this.editing || this.moving || this.making) return;
     this.making = true;
     cx.notify();
     const gen = this.generatorPath.split("/").pop();

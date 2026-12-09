@@ -380,9 +380,16 @@ def run_capped(argv, secs, limit, cwd=None, env=None):
         sel.register(p.stdout, selectors.EVENT_READ, out)
         sel.register(p.stderr, selectors.EVENT_READ, err)
         while sel.get_map():
-            ready = sel.select(max(0, end - time.time()))
+            # Once it has ended, take what is already there and stop: a
+            # child it left behind may hold its output open.
+            # (It is checked every tenth of a second: its end wakes nothing.)
+            done = p.poll() is not None
+            ready = sel.select(0 if done else min(0.1, max(0, end - time.time())))
             if not ready:
-                raise TimeoutError
+                if done:
+                    break
+                if time.time() >= end:
+                    raise TimeoutError
             for key, _ in ready:
                 chunk = os.read(key.fileobj.fileno(), 65536)
                 if not chunk:
@@ -405,6 +412,24 @@ def run_capped(argv, secs, limit, cwd=None, env=None):
         p.stdout.close()
         p.stderr.close()
     return p.returncode, bytes(out), bytes(err)
+
+
+def run_checked(argv, what, secs, limit, cwd=None, env=None):
+    """run_capped, its stdout when it ends well; otherwise RuntimeError
+    worded for the person, with WHAT naming the run: too slow, too much,
+    or its last line on stderr."""
+    try:
+        code, out, err = run_capped(argv, secs, limit, cwd=cwd, env=env)
+    except TimeoutError:
+        raise RuntimeError(f"{what} took longer than {secs} s") from None
+    except OverflowError:
+        raise RuntimeError(f"{what} printed more than {limit // 1024 // 1024} MiB") from None
+    except OSError as e:
+        raise RuntimeError(f"can't run {what}: {e.strerror or e}") from None
+    if code != 0:
+        why = err.decode("utf-8", "replace").strip().splitlines()[-1:] or [f"exit {code}"]
+        raise RuntimeError(f"{what}: {why[0]}")
+    return out
 
 
 def one_shot(argv, msgs, pick, cwd=None, env=None, secs=10):
@@ -636,13 +661,17 @@ def find_class(name):
     raise LookupError(f"backend_{name}.py has no Backend")
 
 
+def builtin_names():
+    """The names of the backend_*.py beside this file, sorted."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    return sorted(f[len("backend_"):-3] for f in os.listdir(here) if re.fullmatch(r"backend_[a-z][a-z0-9_]*\.py", f))
+
+
 def names():
     """Every backend's name: backend_*.py beside this file, and margin-*
     programs (cli.py), sorted."""
     import cli
-    here = os.path.dirname(os.path.abspath(__file__))
-    mine = {f[len("backend_"):-3] for f in os.listdir(here) if re.fullmatch(r"backend_[a-z][a-z0-9_]*\.py", f)}
-    return sorted(mine | set(cli.programs()))
+    return sorted(set(builtin_names()) | set(cli.programs()))
 
 
 def claimers():
@@ -651,19 +680,16 @@ def claimers():
     data/backends/. Programs that are only on PATH aren't asked: any
     stranger named margin-* there would run on every link click."""
     import cli
-    here = os.path.dirname(os.path.abspath(__file__))
-    out = []
-    for f in sorted(os.listdir(here)):
-        if re.fullmatch(r"backend_[a-z][a-z0-9_]*\.py", f):
-            try:
-                cls = find_class(f[len("backend_"):-3])
-            except Exception:      # one that won't load claims nothing
-                continue
-            if cls.links:
-                out.append((f[len("backend_"):-3], cls))
-    mine = {n for n, _ in out}
+    mine, out = builtin_names(), []
+    for name in mine:
+        try:
+            cls = find_class(name)
+        except Exception:          # one that won't load claims nothing
+            continue
+        if cls.links:
+            out.append((name, cls))
     for name, path in sorted(cli.programs(path=False).items()):
-        if name in mine or os.path.isfile(os.path.join(here, f"backend_{name}.py")):
+        if name in mine:
             continue
         try:
             cls = cli.backend_class(name, path)

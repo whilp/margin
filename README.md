@@ -108,8 +108,10 @@ working copy) and runs the new tab:
 ]
 ```
 
-The first rule that matches wins; with none, a Markdown file opens in
-Margin and anything else in the browser. `margin.py link URL DOC` shows
+The first rule that matches wins. With none, a backend that claims the
+link opens it (see below); with none of those, a Markdown file opens in
+Margin, a picture or PDF in the system's viewer, any other local file shows
+in its folder (never run), and a web link in the browser. `margin.py link URL DOC` shows
 where a link would go. See `links.py`, and `open_link` in `backend.py`.
 
 Backends as programs. An agent can be any program named `margin-<name>`,

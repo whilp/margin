@@ -40,6 +40,7 @@ this protocol, version PROTOCOL; each answer is JSON on stdout:
 
   margin-<name> open URL WORKDIR [ARG...]   (feature open-link)
       {"path"}: the document a link names, as a file it wrote in WORKDIR
+      (a relative path is relative to WORKDIR, where it runs)
 
 A program that exits non-zero, or answers what isn't JSON, failed; its last
 line on stderr says why.
@@ -48,7 +49,7 @@ import json
 import os
 import re
 from asks import TOOL, system_prompt, wording
-from backend import Process, run_capped
+from backend import Process, run_checked
 
 PROTOCOL = 1
 NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -91,17 +92,7 @@ ANSWER_MAX = 16 * 1024 * 1024   # bytes of one answer
 def call(path, *args, secs=20, cwd=None, env=None):
     """PATH ARGS..., its JSON answer. RuntimeError says why it failed."""
     what = f"{os.path.basename(path)} {args[0]}"
-    try:
-        code, out, err = run_capped([path, *args], secs, ANSWER_MAX, cwd=cwd, env=env)
-    except TimeoutError:
-        raise RuntimeError(f"{what} took longer than {secs} s") from None
-    except OverflowError:
-        raise RuntimeError(f"{what} answered more than {ANSWER_MAX // 1024 // 1024} MiB") from None
-    except OSError as e:
-        raise RuntimeError(f"can't run {path}: {e.strerror or e}") from None
-    if code != 0:
-        why = err.decode("utf-8", "replace").strip().splitlines()[-1:] or [f"exit {code}"]
-        raise RuntimeError(f"{what}: {why[0]}")
+    out = run_checked([path, *args], what, secs, ANSWER_MAX, cwd=cwd, env=env)
     try:
         return json.loads(out)
     except ValueError:
@@ -112,7 +103,10 @@ def describe(path):
     """What program PATH says it is (`describe`), kept in data/backends.json
     until the program's file changes. A failure is kept too, so a program
     that won't answer isn't asked again (and waited for) until it changes."""
-    st = os.stat(path)
+    try:
+        st = os.stat(path)
+    except OSError as e:
+        raise RuntimeError(f"can't run {path}: {e.strerror or e}") from None
     stamp = [st.st_mtime_ns, st.st_size]
     cache = os.path.join(data_dir(), "backends.json")
     try:
@@ -231,4 +225,4 @@ class CLI(Process):
         got = call(cls.exe, "open", url, work, *args, cwd=work)
         if not isinstance(got, dict) or not got.get("path"):
             raise RuntimeError(f"{cls.name} open gave no path")
-        return got["path"]
+        return os.path.join(work, got["path"])     # a relative path is in WORKDIR

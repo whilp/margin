@@ -64,6 +64,12 @@ class Generated(unittest.TestCase):
             child = int(f.read())
         self.assertFalse(alive(child))      # killed with its group
 
+    def test_a_child_left_behind_doesnt_hold_it(self):
+        write(self.doc + ".sh", 'echo "# made"\nsleep 30 &\n')
+        t = time.time()
+        self.assertEqual(views.make(self.doc), "# made\n")
+        self.assertLess(time.time() - t, 5)
+
     def test_too_much_output_stops_it(self):
         write(self.doc + ".py", "import sys\nwhile True: sys.stdout.write('x' * 65536)\n")
         with self.assertRaisesRegex(RuntimeError, "more than 1 MiB"):

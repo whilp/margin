@@ -484,7 +484,7 @@ def command(doc, argv, name=None):
     raise Usage(cmd)
 
 
-def make(doc, argv):
+def make(doc):
     """margin.py make: DOC written from its generator's output. Returns the exit code."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import views
@@ -564,7 +564,7 @@ for _name, _args, _summary, _more in (
               "DOC.py (or DOC.sh) beside DOC makes it (views.py). Runs in DOC's folder with MARGIN_DOC set, for at "
               "most 30 s. Prints {\"changed\": bool} or {\"changed\": false, \"error\": why}.")
 def make_cmd(argv):
-    return make(argv[0], argv[1:])
+    return make(argv[0])
 
 
 @command_line("open", "DOC|URL [OPTIONS] [-- AGENT_ARG...]", 1,
@@ -572,7 +572,7 @@ def make_cmd(argv):
               "DOC is a Markdown file (an empty one is made if it isn't there); a URL goes through the link rules "
               "first (margin.py help link), which may pick the backend and its arguments. Words after -- are the "
               "agent's own arguments (a remote agent's address). Needs herdr-app on PATH (or HERDR_APP).\n"
-              "  --backend NAME   the agent: claude (default), codex, or a backend_<name>.py you added\n"
+              "  --backend NAME   the agent: claude (default), codex, a backend_<name>.py or a margin-<name> program\n"
               "  --mode MODE      its permission mode\n"
               "  --allow CMD      a command it may run without asking (again for more)\n"
               "  --name TAB       the tab's name\n"
@@ -602,16 +602,20 @@ def open_cmd(argv):
         raise Usage("open")
     props = {}
     if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) and not target.lower().startswith("file:"):
-        import backend
         import links
-        to = links.resolve(target, None, None, backend.find_class, claimers=backend.claimers)
+        to = links.resolve(target)
         if "error" in to or "url" in to:
             print(f"margin: {to.get('error') or f'no rule opens {target} in Margin'}", file=sys.stderr)
             return 1
         path = to["path"]
         props.update({k: v for k, v in (("backend", to.get("backend")), ("agent_args", to.get("args"))) if v})
     else:
-        path = os.path.abspath(os.path.expanduser(re.sub(r"(?i)^file://", "", target)))
+        import links
+        # A file: URL is decoded as a link is; a plain path is taken as written.
+        path = links.local(target, os.getcwd()) if target.lower().startswith("file:") else os.path.abspath(os.path.expanduser(target))
+        if not path:
+            print(f"margin: {target} isn't a file here", file=sys.stderr)
+            return 1
         path = re.sub(r"(?i)(\.md|\.markdown)\.(py|sh)$", r"\1", path)    # a generator opens what it makes
         if not path.lower().endswith((".md", ".markdown")):
             print(f"margin: {target} isn't a Markdown file", file=sys.stderr)
@@ -636,6 +640,9 @@ def open_cmd(argv):
         print(" ".join(shlex.quote(a) for a in argv_out))
         return 0
     if path and not os.path.exists(path) and not os.path.exists(path + ".py") and not os.path.exists(path + ".sh"):
+        if not os.path.isdir(os.path.dirname(path)):
+            print(f"margin: no folder {os.path.dirname(path)}", file=sys.stderr)
+            return 1
         put(path, b"")
     try:
         r = subprocess.run(argv_out, capture_output=True, text=True, timeout=20)
@@ -685,14 +692,15 @@ def backends_cmd(argv):
 
 @command_line("link", "URL [DOC] [RULES]", 2, "where a link clicked in DOC goes (link interceptors)",
               "Tries the rules in RULES (default <app home>/data/margin/links.json; see links.py for the format) "
-              "in order; with none that fits, a Markdown file opens in Margin and anything else goes to the system. "
+              "in order; with none that fits, a backend that claims the link opens it (margin.py backends); with none, "
+              "a Markdown file opens in Margin, a picture or PDF goes to the system, another local file shows in its "
+              "folder, and a web link goes to the browser. "
               "Prints {\"path\", \"backend\"?, \"args\"?} (open it in a Margin tab), {\"url\"} (hand it to the "
               "system) or {\"error\"}. The mod runs this for every link clicked.")
 def link_cmd(argv):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import backend
     import links
-    out = links.resolve(argv[0], argv[1] if len(argv) > 1 and argv[1] else None, argv[2] if len(argv) > 2 else None, backend.find_class, claimers=backend.claimers)
+    out = links.resolve(argv[0], argv[1] if len(argv) > 1 and argv[1] else None, argv[2] if len(argv) > 2 else None)
     print(json.dumps(out, ensure_ascii=False))
     return 1 if "error" in out else 0
 

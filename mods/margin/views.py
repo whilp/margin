@@ -14,7 +14,7 @@ no input, for at most RUN_TIMEOUT.
 """
 import os
 
-from backend import run_capped
+from backend import run_checked
 
 GENERATORS = ((".py", ["python3", "-B"]), (".sh", ["sh"]))
 RUN_TIMEOUT = 30                # seconds a generator may take
@@ -37,15 +37,6 @@ def make(doc):
         raise LookupError(f"{os.path.basename(doc)} has no generator")
     argv = dict(GENERATORS)[os.path.splitext(gen)[1]] + [gen]
     env = dict(os.environ, MARGIN_DOC=os.path.abspath(doc))
-    name = os.path.basename(gen)
-    try:
-        code, out, err = run_capped(argv, RUN_TIMEOUT, OUTPUT_MAX, cwd=os.path.dirname(gen), env=env)
-    except TimeoutError:
-        raise RuntimeError(f"{name} took longer than {RUN_TIMEOUT} s") from None
-    except OverflowError:
-        raise RuntimeError(f"{name} printed more than {OUTPUT_MAX // 1024 // 1024} MiB") from None
-    if code != 0:
-        why = err.decode("utf-8", "replace").strip().splitlines()[-1:] or [f"exit {code}"]
-        raise RuntimeError(f"{name}: {why[0]}")
+    out = run_checked(argv, os.path.basename(gen), RUN_TIMEOUT, OUTPUT_MAX, cwd=os.path.dirname(gen), env=env)
     text = out.decode("utf-8", "replace")
     return text if text.endswith("\n") or not text else text + "\n"
