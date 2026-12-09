@@ -417,6 +417,18 @@ class Loading(unittest.TestCase):
         self.assertTrue(backend.allowed(filled, ["python3 /s/margin.py"]), filled)
         self.assertEqual(shlex.split(filled)[-1], "Costs $5 and `x`")
 
+    def test_one_shot_reads_one_answer_then_stops_the_agent(self):
+        fake = os.path.join(tempfile.mkdtemp(), "fake.py")
+        with open(fake, "w") as f:
+            f.write("import sys, json\nfor l in sys.stdin:\n    m = json.loads(l)\n"
+                    "    if m.get('id') == 2: print('noise'); print(json.dumps({'id': 2, 'result': 'yes'}), flush=True)\n")
+        pick = lambda m: m if isinstance(m, dict) and m.get("id") == 2 else None
+        self.assertEqual(backend.one_shot([sys.executable, fake], [{"id": 1}, {"id": 2}], pick), {"id": 2, "result": "yes"})
+        self.assertIsNone(backend.one_shot(["/no/such/agent"], [], pick))
+        t = time.time()
+        self.assertIsNone(backend.one_shot([sys.executable, "-c", "import time; time.sleep(30)"], [], pick, secs=0.3))
+        self.assertLess(time.time() - t, 5)
+
     def test_only_plain_margin_commands_are_trusted(self):
         rules = ["python3 /m/margin.py"]
         self.assertTrue(backend.allowed("python3 /m/margin.py list doc.md", rules))

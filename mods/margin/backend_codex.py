@@ -32,15 +32,10 @@ keeps it on the user message (clientId). history() and recall() read the
 thread back with thread/read from a short-lived app-server, and find a
 turn by that id.
 """
-import json
 import os
-import selectors
-import signal
-import subprocess
-import time
 
 from asks import question_title, short, system_prompt, unrender_all, wording
-from backend import Process, allowed, margin_title
+from backend import Process, allowed, margin_title, one_shot
 
 
 def edits(changes):
@@ -127,44 +122,13 @@ class Codex(Process):
         cache = self.fetched
         if session in cache:
             return cache[session]
-        cache[session] = None
-        try:
-            p = subprocess.Popen([self.program, "app-server", *self.args], cwd=self.cwd, stdin=subprocess.PIPE,
-                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True, env=self.env())
-        except OSError:
-            return None
-        try:
-            msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "margin", "version": "1"}}},
-                    {"jsonrpc": "2.0", "method": "initialized"},
-                    {"jsonrpc": "2.0", "id": 2, "method": "thread/read", "params": {"threadId": session[6:], "includeTurns": True}}]
-            p.stdin.write("".join(json.dumps(m) + "\n" for m in msgs).encode())
-            p.stdin.flush()
-            sel, buf, end = selectors.DefaultSelector(), b"", time.time() + secs
-            sel.register(p.stdout, selectors.EVENT_READ)
-            while time.time() < end and sel.select(max(0, end - time.time())):
-                chunk = os.read(p.stdout.fileno(), 65536)
-                if not chunk:
-                    break
-                *lines, buf = (buf + chunk).split(b"\n")
-                for line in lines:
-                    try:
-                        m = json.loads(line)
-                    except ValueError:
-                        continue
-                    if isinstance(m, dict) and m.get("id") == 2:
-                        cache[session] = (m.get("result") or {}).get("thread")
-                        return cache[session]
-        except OSError:
-            pass
-        finally:
-            try:
-                os.killpg(p.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            p.wait()
-            for f in (p.stdin, p.stdout):
-                f.close()
-        return None
+        msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "margin", "version": "1"}}},
+                {"jsonrpc": "2.0", "method": "initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "thread/read", "params": {"threadId": session[6:], "includeTurns": True}}]
+        got = one_shot([self.program, "app-server", *self.args], msgs,
+                       lambda m: m if isinstance(m, dict) and m.get("id") == 2 else None, self.cwd, self.env(), secs)
+        cache[session] = ((got or {}).get("result") or {}).get("thread")
+        return cache[session]
 
     @staticmethod
     def words(item):

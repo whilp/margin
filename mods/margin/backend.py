@@ -186,6 +186,7 @@ import importlib
 import json
 import os
 import re
+import selectors
 import shlex
 import signal
 import subprocess
@@ -362,6 +363,46 @@ class Backend:
     def open_link(cls, url, match, args, work):
         """URL (a link a rule sends here) as a local file's path; see links.py."""
         raise LookupError(f"{cls.name} can't open links; give the rule a \"path\"")
+
+
+def one_shot(argv, msgs, pick, cwd=None, env=None, secs=10):
+    """Runs ARGV (an agent that speaks JSON lines on stdio) just long enough
+    to send MSGS and read back the first object PICK(obj) returns other than
+    None, within SECS; then kills its process group. None when it can't
+    start, ends first, or takes too long."""
+    try:
+        p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             start_new_session=True, env=env)
+    except OSError:
+        return None
+    try:
+        p.stdin.write("".join(json.dumps(m) + "\n" for m in msgs).encode())
+        p.stdin.flush()
+        sel, buf, end = selectors.DefaultSelector(), b"", time.time() + secs
+        sel.register(p.stdout, selectors.EVENT_READ)
+        while time.time() < end and sel.select(max(0, end - time.time())):
+            chunk = os.read(p.stdout.fileno(), 65536)
+            if not chunk:
+                break
+            *lines, buf = (buf + chunk).split(b"\n")
+            for line in lines:
+                try:
+                    got = pick(json.loads(line))
+                except ValueError:
+                    continue
+                if got is not None:
+                    return got
+    except OSError:
+        pass
+    finally:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.wait()
+        for f in (p.stdin, p.stdout):
+            f.close()
+    return None
 
 
 class Process(Backend):
