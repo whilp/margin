@@ -3,6 +3,7 @@
 import { div, Background } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { imageOf, nearest, headingLevel, cellPrefix } from "./doc.js";
+import { markerOf } from "./view.js";
 import { MEASURE, TOP, LEADING, BLOCK_PAD, blockPadTop, columns, bgOf, tintsOf, focusIndex, stackCards, blockTops, rowTop, TABLE_TEXT, TABLE_ROW,
   TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, segToSrc, tintRanges, hintOverlay } from "./view.js";
 import { SANS, fillPath, herdrZoom } from "./ui.js";
@@ -50,7 +51,7 @@ export class DocView {
     // The header: one TextView per cell, on a hairline.
     const head = (c, j) => {
       // A selection or comment in a cell maps back to the file by the cell's offset.
-      const tv = this.paint(TextView.markdown(`blk-${i}-0-${j}`, c.text || " ").selectable(true).raw_html(false)
+      const tv = this.paint(TextView.markdown(`blk-${i}-0-${j}`, c.text || " ").selectable(true).raw_html(false).on_link_click((url, cx) => this.openLink(url, cx))
         .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: s.range.start + c.start, end: s.range.end + c.start } }, cx)),
         b.start + c.start, b.start + c.end, t, live, tinted);
       return box(j, div()).py(4).text_color(t.muted).text_size(TABLE_TEXT - 1).font_weight(600).child(tv);
@@ -64,7 +65,7 @@ export class DocView {
     const column = (j) => {
       const { md, segs } = ((tbl.cols ??= [])[j] ??= columnMarkdown(tbl, j, cellPrefix));
       const toSrc = (o) => segToSrc(segs, o);
-      let tv = TextView.markdown(`tcol-${i}-${j}`, md).selectable(true).raw_html(false)
+      let tv = TextView.markdown(`tcol-${i}-${j}`, md).selectable(true).raw_html(false).on_link_click((url, cx) => this.openLink(url, cx))
         .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: toSrc(s.range.start), end: toSrc(s.range.end) } }, cx));
       for (const g of segs) {
         if (!g.len) continue;
@@ -161,6 +162,8 @@ export class DocView {
     const rows = this.blocks.map((b, i) => {
       if (by[i] >= 0) return null;
       if (!near(i)) return { spacer: this.bh[i] };
+      const marker = markerOf(b.text);
+      if (marker) return this.markerRow(b, i, marker, t);
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
       // A table shows as columns, unless jump labels land on its words (they need Herdr's own table).
@@ -169,7 +172,7 @@ export class DocView {
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(BLOCK_PAD).line_height(LEADING)
         .on_size_change((size, cx) => this.measureBlock(b, i, size.height / zoom, cx)).child(hinted);
-      const text = this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
+      const text = this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false).on_link_click((url, cx) => this.openLink(url, cx))
         .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, hotChanged, tintsAt[i]);
       // A heading sits closer to the text it leads than to the text above it.
       return div().id(`bw-${i}`).w_full().pt(blockPadTop(i, headingLevel(b.text))).pb(BLOCK_PAD).line_height(LEADING)

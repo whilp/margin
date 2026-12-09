@@ -3,7 +3,7 @@
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, segToSrc, plainCell, tintRanges, snapWords, hintOverlay, ownWords,
-  threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
+  threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop, markerOf, markerLabel, openersOf, linkTarget, insertDocBlock } from "../mods/margin/view.js";
 import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers } from "../mods/margin/nav.js";
 import { findSelf, findAgentPane, agentStatus, liveFiles } from "../mods/margin/panes.js";
 
@@ -450,6 +450,24 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("liveFiles: adds this pane, drops gone ones, null when the same",
     [liveFiles({ p9: { file: "/x", tab: "t" } }, new Set(["p1"]), me, "/a.md"), liveFiles({ p1: { file: "/a.md", tab: "t1" } }, new Set(["p1"]), me, "/a.md")],
     [{ p1: { file: "/a.md", tab: "t1" } }, null]);
+}
+
+// Doc blocks (view.js: markerOf, openersOf, linkTarget, insertDocBlock)
+{
+  eq("markerOf: an opener's attributes, quoted or bare, escapes kept out",
+    [markerOf('<!-- margin docs search="say \\"hi\\"" limit=3 store=remote -->'), markerOf("<!-- /margin -->"), markerOf("<!-- margin docs -->"), markerOf("text <!-- /margin -->"), markerOf("# Docs")],
+    [{ open: { search: 'say "hi"', limit: "3", store: "remote" } }, { close: true }, { open: {} }, null, null]);
+  eq("markerLabel: the search, else Documents", [markerLabel({ search: "tables" }), markerLabel({})], ["Search “tables”", "Documents"]);
+  eq("openersOf: whole opener lines only, at the line's start (as views.py)", openersOf('# A\n<!-- margin docs -->\nx <!-- margin docs -->\n  <!-- margin docs root="a" -->\n<!-- margin docs search="b" -->  \n'),
+    ["<!-- margin docs -->", '<!-- margin docs search="b" -->']);
+  const d = "/home/w/docs";
+  eq("linkTarget: Markdown files open here (relative, encoded, file://), stores by ref, the rest to the system",
+    [linkTarget("a.md", d), linkTarget("../x/b%20c.md#part", d), linkTarget("file:///tmp/a.md", d), linkTarget("margin://remote/d%2F1", d),
+      linkTarget("https://x.com/a.md", d), linkTarget("pic.png", d), linkTarget("#top", d)],
+    [{ kind: "file", path: "/home/w/docs/a.md" }, { kind: "file", path: "/home/w/x/b c.md" }, { kind: "file", path: "/tmp/a.md" }, { kind: "ref", store: "remote", ref: "d/1" },
+      { kind: "url", url: "https://x.com/a.md" }, { kind: "url", url: "file:///home/w/docs/pic.png" }, { kind: "url", url: "#top" }]);
+  eq("insertDocBlock: after a block, set apart by blank lines", [insertDocBlock("# T\n\npara\n", 3, { search: 'a"b' }), insertDocBlock("", 0)],
+    ['# T\n\n<!-- margin docs search="a\\"b" -->\n\n<!-- /margin -->\n\npara\n', "<!-- margin docs -->\n\n<!-- /margin -->\n"]);
 }
 
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;

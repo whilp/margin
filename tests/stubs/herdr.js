@@ -17,7 +17,7 @@ export const checking = () => state.checking;
 export const shared = (k) => state.shared[k];
 export const setShared = (k, v) => { state.shared[k] = v; };
 export const run = async (name, args) => { sent.push([name, args]); return null; };
-export const exec = async () => ({ code: 1, stdout: "", stderr: "" });
+export const exec = async (...a) => (state.exec ? state.exec(...a) : { code: 1, stdout: "", stderr: "" });
 export const readTextFile = async (path) => (fs.has(path) ? fs.get(path) : null);
 export const writeTextFile = async (path, text, expected) => {
   const cur = fs.has(path) ? fs.get(path) : null;

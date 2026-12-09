@@ -34,7 +34,7 @@ goes with any agent.
 It installs everything under the name `margin`, beside any other
 Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js` and its parts, `doc.js`, `view.js`, `nav.js`, `panes.js`, `protocol.js`,
 `driver.py`, `threads.py`, `pane.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
-`margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
+`views.py`, `margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
 `layouts/margin.json` and `margin.svg`, `themes/pierre-dark-colorblind.json`
 (a copy of yours that differs is kept as `.bak`), `data/margin/` (image
 copies), and its keys merged into `keys.json` (it never replaces a key you
@@ -79,6 +79,31 @@ tucks it away; `t` shows it.
 | `t` (ctrl-`) | show or hide Claude's terminal |
 | `⇧t` (F2) | hand the conversation to Claude Code's own TUI in that terminal |
 | `?` | this list; `esc` cancels anything |
+
+Document lists. A doc block lists the documents a store holds, as links;
+click one to open it in a new tab. The palette's **Margin: list documents
+here** and **Margin: search documents here** add one after the keyboard's
+block, **Margin: new document list** starts a document with one. In the
+source a block is a marker, the list Margin writes, and an end marker:
+
+```
+<!-- margin docs search="tables" template="- [{title}]({link}) · {updated}" -->
+
+- [Wide tables](notes/tables.md) · 2026-12-08
+
+<!-- /margin -->
+```
+
+`search` (none: list), `store` (default: the tab's `store` prop, `local`),
+`root` (relative to the document, never outside its Git repository),
+`limit` and `template` (`{title} {link} {updated} {author} {snippet} {ref}`)
+are all optional. The list is real text, so threads, the agent and Git see
+it; Margin rewrites it on open and on **Refresh**. A block fills only once
+you trust its marker: one you type in the editor or add from the palette is
+trusted; one the agent wrote, or that came from Git or a store, shows
+**Trust and fill**. A template only puts fields in place, and a document
+names a store only by name: its address comes from the tab (`store_args`).
+See `views.py` and `store.py`.
 
 With the mouse: select rendered text to comment (it snaps to whole words),
 click a point in an image, click a folded thread to open it, click the # marks left

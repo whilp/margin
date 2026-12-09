@@ -18,6 +18,7 @@ import { Panels } from "./panels.js";
 import { DocView } from "./docview.js";
 import { Cards } from "./cards.js";
 import { Keys } from "./keys.js";
+import { Views } from "./views.js";
 
 // ---------------------------------------------------------------- view
 
@@ -136,4 +137,4 @@ export default class Margin extends View {
       .when(Boolean(this.driver()) && this.perms().length > 0 && !this.editing && !this.askingThread(), (el) => el.child(this.permCards(t)));
   }
 }
-mixin(Margin, Files, Agent, Actions, Keys, Images, Panels, DocView, Cards);
+mixin(Margin, Files, Agent, Actions, Keys, Images, Panels, DocView, Cards, Views);

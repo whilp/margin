@@ -1,0 +1,150 @@
+"""Doc blocks (views.py): lists of documents a store holds, written into a
+Markdown document between markers, and margin.py fill and trust, which the
+mod runs."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MOD = os.path.join(HERE, "..", "mods", "margin")
+sys.path.insert(0, MOD)
+import store  # noqa: E402
+import views  # noqa: E402
+
+
+def write(path, text, age=0):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+    t = time.time() - age
+    os.utime(path, (t, t))
+
+
+class Remote(store.Store):
+    """A store with no local files: its documents link by ref."""
+    name = "Remote"
+    seen = []
+
+    def docs(self, query=None, limit=50):
+        Remote.seen.append((self.root, self.args, query, limit))
+        return [{"ref": "d/1", "title": "Far [away]", "updated": 0, "snippet": "line\none <b>"}, {"title": "no ref"}]
+
+
+def load(name, root, args=()):
+    if name == "remote":
+        return Remote(root, args)
+    if name == "broken":
+        raise LookupError("no store 'broken'")
+    return store.load(name, root, args)
+
+
+class Blocks(unittest.TestCase):
+    def test_openers_ends_and_fences(self):
+        src = ('<!-- margin docs -->\nold\n<!-- /margin -->\n```\n<!-- margin docs -->\n<!-- /margin -->\n```\n'
+               ' <!-- margin docs -->\n<!-- margin docs search="a b" limit=3 -->')
+        got = views.blocks(src)
+        self.assertEqual([(a, o) for _, _, a, o in got],
+                         [({}, "<!-- margin docs -->"), ({"search": "a b", "limit": "3"}, '<!-- margin docs search="a b" limit=3 -->')])
+        self.assertEqual(src[got[0][0]:got[0][1]], "old\n")
+        self.assertEqual(got[1][0], got[1][1])        # no end marker: an empty list
+
+    def test_attrs_unescape(self):
+        self.assertEqual(views.attrs(' search="say \\"hi\\"" store=remote'), {"search": 'say "hi"', "store": "remote"})
+
+
+class Fill(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        write(os.path.join(self.root, "a.md"), "# Alpha\n\ntables\n", age=20)
+        write(os.path.join(self.root, "notes", "b.md"), "# Beta notes\n", age=10)
+        self.doc = os.path.join(self.root, "view.md")
+        Remote.seen = []
+
+    def test_fill_writes_between_markers_and_is_stable(self):
+        src = "# V\n\n<!-- margin docs -->\nstale\n<!-- /margin -->\n\nmine\n"
+        new, errors, untrusted = views.fill(self.doc, src, load)
+        self.assertEqual((errors, untrusted), ([], []))
+        self.assertIn("\n<!-- margin docs -->\n\n- [Beta notes](notes/b.md) · ", new)
+        self.assertIn("- [Alpha](a.md) · ", new)
+        self.assertNotIn("stale", new)
+        self.assertNotIn("view.md", new)               # a list never lists itself
+        self.assertTrue(new.endswith("\n<!-- /margin -->\n\nmine\n"))
+        self.assertEqual(views.fill(self.doc, new, load)[0], new)
+
+    def test_missing_end_marker_is_written(self):
+        new, _, _ = views.fill(self.doc, '<!-- margin docs search="tables" template="* {title}: {snippet}" -->', load)
+        self.assertEqual(new, '<!-- margin docs search="tables" template="* {title}: {snippet}" -->\n\n* Alpha: tables\n\n<!-- /margin -->\n')
+
+    def test_root_stays_inside(self):
+        os.makedirs(os.path.join(self.root, "sub"))
+        doc = os.path.join(self.root, "sub", "v.md")
+        new, errors, _ = views.fill(doc, '<!-- margin docs root=".." -->\n<!-- margin docs root="../.." -->\n', load)
+        self.assertEqual(len(errors), 2)              # not a repository: the document's own folder is the limit
+        self.assertIn("outside", errors[0])
+        subprocess.run(["git", "init", "-q", self.root], check=True)
+        new, errors, _ = views.fill(doc, '<!-- margin docs root=".." -->\n<!-- margin docs root="../.." -->\n', load)
+        self.assertEqual(len(errors), 1)              # in a repository: up to its top
+        self.assertIn("../a.md", new)
+
+    def test_a_store_without_files_links_by_ref_and_gets_args_only_if_it_is_the_tabs(self):
+        new, _, _ = views.fill(self.doc, '<!-- margin docs store=remote search="x" template="- [{title}]({link}) {snippet}" -->\n', load, "remote", ["http://h"])
+        self.assertIn("- [Far \\[away\\]](margin://remote/d%2F1) line one &lt;b>\n", new)
+        self.assertEqual(Remote.seen[-1][1:], (["http://h"], "x", 50))
+        views.fill(self.doc, "<!-- margin docs store=remote -->\n", load, "local", ["--secret"])
+        self.assertEqual(Remote.seen[-1][1], [])       # another store's block never gets this tab's arguments
+
+    def test_a_failing_store_keeps_the_old_list(self):
+        src = "<!-- margin docs store=broken -->\nkept\n<!-- /margin -->\n"
+        new, errors, _ = views.fill(self.doc, src, load)
+        self.assertEqual((new, errors), (src, ["list: no store 'broken'"]))
+
+    def test_untrusted_openers_are_left_alone(self):
+        src = "<!-- margin docs -->\nkept\n<!-- /margin -->\n<!-- margin docs search=\"tables\" -->\n"
+        ok = {views.opener_key(self.doc, '<!-- margin docs search="tables" -->')}
+        new, _, untrusted = views.fill(self.doc, src, load, trusted=ok)
+        self.assertEqual(untrusted, ["<!-- margin docs -->"])
+        self.assertTrue(new.startswith("<!-- margin docs -->\nkept\n<!-- /margin -->\n"))
+        self.assertIn("[Alpha](a.md)", new)
+        # Trust is per document: the same opener elsewhere is not trusted.
+        self.assertNotEqual(views.opener_key(self.doc, "<!-- margin docs -->"), views.opener_key(self.doc + "x", "<!-- margin docs -->"))
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        write(os.path.join(self.root, "a.md"), "# Alpha\n")
+        self.doc = os.path.join(self.root, "view.md")
+        self.trust = os.path.join(self.root, "data", "trust.json")
+        write(self.doc, "# V\n\n<!-- margin docs -->\n")
+
+    def margin(self, *args):
+        r = subprocess.run([sys.executable, os.path.join(MOD, "margin.py"), *args], capture_output=True, text=True)
+        return r.returncode, (json.loads(r.stdout) if r.stdout.strip() else None)
+
+    def test_fill_waits_for_trust(self):
+        code, out = self.margin("fill", self.doc, "--trust", self.trust)
+        self.assertEqual((code, out), (0, {"changed": False, "errors": [], "untrusted": ["<!-- margin docs -->"]}))
+        self.assertEqual(self.margin("trust", self.doc, self.trust, "<!-- margin docs -->")[0], 0)
+        self.assertEqual(self.margin("trust", self.doc, self.trust, "<!-- margin docs -->")[0], 0)     # twice: kept once
+        with open(self.trust) as f:
+            self.assertEqual(len(json.load(f)["openers"]), 1)
+        code, out = self.margin("fill", self.doc, "--store", "local", "--trust", self.trust)
+        self.assertEqual((code, out["changed"], out["untrusted"]), (0, True, []))
+        with open(self.doc) as f:
+            self.assertIn("- [Alpha](a.md)", f.read())
+
+    def test_fill_without_trust_file_fills_all(self):
+        self.assertEqual(self.margin("fill", self.doc)[1]["changed"], True)
+
+    def test_unknown_store_is_said(self):
+        code, out = self.margin("fill", self.doc, "--store", "nope")
+        self.assertEqual((code, out["changed"]), (0, False))
+        self.assertIn("no store 'nope'", out["errors"][0])
+
+
+if __name__ == "__main__":
+    unittest.main()

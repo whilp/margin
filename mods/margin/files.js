@@ -3,6 +3,7 @@
 import { readTextFile, writeTextFile, watchFolder, checking, run, pickFiles } from "herdr";
 import { splitBlocks, anchor, remap, tableOf } from "./doc.js";
 import { parse } from "./protocol.js";
+import { openersOf } from "./view.js";
 import { carryBy } from "./nav.js";
 import { MOD } from "./ui.js";
 
@@ -25,6 +26,7 @@ export class Files {
       try { this.folds = new Set(JSON.parse(folds ?? "{}")[this.file] ?? []); } catch { this.folds = new Set(); }
       this.setSource(src, cx);
       this.readThreads(raw);
+      if (!this.filledOnce && !checking()) { this.filledOnce = true; if (this.hasDocBlocks()) this.fillDocs(cx); }
       cx.notify();
     });
   }
@@ -109,6 +111,8 @@ export class Files {
         if (!paths?.some((p) => [this.file, this.side, this.dir].some((f) => p === f || p.endsWith(f)))) continue;
         const wrote = this.writes;
         const [src, raw] = await Promise.all([readTextFile(this.file), readTextFile(this.side)]).catch(() => [this.src, this.sideRaw]);
+        // An opener that reached the file from outside while the person edits wasn't typed by them.
+        if (this.editing && src !== this.base) for (const o of openersOf(src ?? "")) this.editSeen?.add(o);
         this.setSource(src, cx);
         // Our own write landed while we read: what we read is older than
         // what we hold (its own watch event reads again).

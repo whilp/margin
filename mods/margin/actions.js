@@ -3,7 +3,7 @@
 import { EditorState } from "gpui-base";
 import { readTextFile, writeTextFile, theme } from "herdr";
 import { ownParagraph, readline, quoteOf } from "./doc.js";
-import { tintsOf, snapWords } from "./view.js";
+import { tintsOf, snapWords, openersOf } from "./view.js";
 import { fromAgent, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, canReply, resend, setResolved } from "./protocol.js";
 import { KEYS, FOLD_KEYS } from "./keys.js";
 
@@ -191,6 +191,7 @@ export class Actions {
       this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.base; this.editedAt = Date.now(); cx.notify(); });
       this.editor.on("paste_other", (_e, cx) => this.pasteIntoDoc(["paste"], cx));
       this.base = this.src;   // what the editor started from: saves expect the file to still say this
+      this.editSeen = new Set(openersOf(this.src));   // doc block openers the person didn't type (trustTyped)
       this.editing = true;
       // The caret starts where you were reading: the selection, else the block.
       const at = this.sel?.start ?? this.blocks[this.cursor]?.start ?? 0;
@@ -198,7 +199,10 @@ export class Actions {
       this.sel = null; this.replyTo = null;
       this.editor.focus();
     } else {
-      this.save(cx, () => { this.editor?.release(); this.editor = null; this.editing = false; this.handle.focus(); });
+      this.save(cx, () => {
+        this.editor?.release(); this.editor = null; this.editing = false; this.handle.focus();
+        this.trustTyped([...(this.editSeen ?? [])].join("\n"), this.src, cx);
+      });
     }
     cx.notify();
   }
@@ -243,6 +247,10 @@ export class Actions {
     else if (c === "save") this.save(cx);
     else if (c === "terminal") this.toggleTerminal(cx);
     else if (c === "reopen") this.reopen(cx);
+    else if (c === "docs_here") this.addDocBlock(cx);
+    else if (c === "docs_search") this.addDocBlock(cx, true);
+    else if (c === "docs_new") this.newDocList(cx);
+    else if (c === "docs_refresh") this.fillDocs(cx);
   }
 
   // A field (comment, reply, find) has the keys. Its focus event can come a

@@ -23,6 +23,12 @@ For views that list documents (the mod runs it; so may you):
                                         one of them as a local file; prints {"path"}
                                         ARGs are the store's own (a remote store's address);
                                         a failure prints {"error"} and exits 1
+  margin.py fill DOC [--store NAME] [--trust FILE] [ARG...]
+                                        write each doc block's list into DOC (views.py); with
+                                        FILE, only blocks whose opener it trusts; ARGs go to
+                                        the store NAME (default local); prints
+                                        {"changed", "errors", "untrusted": [opener lines]}
+  margin.py trust DOC FILE OPENER...    trust these opener lines of DOC from now on
 
 For the mod:
 
@@ -186,9 +192,9 @@ def move(doc, name):
     return new
 
 
-def write_if(path, raw, data):
-    """Writes DATA to PATH through a temporary file, only if PATH still
-    holds RAW. Only the mod can still write between this compare and the
+def write_if(path, raw, data, text=False):
+    """Writes DATA (as JSON, or as it is with TEXT) to PATH through a
+    temporary file, only if PATH still holds RAW. Only the mod can still write between this compare and the
     replace: a window of microseconds, not the whole change."""
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".margin-")
     try:
@@ -198,8 +204,11 @@ def write_if(path, raw, data):
             mode = 0o644                     # mkstemp's is 0600
         os.chmod(tmp, mode)
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-            f.write("\n")
+            if text:
+                f.write(data)
+            else:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.write("\n")
         if read(path) != raw:
             return False
         os.replace(tmp, path)
@@ -499,6 +508,70 @@ def docs(root, argv):
     return 0
 
 
+def read_trust(path):
+    """The opener keys trusted in PATH (views.opener_key), as a set."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return {k for k in data.get("openers", []) if isinstance(k, str)}
+    except (OSError, ValueError, AttributeError):
+        return set()
+
+
+def fill(doc, argv):
+    """margin.py fill: DOC's doc blocks filled from their stores. The
+    document is replaced only if nobody changed it while the stores were
+    asked. Returns the exit code."""
+    name, trust = "local", None
+    while argv[:1] in (["--store"], ["--trust"]) and len(argv) >= 2:
+        if argv[0] == "--store":
+            name = argv[1]
+        else:
+            trust = argv[1]
+        argv = argv[2:]
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import store
+    import views
+    src = read(doc)
+    if not isinstance(src, str):
+        print(json.dumps({"error": f"no document at {doc}" if src is None else f"{doc} isn't UTF-8 text"}))
+        return 1
+    new, errors, untrusted = views.fill(doc, src, store.load, name, argv, read_trust(trust) if trust else None)
+    changed = new != src
+    if changed and not write_if(doc, src, new, text=True):
+        print(json.dumps({"changed": False, "errors": errors + ["the document changed meanwhile; fill again"], "untrusted": untrusted}))
+        return 1
+    print(json.dumps({"changed": changed, "errors": errors, "untrusted": untrusted}, ensure_ascii=False))
+    return 0
+
+
+def trust(doc, path, openers):
+    """margin.py trust: OPENERS of DOC are trusted from now on (added to
+    PATH, kept in order, at most TRUST_MAX)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import views
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    keys = [views.opener_key(doc, o) for o in openers if o.strip()]
+    for _ in range(5):
+        raw = read(path)
+        try:
+            data = json.loads(raw) if isinstance(raw, str) else {}
+            have = [k for k in data.get("openers", []) if isinstance(k, str)]
+        except (ValueError, AttributeError):
+            have = []
+        have = [k for k in have if k not in keys] + keys
+        if raw is None:
+            put(path, json.dumps({"version": 1, "openers": have[-TRUST_MAX:]}).encode())
+            return 0
+        if write_if(path, raw, {"version": 1, "openers": have[-TRUST_MAX:]}):
+            return 0
+    print("margin: the trust file kept changing; try again", file=sys.stderr)
+    return 1
+
+
+TRUST_MAX = 5000
+
+
 def main(argv):
     if len(argv) < 2 or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
@@ -506,6 +579,10 @@ def main(argv):
     cmd, doc, rest = argv[0], argv[1], argv[2:]
     if cmd == "docs":
         return docs(doc, rest)
+    if cmd == "fill":
+        return fill(doc, rest)
+    if cmd == "trust" and len(rest) >= 2:
+        return trust(doc, rest[0], rest[1:])
     if cmd == "image" and len(rest) == 1:
         image(doc, rest[0])
     elif cmd == "paste" and len(rest) == 1:
