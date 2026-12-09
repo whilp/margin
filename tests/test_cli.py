@@ -138,13 +138,13 @@ esac
         log = os.path.join(self.data, "asked")
         self.program("rec", f"""case "$1" in
 describe) echo '{{"name": "Rec", "features": ["recall"]}}';;
-recall) echo "$2 $3 $4" >> {log}; echo '{{"done": true, "text": "it ended"}}';;
+recall) echo "$2 $3 $4 $5" >> {log}; echo '{{"done": true, "text": "it ended"}}';;
 esac
 """)
         be = backend.load("rec", cwd=self.data, doc=os.path.join(self.data, "d.md"), args=["-x"])
         self.assertEqual(be.recall("s1", "t1"), {"done": True, "text": "it ended"})
         with open(log) as f:
-            self.assertEqual(f.read(), "s1 t1 -x\n")
+            self.assertEqual(f.read(), f"s1 t1 {os.path.join(self.data, 'd.md')} -x\n")
         echo = backend.load("echo", cwd=self.data, doc=os.path.join(self.data, "d.md"))
         self.assertIsNone(echo.recall("s1", "t1"))      # no feature: nothing asked
 

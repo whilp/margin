@@ -42,9 +42,9 @@ this protocol, version PROTOCOL; each answer is JSON on stdout:
   margin-<name> history SESSION [ARG...]    (feature history)
       [event, ...]: the conversation so far, as backend.py's history()
 
-  margin-<name> recall SESSION TURN [ARG...]    (feature recall)
-      {"done", "text"?} or null: how turn TURN ended, for a driver that
-      crashed while it ran (backend.py's recall)
+  margin-<name> recall SESSION TURN DOC [ARG...]    (feature recall)
+      {"done", "text"?} or null: how turn TURN of document DOC ended, for
+      a driver that crashed while it ran (backend.py's recall)
 
   margin-<name> open URL WORKDIR [ARG...]   (feature open-link)
       {"path"}: the document a link names, as a file it wrote in WORKDIR
@@ -229,7 +229,7 @@ class CLI(Process):
     def recall(self, session, turn):
         if "recall" not in self.features or not session or not turn:
             return None
-        got = call(self.exe, "recall", session, turn, *self.args, cwd=self.cwd, env=self.env())
+        got = call(self.exe, "recall", session, turn, self.doc, *self.args, cwd=self.cwd, env=self.env())
         return got if isinstance(got, dict) and "done" in got else None
 
     def moved(self, old, new):
