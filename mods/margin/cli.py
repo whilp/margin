@@ -15,6 +15,7 @@ this protocol, version PROTOCOL; each answer is JSON on stdout:
                    the prompt says so), not the margin tool
         resume     it can take a conversation back up by its session id
         history    it answers `history`
+        recall     it answers `recall`
         open-link  it answers `open`
 
   margin-<name> run [ARG...]
@@ -30,6 +31,9 @@ this protocol, version PROTOCOL; each answer is JSON on stdout:
         answer     {request, decision, message?, answers?}
         margin_done {id, ok, output}: the result of its margin event
         set_mode   {mode}
+        moved      {old, new}: Margin renamed the document (the path it
+                   was started with is OLD); move anything of its own
+                   that goes with it. Its stdin closes soon after.
       and it writes Margin's events (backend.py: ready, turn_start,
       text_delta, text, tool, permission, margin, thread, turn_end, ...),
       one JSON object a line, on stdout. Lines that aren't JSON are kept
@@ -37,6 +41,10 @@ this protocol, version PROTOCOL; each answer is JSON on stdout:
 
   margin-<name> history SESSION [ARG...]    (feature history)
       [event, ...]: the conversation so far, as backend.py's history()
+
+  margin-<name> recall SESSION TURN [ARG...]    (feature recall)
+      {"done", "text"?} or null: how turn TURN ended, for a driver that
+      crashed while it ran (backend.py's recall)
 
   margin-<name> open URL WORKDIR [ARG...]   (feature open-link)
       {"path"}: the document a link names, as a file it wrote in WORKDIR
@@ -217,6 +225,17 @@ class CLI(Process):
             return []
         got = call(self.exe, "history", session, *self.args, cwd=self.cwd, env=self.env())
         return [e for e in got if isinstance(e, dict) and isinstance(e.get("kind"), str)] if isinstance(got, list) else []
+
+    def recall(self, session, turn):
+        if "recall" not in self.features or not session or not turn:
+            return None
+        got = call(self.exe, "recall", session, turn, *self.args, cwd=self.cwd, env=self.env())
+        return got if isinstance(got, dict) and "done" in got else None
+
+    def moved(self, old, new):
+        if self.proc:
+            self.write({"call": "moved", "old": old, "new": new})
+        self.doc = new
 
     @classmethod
     def open_link(cls, url, match, args, work):

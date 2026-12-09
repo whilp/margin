@@ -134,6 +134,36 @@ esac
         got = links.resolve("rel:x", os.path.join(self.data, "d.md"), None, backend.find_class, claimers=backend.claimers)
         self.assertEqual(got, {"path": os.path.join(self.data, "links", "rel", "doc.md"), "backend": "rel"})
 
+    def test_recall_asks_the_program(self):
+        log = os.path.join(self.data, "asked")
+        self.program("rec", f"""case "$1" in
+describe) echo '{{"name": "Rec", "features": ["recall"]}}';;
+recall) echo "$2 $3 $4" >> {log}; echo '{{"done": true, "text": "it ended"}}';;
+esac
+""")
+        be = backend.load("rec", cwd=self.data, doc=os.path.join(self.data, "d.md"), args=["-x"])
+        self.assertEqual(be.recall("s1", "t1"), {"done": True, "text": "it ended"})
+        with open(log) as f:
+            self.assertEqual(f.read(), "s1 t1 -x\n")
+        echo = backend.load("echo", cwd=self.data, doc=os.path.join(self.data, "d.md"))
+        self.assertIsNone(echo.recall("s1", "t1"))      # no feature: nothing asked
+
+    def test_moved_tells_the_running_program(self):
+        log = os.path.join(self.data, "said")
+        self.program("mov", f"""case "$1" in
+describe) echo '{{"name": "Mov"}}';;
+run) cat >> {log};;
+esac
+""")
+        be = backend.load("mov", cwd=self.data, doc=os.path.join(self.data, "a.md"))
+        be.start("")
+        be.moved(os.path.join(self.data, "a.md"), os.path.join(self.data, "b.md"))
+        be.stop()
+        with open(log) as f:
+            said = [json.loads(line) for line in f]
+        self.assertEqual(said[-1], {"call": "moved", "old": os.path.join(self.data, "a.md"), "new": os.path.join(self.data, "b.md")})
+        self.assertEqual(be.doc, os.path.join(self.data, "b.md"))
+
     def test_wrong_protocol_is_refused(self):
         self.program("future", """echo '{"name": "F", "protocol": 9}'\n""")
         with self.assertRaisesRegex(LookupError, "protocol 9"):

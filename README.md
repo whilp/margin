@@ -119,7 +119,8 @@ in `<app home>/data/margin/backends/` or on your PATH: it is backend
 `<name>`. It says what it is when asked (`margin-<name> describe`: its name,
 the links it opens, what it can do), drives the conversation with `run`
 (JSON lines both ways: Margin sends the comments, it sends back Margin's
-events), and opens the links it claims with `open` (only a program in
+events, and hears of a rename), says how a turn ended after a crash with `recall`
+(if it can), and opens the links it claims with `open` (only a program in
 `data/margin/backends/` claims links; one only on PATH is asked nothing
 until a tab or rule names it). `margin.py backends`
 lists every backend and its links. The protocol is in `cli.py`;
