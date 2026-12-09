@@ -251,7 +251,8 @@ export class Images {
     if (!this.blocks.length) return;           // an empty document has nothing to comment on
     if (!this.sel && imageOf(this.blocks[this.cursor].text)) { this.pointAt(this.cursor, 0.5, 0.5); this.sel.point = null; }
     if (!this.sel) this.selectBlock();
-    this.composing = true; this.replyTo = null;
+    this.closeReply();
+    this.composing = true;
     this.draft.focus();
   }
 }

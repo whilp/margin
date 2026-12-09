@@ -141,7 +141,7 @@ export class Cards {
           .when(quoted, (r) => r.child(keeps(link(`r-quote-${c.id}`, "Quote selection", () => this.insertQuote()))))
           .child(div().flex_1())
           .when(c.status === "draft", (r) => r
-            .child(link(`r-cancel-${c.id}`, "Cancel", () => { this.replyTo = null; this.editMsg = null; this.reply.set_value(""); this.attach.reply = []; this.handle.focus(); }))
+            .child(link(`r-cancel-${c.id}`, "Cancel", () => { this.closeReply(); this.handle.focus(); }))
             .child(link(`r-keep-${c.id}`, this.editingAt(c.id) !== null ? "Save" : "Add", (cx) => this.submitReply(cx), t.muted))
             .child(link(`r-now-${c.id}`, "Send now", (cx) => this.submitReply(cx, true), tintsOf(t).text)))
           .when(c.status !== "draft", (r) => r.child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.muted))))))

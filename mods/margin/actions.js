@@ -19,7 +19,7 @@ export class Actions {
     this.sel = { start, end, quote };
     this.quoteSel = null;
     this.cursor = this.blocks.indexOf(block);
-    this.replyTo = null;
+    this.closeReply();
     this.composing = true;
     this.draft.focus();
     cx.notify();
@@ -31,8 +31,7 @@ export class Actions {
     const { text, images } = this.boxContent("draft");
     if ((!text && !images.length) || !this.sel) return;
     const sel = this.sel;
-    this.sel = null; this.composing = false;
-    this.draft.set_value(""); this.attach.draft = [];
+    this.closeComposer();
     this.handle.focus();
     cx.spawn(async (cx) => {
       let id = null;
@@ -40,13 +39,34 @@ export class Actions {
       // The new thread is the one you're working with: it sits beside its
       // passage and the others fold, so it never lands below the fold.
       if (ok) { this.open = id; this.replyTo = null; }
-      else if (!this.sel && !this.replyTo) {   // not saved: the words come back
-        this.sel = sel; this.composing = true; this.draft.set_value(text); this.attach.draft = images; this.draft.focus();
-      }
+      else if (!this.boxOpen()) this.openComposer(sel, text, images);   // not saved: the words come back
       cx.notify();
     });
     cx.notify();
   }
+
+  // The two boxes, opened and closed in one place each: the comment box on
+  // a selection, and the reply box on a thread. One is open at a time.
+  boxOpen() { return Boolean((this.sel && this.composing) || this.replyTo); }
+
+  openComposer(sel, text = "", images = []) {
+    this.closeReply();
+    this.sel = sel; this.composing = true; this.draft.set_value(text); this.attach.draft = images;
+    this.draft.focus();
+  }
+
+  closeComposer() { this.sel = null; this.composing = false; this.draft.set_value(""); this.attach.draft = []; }
+
+  // AT: the box edits that draft message instead of adding one.
+  openReply(id, text = "", images = [], at = null) {
+    this.closeComposer();
+    this.replyTo = id; this.editMsg = at !== null ? { id, i: at } : null;
+    this.reply.set_value(text); this.attach.reply = images;
+    this.reply.set_selected_range({ start: text.length, end: text.length });
+    this.reply.focus();
+  }
+
+  closeReply() { this.replyTo = null; this.editMsg = null; this.reply.set_value(""); this.attach.reply = []; }
 
   // The draft message the reply box edits, or null.
   editingAt(id) { return this.editMsg && this.editMsg.id === id && this.replyTo === id ? this.editMsg.i : null; }
@@ -57,9 +77,10 @@ export class Actions {
     const { text, images } = this.boxContent("reply"), id = this.replyTo;
     if ((!text && !images.length) || !id) return;
     const at = this.editingAt(id), draft = this.data.comments.find((x) => x.id === id)?.status === "draft";
-    this.replyTo = null; this.editMsg = null;
-    this.reply.set_value(""); this.attach.reply = [];
+    this.closeReply();
     this.handle.focus();
+    // Not saved: the words come back, unless another box opened meanwhile.
+    const giveBack = (at) => { if (!this.boxOpen() && this.data.comments.some((x) => x.id === id)) this.openReply(id, text, images, at); };
     if (draft) {
       cx.spawn(async (cx) => {
         let kept = false;
@@ -68,9 +89,7 @@ export class Actions {
           if (kept && now) sendDrafts(d, (c, a) => this.message(c, a.text, false, a.images), [id]);
           return kept;
         }, cx);
-        if (!(ok && kept) && this.data.comments.some((x) => x.id === id)) {
-          this.replyTo = id; this.editMsg = at !== null ? { id, i: at } : null; this.reply.set_value(text); this.attach.reply = images;
-        }
+        if (!(ok && kept)) giveBack(at);
         cx.notify();
       });
       return;
@@ -81,9 +100,7 @@ export class Actions {
       // since the box opened (the agent took it, it was resolved): then
       // queueReply refuses, and the words come back.
       const ok = await this.mutate((d) => { kept = queueReply(d, id, text, (c) => this.message(c, text, true, images), Date.now(), images); return kept; }, cx);
-      if (!(ok && kept) && this.data.comments.some((x) => x.id === id)) {
-        this.replyTo = id; this.reply.set_value(text); this.attach.reply = images;   // give the words back
-      }
+      if (!(ok && kept)) giveBack(null);
       cx.notify();
     });
   }
@@ -99,10 +116,8 @@ export class Actions {
     // Words selected in this thread open the reply quoted, the caret after the quote.
     const quote = this.quoteSel?.id === id ? quoteOf(this.quoteSel.text) : "";
     this.quoteSel = null;
-    this.open = id; this.replyTo = id; this.editMsg = null; this.sel = null; this.composing = false;
-    this.reply.set_value(quote); this.attach.reply = [];
-    this.reply.set_selected_range({ start: quote.length, end: quote.length });
-    this.reply.focus();
+    this.open = id;
+    this.openReply(id, quote);
   }
 
   // Words selected in a thread while its reply box is open go in where the
@@ -140,9 +155,8 @@ export class Actions {
     if (c?.status !== "draft") return;
     const i = c.thread.findLastIndex((m) => !fromAgent(m));
     if (i < 0) return;
-    this.open = id; this.replyTo = id; this.editMsg = { id, i }; this.sel = null; this.composing = false;
-    this.reply.set_value(c.thread[i].text ?? ""); this.attach.reply = [...(c.thread[i].images ?? [])];
-    this.reply.focus();
+    this.open = id;
+    this.openReply(id, c.thread[i].text ?? "", [...(c.thread[i].images ?? [])], i);
   }
 
   // Drafts go to the agent: one (ID) or all, oldest first. All of them go
@@ -177,7 +191,7 @@ export class Actions {
     if (this.finding) { this.endFind(false, cx); return true; }
     if (this.help) { this.help = false; cx.notify(); return true; }
     if (this.otherFor) { this.otherFor = null; this.other.set_value(""); this.handle.focus(); cx.notify(); return true; }
-    if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.editMsg = null; this.draft.set_value(""); this.reply.set_value(""); this.attach = { draft: [], reply: [] }; this.handle.focus(); cx.notify(); return true; }
+    if (this.sel || this.replyTo) { this.closeComposer(); this.closeReply(); this.handle.focus(); cx.notify(); return true; }
     return false;
   }
 
