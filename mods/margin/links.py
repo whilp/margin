@@ -23,13 +23,15 @@ regular expression, searched in the link) fits wins:
   args      that agent's own arguments (the tab's agent_args)
 
 With no rule that fits, a backend that claims the link (Backend.links, or
-a margin-<name> program's describe: see cli.py) opens it. With none, a link to a Markdown file (relative to the document,
-or file://) opens in a new Margin tab with the same agent; anything else
-goes to the system (a browser).
+the describe of a margin-<name> program in data/margin/backends/: see
+cli.py) opens it. With none, a link to a Markdown file (relative to the
+document, or file://) opens in a new Margin tab with the same agent;
+anything else goes to the system (a browser).
 
 resolve() answers with one of {path, backend?, args?} (open it in Margin),
 {url} (hand it to the system) or {error}.
 """
+import contextlib
 import json
 import os
 import re
@@ -41,10 +43,8 @@ MARKDOWN = (".md", ".markdown")
 def default_rules():
     """<app home>/data/margin/links.json, where margin.py is installed in
     <app home>/mods/margin/."""
-    if os.environ.get("MARGIN_DATA"):
-        return os.path.join(os.environ["MARGIN_DATA"], "links.json")
-    home = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    return os.path.join(home, "data", "margin", "links.json")
+    import cli
+    return os.path.join(cli.data_dir(), "links.json")
 
 
 def read_rules(path):
@@ -71,14 +71,19 @@ def read_rules(path):
 
 def fill(template, m):
     """TEMPLATE with {1}, {name}... replaced by what match M caught, with
-    %XX escapes decoded (a link's %20 or %23 names a file's space or #)."""
+    %XX escapes decoded (a link's %20 or %23 names a file's space or #).
+    ValueError when what was caught climbs out with a .. part (so a link
+    can't name ../../anything through a rule's folder)."""
     def one(g):
         key = g[1]
         try:
             v = m.group(int(key) if key.isdigit() else key)
         except IndexError:
             return g[0]
-        return urllib.parse.unquote(v) if v is not None else ""
+        v = urllib.parse.unquote(v) if v is not None else ""
+        if ".." in re.split(r"[/\\]", v):
+            raise ValueError(f"{v!r} climbs out of the rule's folder")
+        return v
     return re.sub(r"\{(\w+)\}", one, template)
 
 
@@ -87,8 +92,11 @@ def local(url, doc_dir):
     it isn't one (a web address, an in-page #anchor)."""
     if url.startswith("#"):
         return None
-    if re.match(r"(?i)^file://", url):
-        p = urllib.parse.unquote(re.sub(r"(?i)^file://(localhost)?", "", url))
+    if re.match(r"(?i)^file:", url):
+        parts = urllib.parse.urlsplit(url)
+        if parts.netloc.lower() not in ("", "localhost"):
+            return None             # another machine's file: the system's business
+        p = urllib.parse.unquote(parts.path)
     elif re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", url):
         return None
     else:
@@ -98,23 +106,25 @@ def local(url, doc_dir):
 
 def by_backend(url, m, name, cls, args, work_root, out):
     """URL handed to backend NAME (class CLS) to open as a working copy."""
+    work = os.path.join(work_root, "links", name)
     try:
-        work = os.path.join(work_root, "links", name)
         os.makedirs(work, exist_ok=True)
         p = cls.open_link(url, m, list(args or []), work)
     except Exception as e:      # the backend's own failure, said
+        with contextlib.suppress(OSError):
+            os.rmdir(work)          # only when it is still empty
         return {"error": f"{name} couldn't open {url}: {e}"}
     if not p or not os.path.isfile(p):
         return {"error": f"{name} opened {url} but gave no file"}
     return {"path": os.path.abspath(p), **out}
 
 
-def resolve(url, doc=None, rules_path=None, find_class=None, data=None, names=None):
+def resolve(url, doc=None, rules_path=None, find_class=None, data=None, claimers=None):
     """Where URL, clicked in DOC, goes (see the module's docstring).
-    FIND_CLASS is backend.find_class; NAMES, backend.names, lists the
-    backends whose own link patterns (Backend.links, a program's
-    describe) are tried after the rules; DATA the folder for working
-    copies (default: beside the rules)."""
+    FIND_CLASS is backend.find_class; CLAIMERS, backend.claimers, lists
+    the (name, class) of backends whose own link patterns are tried after
+    the rules; DATA the folder for working copies (default: beside the
+    rules)."""
     rules_path = rules_path or default_rules()
     work_root = data or os.path.dirname(os.path.abspath(rules_path))
     doc_dir = os.path.dirname(os.path.abspath(doc)) if doc else os.getcwd()
@@ -128,7 +138,10 @@ def resolve(url, doc=None, rules_path=None, find_class=None, data=None, names=No
             continue
         out = {k: r[k] for k in ("backend", "args") if r.get(k)}
         if r.get("path"):
-            p = os.path.expanduser(fill(r["path"], m))
+            try:
+                p = os.path.expanduser(fill(r["path"], m))
+            except ValueError as e:
+                return {"error": f"{url} matches a rule, but {e}"}
             p = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(rules_path)), p))
             if not os.path.isfile(p):
                 return {"error": f"{url} matches a rule, but {p} isn't there"}
@@ -140,11 +153,7 @@ def resolve(url, doc=None, rules_path=None, find_class=None, data=None, names=No
         except Exception as e:
             return {"error": f"{r['backend']} couldn't open {url}: {e}"}
         return by_backend(url, m, r["backend"], cls, r.get("args"), work_root, out)
-    for name in (names() if names and find_class else []):
-        try:
-            cls = find_class(name)
-        except Exception:          # one that won't load claims nothing
-            continue
+    for name, cls in (claimers() if claimers else []):
         for pat in getattr(cls, "links", ()) or ():
             try:
                 m = re.search(pat, url)

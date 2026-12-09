@@ -366,6 +366,47 @@ class Backend:
         raise LookupError(f"{cls.name} can't open links; give the rule a \"path\"")
 
 
+def run_capped(argv, secs, limit, cwd=None, env=None):
+    """Runs ARGV with no input in a process group of its own, for at most
+    SECS, keeping at most LIMIT bytes of what it prints. Returns (exit
+    code, stdout bytes, stderr's last lines). Raises TimeoutError, or
+    OverflowError when it prints more than LIMIT; either way, and when it
+    ends, the whole group is killed, so nothing it started lingers."""
+    p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, start_new_session=True)
+    out, err, end = bytearray(), bytearray(), time.time() + secs
+    try:
+        sel = selectors.DefaultSelector()
+        sel.register(p.stdout, selectors.EVENT_READ, out)
+        sel.register(p.stderr, selectors.EVENT_READ, err)
+        while sel.get_map():
+            ready = sel.select(max(0, end - time.time()))
+            if not ready:
+                raise TimeoutError
+            for key, _ in ready:
+                chunk = os.read(key.fileobj.fileno(), 65536)
+                if not chunk:
+                    sel.unregister(key.fileobj)
+                    continue
+                key.data.extend(chunk)
+                if key.data is out and len(out) > limit:
+                    raise OverflowError
+                if key.data is err and len(err) > 65536:
+                    del err[:-65536]
+        p.wait(max(0.1, end - time.time()))
+    except subprocess.TimeoutExpired:
+        raise TimeoutError from None
+    finally:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        p.wait()
+        p.stdout.close()
+        p.stderr.close()
+    return p.returncode, bytes(out), bytes(err)
+
+
 def one_shot(argv, msgs, pick, cwd=None, env=None, secs=10):
     """Runs ARGV (an agent that speaks JSON lines on stdio) just long enough
     to send MSGS and read back the first object PICK(obj) returns other than
@@ -602,6 +643,35 @@ def names():
     here = os.path.dirname(os.path.abspath(__file__))
     mine = {f[len("backend_"):-3] for f in os.listdir(here) if re.fullmatch(r"backend_[a-z][a-z0-9_]*\.py", f)}
     return sorted(mine | set(cli.programs()))
+
+
+def claimers():
+    """[(name, class)] of the backends that claim links of their own
+    (Backend.links): backend_*.py, then margin-<name> programs in
+    data/backends/. Programs that are only on PATH aren't asked: any
+    stranger named margin-* there would run on every link click."""
+    import cli
+    here = os.path.dirname(os.path.abspath(__file__))
+    out = []
+    for f in sorted(os.listdir(here)):
+        if re.fullmatch(r"backend_[a-z][a-z0-9_]*\.py", f):
+            try:
+                cls = find_class(f[len("backend_"):-3])
+            except Exception:      # one that won't load claims nothing
+                continue
+            if cls.links:
+                out.append((f[len("backend_"):-3], cls))
+    mine = {n for n, _ in out}
+    for name, path in sorted(cli.programs(path=False).items()):
+        if name in mine or os.path.isfile(os.path.join(here, f"backend_{name}.py")):
+            continue
+        try:
+            cls = cli.backend_class(name, path)
+        except RuntimeError:
+            continue
+        if cls.links:
+            out.append((name, cls))
+    return out
 
 
 def load(name, **kw):

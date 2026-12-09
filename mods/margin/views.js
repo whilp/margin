@@ -24,11 +24,12 @@ export class Views {
   // PATH in a new Margin tab beside this one, with this tab's props (its
   // agent, mode, allow list). With BACKEND (a link rule's): that agent,
   // with ARGS as its own arguments, and its own defaults for the rest.
+  // from_link: the new tab won't run PATH's generator until Refresh.
   openTab(path, backend, args) {
     const me = this.self(), mine = props() ?? {};
     const p = backend && backend !== (mine.backend || "claude")
-      ? { file: path, backend, ...(args?.length ? { agent_args: args } : {}) }
-      : { ...mine, file: path, ...(args?.length ? { agent_args: args } : {}) };
+      ? { file: path, backend, ...(args?.length ? { agent_args: args } : {}), from_link: true }
+      : { ...mine, file: path, ...(args?.length ? { agent_args: args } : {}), from_link: true };
     run("tab.new", { ...(me?.space ? { space: me.space } : {}), mod: MOD, props: p });
   }
 
@@ -41,7 +42,7 @@ export class Views {
   // Runs the generator (margin.py make): what it prints becomes the
   // document. Never while the person edits the source.
   makeDoc(cx) {
-    if (!this.file || !this.generatorPath || checking() || this.editing || this.moving || this.making) return;
+    if (!this.file || checking() || this.editing || this.moving || this.making) return;
     this.making = true;
     cx.notify();
     const gen = this.generatorPath.split("/").pop();
@@ -50,6 +51,7 @@ export class Views {
       let out = null;
       try { out = JSON.parse(r.stdout || "null"); } catch { /* said below */ }
       this.making = false;
+      this.generatorPath = await this.findGenerator();    // deleted meanwhile: no Refresh any more
       if (out?.error || (r.code && !out)) this.banner = `${gen} failed: ${out?.error ?? (r.stderr || "no answer").trim()}`;
       else {
         if (this.banner?.startsWith(`${gen} failed`)) this.banner = null;

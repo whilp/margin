@@ -503,6 +503,9 @@ def make(doc, argv):
     if src is None:
         put(doc, new.encode())
     elif not write_if(doc, src, new, text=True):
+        if read(doc) == new:            # another run (another tab) wrote the same
+            print(json.dumps({"changed": False}))
+            return 0
         print(json.dumps({"changed": False, "error": "the document changed meanwhile; run it again"}))
         return 1
     print(json.dumps({"changed": True}))
@@ -601,7 +604,7 @@ def open_cmd(argv):
     if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) and not target.lower().startswith("file:"):
         import backend
         import links
-        to = links.resolve(target, None, None, backend.find_class, names=backend.names)
+        to = links.resolve(target, None, None, backend.find_class, claimers=backend.claimers)
         if "error" in to or "url" in to:
             print(f"margin: {to.get('error') or f'no rule opens {target} in Margin'}", file=sys.stderr)
             return 1
@@ -609,6 +612,7 @@ def open_cmd(argv):
         props.update({k: v for k, v in (("backend", to.get("backend")), ("agent_args", to.get("args"))) if v})
     else:
         path = os.path.abspath(os.path.expanduser(re.sub(r"(?i)^file://", "", target)))
+        path = re.sub(r"(?i)(\.md|\.markdown)\.(py|sh)$", r"\1", path)    # a generator opens what it makes
         if not path.lower().endswith((".md", ".markdown")):
             print(f"margin: {target} isn't a Markdown file", file=sys.stderr)
             return 1
@@ -688,7 +692,7 @@ def link_cmd(argv):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import backend
     import links
-    out = links.resolve(argv[0], argv[1] if len(argv) > 1 and argv[1] else None, argv[2] if len(argv) > 2 else None, backend.find_class, names=backend.names)
+    out = links.resolve(argv[0], argv[1] if len(argv) > 1 and argv[1] else None, argv[2] if len(argv) > 2 else None, backend.find_class, claimers=backend.claimers)
     print(json.dumps(out, ensure_ascii=False))
     return 1 if "error" in out else 0
 

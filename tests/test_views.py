@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,6 +19,19 @@ def write(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         f.write(text)
+
+
+def alive(pid):
+    """PID runs (a zombie waiting for init to reap it doesn't)."""
+    for _ in range(20):
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                    return False
+        except OSError:
+            return False
+        time.sleep(0.05)
+    return True
 
 
 class Generated(unittest.TestCase):
@@ -36,6 +50,40 @@ class Generated(unittest.TestCase):
         with open(self.doc) as f:
             self.assertEqual(f.read(), f"# Made in {os.path.basename(self.root)} foo.md\n")
         self.assertEqual(self.margin("make", self.doc), (0, {"changed": False}))
+
+    def test_a_slow_generator_leaves_nothing_running(self):
+        pid = os.path.join(self.root, "pid")
+        write(self.doc + ".sh", f'sleep 100 &\necho $! > {pid}\nwait\n')
+        old, views.RUN_TIMEOUT = views.RUN_TIMEOUT, 1
+        try:
+            with self.assertRaisesRegex(RuntimeError, "longer than 1 s"):
+                views.make(self.doc)
+        finally:
+            views.RUN_TIMEOUT = old
+        with open(pid) as f:
+            child = int(f.read())
+        self.assertFalse(alive(child))      # killed with its group
+
+    def test_too_much_output_stops_it(self):
+        write(self.doc + ".py", "import sys\nwhile True: sys.stdout.write('x' * 65536)\n")
+        with self.assertRaisesRegex(RuntimeError, "more than 1 MiB"):
+            views.make(self.doc)
+
+    def test_two_runs_at_once_agree(self):
+        write(self.doc + ".py", "import time\ntime.sleep(0.3)\nprint('# Same')\n")
+        write(self.doc, "old\n")
+        cmd = [sys.executable, os.path.join(MOD, "margin.py"), "make", self.doc]
+        runs = [subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) for _ in range(2)]
+        outs = sorted(json.loads(p.communicate()[0])["changed"] for p in runs)
+        self.assertEqual([p.returncode for p in runs], [0, 0])
+        self.assertIn(True, outs)
+
+    def test_margin_py_open_a_generator_opens_its_document(self):
+        r = subprocess.run([sys.executable, os.path.join(MOD, "margin.py"), "open", "--dry-run", self.doc + ".py"],
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(json.dumps(self.doc)[1:-1], r.stdout)
+        self.assertNotIn("foo.md.py", r.stdout)
 
     def test_shell_generator_and_failures(self):
         write(self.doc + ".sh", 'echo "# from sh"\n')

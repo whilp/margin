@@ -30,6 +30,7 @@ Its events:
 author "agent" is the agent; any other is a person's handle. margin_id
 names a thread that began in Margin (the ask's id).
 """
+import hashlib
 import json
 import os
 import re
@@ -71,10 +72,15 @@ class HTTP(Backend):
                                      headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(req, timeout=10) as r:
             doc = json.loads(r.read())
+        # The name as the agent gives it, plus a short hash of the link, so
+        # two links whose names clean up alike keep their own copies.
         name = re.sub(r"[^\w.-]+", "-", str(doc.get("name") or "document")).strip(".-") or "document"
-        path = os.path.join(work, name if name.endswith(".md") else name + ".md")
-        with open(path, "w", encoding="utf-8") as f:
+        name = re.sub(r"\.md$", "", name) + "-" + hashlib.sha256(url.encode()).hexdigest()[:8] + ".md"
+        path = os.path.join(work, name)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
             f.write(str(doc.get("text", "")))
+        os.replace(tmp, path)       # a tab showing it never reads half a file
         return path
 
     def start(self, session):

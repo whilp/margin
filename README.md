@@ -83,7 +83,9 @@ title bar, and what it prints becomes `foo.md`, whole (in the document's
 folder, with `MARGIN_DOC` set; opening `foo.md.py`
 opens `foo.md`). So a script that prints a list of documents is a view of
 them. The result is a real file: comment and chat on it as on any other.
-Click a link to another Markdown file to open it in a new tab.
+Click a link to another Markdown file to open it in a new tab. A tab a link
+opened shows the document as it is and runs its generator only on
+**Refresh**, so a click on a link never runs code by itself.
 
 Times. `<time datetime="2026-12-09T15:02:00Z">Dec 9, 15:02</time>` shows
 as the time from now ("2m ago", "3h ago", "Nov 3"), worked out when the
@@ -112,7 +114,9 @@ in `<app home>/data/margin/backends/` or on your PATH: it is backend
 `<name>`. It says what it is when asked (`margin-<name> describe`: its name,
 the links it opens, what it can do), drives the conversation with `run`
 (JSON lines both ways: Margin sends the comments, it sends back Margin's
-events), and opens the links it claims with `open`. `margin.py backends`
+events), and opens the links it claims with `open` (only a program in
+`data/margin/backends/` claims links; one only on PATH is asked nothing
+until a tab or rule names it). `margin.py backends`
 lists every backend and its links. The protocol is in `cli.py`;
 `examples/margin-echo` is a whole backend in one file.
 

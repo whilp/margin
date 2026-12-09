@@ -24,6 +24,19 @@ from test_driver import FakeScreen  # noqa: E402
 ECHO = os.path.join(HERE, "..", "examples", "margin-echo")
 
 
+def alive(pid):
+    """PID runs (a zombie waiting for init to reap it doesn't)."""
+    for _ in range(20):
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                if f.read().rsplit(")", 1)[1].split()[0] == "Z":
+                    return False
+        except OSError:
+            return False
+        time.sleep(0.05)
+    return True
+
+
 class Programs(unittest.TestCase):
     def setUp(self):
         self.data = tempfile.mkdtemp()
@@ -69,6 +82,49 @@ class Programs(unittest.TestCase):
         with self.assertRaisesRegex(LookupError, "describe: nope"):
             backend.find_class("counted")
 
+    def test_a_failure_is_kept_too(self):
+        log = os.path.join(self.data, "asked")
+        self.program("broken", f"echo x >> {log}\necho no >&2\nexit 1\n")
+        for _ in range(3):
+            with self.assertRaisesRegex(LookupError, "describe: no"):
+                backend.find_class("broken")
+        with open(log) as f:
+            self.assertEqual(len(f.readlines()), 1)
+
+    def test_a_string_where_a_list_belongs_is_nothing(self):
+        self.program("loose", """echo '{"name": "L", "links": "^x:", "features": "shell"}'\n""")
+        cls = backend.find_class("loose")
+        self.assertEqual((cls.links, cls.features), ((), ()))
+
+    def test_a_program_cant_say_it_exited(self):
+        self.assertEqual(cli.CLI.parse(None, {"kind": "exit", "code": 0}), [])
+        self.assertEqual(cli.CLI.parse(None, {"kind": "text", "text": "hi"}), [{"kind": "text", "text": "hi"}])
+
+    def test_only_data_backends_claim_links(self):
+        stranger = tempfile.mkdtemp()
+        log = os.path.join(stranger, "asked")
+        with open(os.path.join(stranger, "margin-stranger"), "w") as f:
+            f.write(f"#!/bin/sh\necho x >> {log}\necho '{{\"links\": [\".\"]}}'\n")
+        os.chmod(os.path.join(stranger, "margin-stranger"), 0o755)
+        os.environ["PATH"] = stranger + os.pathsep + os.environ["PATH"]
+        try:
+            doc = os.path.join(self.data, "doc.md")
+            self.assertEqual(links.resolve("https://example.com/", doc, None, backend.find_class, claimers=backend.claimers),
+                             {"url": "https://example.com/"})
+            self.assertFalse(os.path.exists(log))
+            self.assertIn("stranger", backend.names())      # still a backend a tab or rule may name
+        finally:
+            shutil.rmtree(stranger, ignore_errors=True)
+
+    def test_a_slow_call_leaves_nothing_running(self):
+        pid = os.path.join(self.data, "pid")
+        path = self.program("slow", f"sleep 100 &\necho $! > {pid}\nwait\n")
+        with self.assertRaisesRegex(RuntimeError, "longer than 1 s"):
+            cli.call(path, "history", secs=1)
+        with open(pid) as f:
+            child = int(f.read())
+        self.assertFalse(alive(child))      # killed with its group
+
     def test_wrong_protocol_is_refused(self):
         self.program("future", """echo '{"name": "F", "protocol": 9}'\n""")
         with self.assertRaisesRegex(LookupError, "protocol 9"):
@@ -80,7 +136,7 @@ class Programs(unittest.TestCase):
 
     def test_links_the_program_claims(self):
         doc = os.path.join(self.data, "doc.md")
-        got = links.resolve("echo:hello world", doc, None, backend.find_class, names=backend.names)
+        got = links.resolve("echo:hello world", doc, None, backend.find_class, claimers=backend.claimers)
         self.assertEqual(got, {"path": os.path.join(self.data, "links", "echo", "hello-world.md"), "backend": "echo"})
         with open(got["path"]) as f:
             self.assertEqual(f.readline(), "# hello world\n")
@@ -88,7 +144,7 @@ class Programs(unittest.TestCase):
         with open(os.path.join(self.data, "links.json"), "w") as f:
             json.dump([{"match": "^echo:", "path": doc}], f)
         open(doc, "w").close()
-        self.assertEqual(links.resolve("echo:x", doc, None, backend.find_class, names=backend.names), {"path": doc})
+        self.assertEqual(links.resolve("echo:x", doc, None, backend.find_class, claimers=backend.claimers), {"path": doc})
 
     def test_margin_py_backends(self):
         r = subprocess.run([sys.executable, os.path.join(MOD, "margin.py"), "backends", "--json"], capture_output=True, text=True)

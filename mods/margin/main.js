@@ -28,7 +28,7 @@ import { Views } from "./views.js";
 export default class Margin extends View {
   init(_props, cx) {
     // foo.md.py (or .sh) opened by itself: the document it makes, foo.md.
-    this.file = (props()?.file ?? null)?.replace(/(\.md)\.(py|sh)$/, "$1") ?? null;
+    this.file = (props()?.file ?? null)?.replace(/(\.md|\.markdown)\.(py|sh)$/i, "$1") ?? null;
     this.src = null;
     this.blocks = [];
     this.data = { version: 1, comments: [] };

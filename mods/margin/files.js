@@ -1,6 +1,6 @@
 // Margin's view, part: the document, its threads file and folds: loading, watching, and safe read-modify-write.
 // Its methods join the Margin class (main.js, mixin in ui.js).
-import { readTextFile, writeTextFile, watchFolder, checking, run, pickFiles, exec } from "herdr";
+import { readTextFile, writeTextFile, watchFolder, checking, run, pickFiles, exec, props } from "herdr";
 import { splitBlocks, anchor, remap, tableOf } from "./doc.js";
 import { parse } from "./protocol.js";
 import { carryBy, followFolds } from "./nav.js";
@@ -30,14 +30,17 @@ export class Files {
       try { this.folds = new Set(JSON.parse(folds ?? "{}")[this.file] ?? []); } catch { this.folds = new Set(); }
       const first = !this.filledOnce && !checking();
       if (first) this.filledOnce = true;
-      if (first) this.generatorPath = await this.findGenerator();
+      this.generatorPath = await this.findGenerator();   // each load: a generator may come or go
       if (first) exec("python3", [this.script, "prune", this.file]).catch(() => null);   // pictures pasted, then never sent
       this.setSource(src, cx);
       // Folds kept for headings the document no longer has are forgotten.
       const keys = new Set(headingKeys(this.blocks));
       if (this.blocks.length && [...this.folds].some((k) => !keys.has(k))) this.setFolds(new Set([...this.folds].filter((k) => keys.has(k))));
       this.readThreads(raw);
-      if (first && this.generatorPath) this.makeDoc(cx);
+      // A tab a link opened doesn't run the generator itself: a link (in an
+      // agent's reply, a cloned folder) mustn't run code by being clicked.
+      // Refresh does.
+      if (first && this.generatorPath && !props()?.from_link) this.makeDoc(cx);
       cx.notify();
     });
   }

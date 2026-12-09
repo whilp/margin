@@ -349,10 +349,10 @@ A last line here.
     await settle();
     return sent.find(([n]) => n === "tab.new")?.[1]?.props;
   };
-  eq("margin.py link is asked, with the document", [await tabOf("plan.md", { path: "/w/plan.md" }), calls.at(-1).slice(1)], [{ file: "/w/plan.md" }, ["link", "plan.md", file]]);
-  eq("a plain path keeps this tab's props (its agent)", await tabOf("n.md", { path: "/w/n.md" }, { file, backend: "codex", mode: "plan" }), { file: "/w/n.md", backend: "codex", mode: "plan" });
+  eq("margin.py link is asked, with the document", [await tabOf("plan.md", { path: "/w/plan.md" }), calls.at(-1).slice(1)], [{ file: "/w/plan.md", from_link: true }, ["link", "plan.md", file]]);
+  eq("a plain path keeps this tab's props (its agent)", await tabOf("n.md", { path: "/w/n.md" }, { file, backend: "codex", mode: "plan" }), { file: "/w/n.md", backend: "codex", mode: "plan", from_link: true });
   eq("a rule's backend: that agent with the rule's args, not this tab's props", await tabOf("https://d/1", { path: "/data/links/http/1.md", backend: "http", args: ["http://a"] }),
-    { file: "/data/links/http/1.md", backend: "http", agent_args: ["http://a"] });
+    { file: "/data/links/http/1.md", backend: "http", agent_args: ["http://a"], from_link: true });
   eq("a url goes to the system", [await tabOf("https://x", { url: "https://x" }), opened], [undefined, ["https://x"]]);
   await tabOf("gone.md", { error: "gone.md isn't there" });
   eq("a failure says why", v.banner, "Margin couldn’t open gone.md: gone.md isn't there");
@@ -383,6 +383,14 @@ A last line here.
   v.makeDoc(cx);
   await settle();
   eq("a failing generator says why and leaves the document", [v.banner, v.src], ["foo.md.py failed: foo.md.py: boom", "# Made\n"]);
+  v.making = true;
+  v.edit(true, cx);
+  eq("no editing while it runs (its write would clash with the save)", v.editing, false);
+  v.making = false;
+  fs.delete(`${file}.py`);
+  v.makeDoc(cx);
+  await settle();
+  eq("a generator deleted meanwhile takes its Refresh with it", [v.generatorPath, Boolean(byId(layout(v, cx), "regen"))], [null, false]);
   state.exec = null; state.checking = true;
 }
 
@@ -407,6 +415,25 @@ A last line here.
   const hl = blk(layout(v, cx)).calls.filter(([p]) => p === "highlight_range").map(([, a]) => [a[0], a[1]]);
   eq("its tint lights the label, not the link target", hl, [[l, l + "5m ago".length]]);
   v.sel = null;
+}
+
+// a tab a link opened shows the document as it is; Refresh runs the generator
+{
+  const file = `/w${++n}/foo.md`;
+  fs.clear(); fs.set(`${file}.py`, "print('# Made')\n"); fs.set(file, "# Old\n");
+  state.props = { file, from_link: true };
+  const calls = [];
+  state.exec = async (cmd, argv) => { if (argv[1] === "prune") return { code: 0, stdout: "0" }; calls.push(argv); fs.set(file, "# Made\n"); return { code: 0, stdout: '{"changed": true}', stderr: "" }; };
+  state.checking = false;
+  const v = new Margin(), cx = makeCx();
+  v.init({}, cx);
+  await settle(); await settle();
+  const tree = layout(v, cx);
+  eq("a link's tab doesn't run the generator", [calls.length, v.src, Boolean(byId(tree, "regen"))], [0, "# Old\n", true]);
+  byId(tree, "regen").on.on_click(null, cx);
+  await settle(); await settle();
+  eq("Refresh does", [calls.map((a) => a[1]), v.src], [["make"], "# Made\n"]);
+  state.exec = null; state.checking = true; state.props = {};
 }
 
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;

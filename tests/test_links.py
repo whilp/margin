@@ -76,6 +76,24 @@ class Resolve(unittest.TestCase):
         self.assertEqual(self.go("/notes/%23team/a%20plan.md"),
                          {"path": os.path.join(self.root, "notes", "#team", "a plan.md"), "backend": "codex"})
 
+    def test_a_rule_path_cant_climb_out(self):
+        write(os.path.join(self.root, "secret.md"), "# no\n")
+        self.rule({"match": r"^https://gh/notes/blob/[^/]+/(.+\.md)$", "path": "../notes/{1}"})
+        got = self.go("https://gh/notes/blob/main/..%2F..%2Fsecret.md")
+        self.assertIn("climbs out", got["error"])
+        self.assertEqual(self.go("https://gh/notes/blob/main/plan.md"), {"path": os.path.join(self.root, "notes", "plan.md")})
+
+    def test_file_links(self):
+        plan = os.path.join(self.root, "notes", "plan.md")
+        self.assertEqual(self.go("file://" + plan + "#part"), {"path": plan})
+        self.assertEqual(self.go("file://localhost" + plan + "?x=1"), {"path": plan})
+        self.assertEqual(self.go("file://otherhost/a.md"), {"url": "file://otherhost/a.md"})    # another machine's: not here
+
+    def test_a_backend_that_cant_open_leaves_no_folder(self):
+        self.rule({"match": r"^https://d/", "backend": "claude"})
+        self.assertIn("error", self.go("https://d/1"))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "data", "links", "claude")))
+
     def test_a_rule_sends_a_link_to_a_backend(self):
         self.rule({"match": r"^https://docs\.example\.com/d/(?P<id>\w+)", "backend": "fake", "args": ["http://agent"]})
         got = self.go("https://docs.example.com/d/abc")
@@ -105,7 +123,7 @@ class Resolve(unittest.TestCase):
             sys.path.insert(0, self.root)
             got = links.resolve("https://docs.example.com/d/9", self.doc, self.rules, backend.find_class)
             self.assertEqual(got["backend"], "http")
-            self.assertEqual(os.path.basename(got["path"]), "Plan-Q3.md")
+            self.assertRegex(os.path.basename(got["path"]), r"^Plan-Q3-[0-9a-f]{8}\.md$")    # the link's hash: no clashes
             with open(got["path"]) as f:
                 self.assertEqual(f.read(), "# Plan\n\nFrom the agent.\n")
             self.assertEqual(agent.opened, ["https://docs.example.com/d/9"])

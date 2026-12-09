@@ -197,7 +197,7 @@ export class Actions {
 
 
   edit(on, cx) {
-    if (on === this.editing || this.src === null || (on && (this.moving || this.tooBig))) return;
+    if (on === this.editing || this.src === null || (on && (this.moving || this.tooBig || this.making))) return;
     if (on) {
       const t = theme();
       this.editor = EditorState.new({ language: "markdown", value: this.src, line_numbers: false, folding: false, soft_wrap: true,

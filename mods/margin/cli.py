@@ -2,7 +2,9 @@
 
 A backend need not be Python. Margin treats a program margin-<name> in
 <data>/backends/ (data: <app home>/data/margin, or MARGIN_DATA) or on PATH
-as backend <name> (a backend_<name>.py wins over it). The program speaks
+as backend <name> (a backend_<name>.py wins over it). Only one in
+<data>/backends/ is asked which links it claims (backend.claimers); one
+only on PATH runs when a tab or a link rule names it. The program speaks
 this protocol, version PROTOCOL; each answer is JSON on stdout:
 
   margin-<name> describe
@@ -45,11 +47,8 @@ line on stderr says why.
 import json
 import os
 import re
-import shutil
-import subprocess
-
 from asks import TOOL, system_prompt, wording
-from backend import Process
+from backend import Process, run_capped
 
 PROTOCOL = 1
 NAME = re.compile(r"[a-z][a-z0-9_]*")
@@ -64,10 +63,11 @@ def data_dir():
     return os.path.join(home, "data", "margin")
 
 
-def programs():
-    """{name: path} of every margin-<name> program: data/backends/ first, then PATH."""
+def programs(path=True):
+    """{name: path} of every margin-<name> program: data/backends/ first,
+    then (unless PATH is false) the PATH."""
     found = {}
-    dirs = [os.path.join(data_dir(), "backends")] + os.environ.get("PATH", "").split(os.pathsep)
+    dirs = [os.path.join(data_dir(), "backends")] + (os.environ.get("PATH", "").split(os.pathsep) if path else [])
     for d in dirs:
         try:
             names = sorted(os.listdir(d))
@@ -85,26 +85,33 @@ def program(name):
     return programs().get(name)
 
 
-def call(path, *args, secs=20):
+ANSWER_MAX = 16 * 1024 * 1024   # bytes of one answer
+
+
+def call(path, *args, secs=20, cwd=None, env=None):
     """PATH ARGS..., its JSON answer. RuntimeError says why it failed."""
+    what = f"{os.path.basename(path)} {args[0]}"
     try:
-        r = subprocess.run([path, *args], capture_output=True, timeout=secs, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired:
-        raise RuntimeError(f"{os.path.basename(path)} {args[0]} took longer than {secs} s") from None
+        code, out, err = run_capped([path, *args], secs, ANSWER_MAX, cwd=cwd, env=env)
+    except TimeoutError:
+        raise RuntimeError(f"{what} took longer than {secs} s") from None
+    except OverflowError:
+        raise RuntimeError(f"{what} answered more than {ANSWER_MAX // 1024 // 1024} MiB") from None
     except OSError as e:
         raise RuntimeError(f"can't run {path}: {e.strerror or e}") from None
-    if r.returncode != 0:
-        why = r.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [f"exit {r.returncode}"]
-        raise RuntimeError(f"{os.path.basename(path)} {args[0]}: {why[0]}")
+    if code != 0:
+        why = err.decode("utf-8", "replace").strip().splitlines()[-1:] or [f"exit {code}"]
+        raise RuntimeError(f"{what}: {why[0]}")
     try:
-        return json.loads(r.stdout)
+        return json.loads(out)
     except ValueError:
         raise RuntimeError(f"{os.path.basename(path)} {args[0]} didn't answer JSON") from None
 
 
 def describe(path):
     """What program PATH says it is (`describe`), kept in data/backends.json
-    until the program's file changes."""
+    until the program's file changes. A failure is kept too, so a program
+    that won't answer isn't asked again (and waited for) until it changes."""
     st = os.stat(path)
     stamp = [st.st_mtime_ns, st.st_size]
     cache = os.path.join(data_dir(), "backends.json")
@@ -114,15 +121,22 @@ def describe(path):
     except (OSError, ValueError):
         kept = {}
     hit = kept.get(path) if isinstance(kept, dict) else None
-    if isinstance(hit, dict) and hit.get("stamp") == stamp and isinstance(hit.get("describe"), dict):
-        return hit["describe"]
-    got = call(path, "describe")
-    if not isinstance(got, dict):
-        raise RuntimeError(f"{os.path.basename(path)} describe: expected an object")
-    if got.get("protocol", PROTOCOL) != PROTOCOL:
-        raise RuntimeError(f"{os.path.basename(path)} speaks protocol {got.get('protocol')}, Margin {PROTOCOL}")
+    if isinstance(hit, dict) and hit.get("stamp") == stamp:
+        if isinstance(hit.get("describe"), dict):
+            return hit["describe"]
+        if isinstance(hit.get("error"), str):
+            raise RuntimeError(hit["error"])
+    try:
+        got = call(path, "describe")
+        if not isinstance(got, dict):
+            raise RuntimeError(f"{os.path.basename(path)} describe: expected an object")
+        if got.get("protocol", PROTOCOL) != PROTOCOL:
+            raise RuntimeError(f"{os.path.basename(path)} speaks protocol {got.get('protocol')}, Margin {PROTOCOL}")
+        error = None
+    except RuntimeError as e:
+        error = e
     kept = kept if isinstance(kept, dict) else {}
-    kept[path] = {"stamp": stamp, "describe": got}
+    kept[path] = {"stamp": stamp, "error": str(error)} if error else {"stamp": stamp, "describe": got}
     try:
         os.makedirs(os.path.dirname(cache), exist_ok=True)
         tmp = cache + f".{os.getpid()}"
@@ -131,22 +145,29 @@ def describe(path):
         os.replace(tmp, cache)
     except OSError:
         pass                      # a read-only home: ask again next time
+    if error:
+        raise error
     return got
 
 
-def backend_class(name):
-    """Backend NAME as a class (a CLI subclass bound to its program), or
-    None when there is no margin-NAME. RuntimeError when it is there but
-    won't say what it is."""
-    path = program(name)
+def strings(d, key):
+    """D[KEY] as a tuple of strings: () unless it is a list."""
+    v = d.get(key)
+    return tuple(str(x) for x in v) if isinstance(v, list) else ()
+
+
+def backend_class(name, path=None):
+    """Backend NAME as a class (a CLI subclass bound to its program, PATH
+    if given), or None when there is no margin-NAME. RuntimeError when it
+    is there but won't say what it is."""
+    path = path or program(name)
     if not path:
         return None
     d = describe(path)
-    feats = tuple(str(f) for f in d.get("features") or ())
     return type(f"CLI_{name}", (CLI,), {
         "exe": path, "name": str(d.get("name") or name), "app": f"margin-{name}", "program": path,
-        "modes": tuple(str(m) for m in d.get("modes") or ()), "links": tuple(str(p) for p in d.get("links") or ()),
-        "features": feats, "__module__": __name__})
+        "modes": strings(d, "modes"), "links": strings(d, "links"), "features": strings(d, "features"),
+        "__module__": __name__})
 
 
 class CLI(Process):
@@ -190,7 +211,9 @@ class CLI(Process):
         return self.write({"call": "set_mode", "mode": mode}) if self.proc else True
 
     def parse(self, obj):
-        return [obj] if isinstance(obj.get("kind"), str) else []
+        # exit is Margin's own word for a program that stopped: one still
+        # running can't say it.
+        return [obj] if isinstance(obj.get("kind"), str) and obj["kind"] != "exit" else []
 
     def known(self, session):
         return bool(session) and "resume" in self.features
@@ -198,14 +221,14 @@ class CLI(Process):
     def history(self, session):
         if "history" not in self.features or not session:
             return []
-        got = call(self.exe, "history", session, *self.args)
+        got = call(self.exe, "history", session, *self.args, cwd=self.cwd, env=self.env())
         return [e for e in got if isinstance(e, dict) and isinstance(e.get("kind"), str)] if isinstance(got, list) else []
 
     @classmethod
     def open_link(cls, url, match, args, work):
         if "open-link" not in cls.features:
             raise LookupError(f"{cls.name} can't open links")
-        got = call(cls.exe, "open", url, work, *args)
+        got = call(cls.exe, "open", url, work, *args, cwd=work)
         if not isinstance(got, dict) or not got.get("path"):
             raise RuntimeError(f"{cls.name} open gave no path")
         return got["path"]
