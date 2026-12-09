@@ -22,7 +22,8 @@ regular expression, searched in the link) fits wins:
             data/margin/links/<backend>/)
   args      that agent's own arguments (the tab's agent_args)
 
-With no rule that fits, a link to a Markdown file (relative to the document,
+With no rule that fits, a backend that claims the link (Backend.links, or
+a margin-<name> program's describe: see cli.py) opens it. With none, a link to a Markdown file (relative to the document,
 or file://) opens in a new Margin tab with the same agent; anything else
 goes to the system (a browser).
 
@@ -40,6 +41,8 @@ MARKDOWN = (".md", ".markdown")
 def default_rules():
     """<app home>/data/margin/links.json, where margin.py is installed in
     <app home>/mods/margin/."""
+    if os.environ.get("MARGIN_DATA"):
+        return os.path.join(os.environ["MARGIN_DATA"], "links.json")
     home = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     return os.path.join(home, "data", "margin", "links.json")
 
@@ -93,11 +96,27 @@ def local(url, doc_dir):
     return os.path.normpath(os.path.join(doc_dir, os.path.expanduser(p))) if p else None
 
 
-def resolve(url, doc=None, rules_path=None, find_class=None, data=None):
+def by_backend(url, m, name, cls, args, work_root, out):
+    """URL handed to backend NAME (class CLS) to open as a working copy."""
+    try:
+        work = os.path.join(work_root, "links", name)
+        os.makedirs(work, exist_ok=True)
+        p = cls.open_link(url, m, list(args or []), work)
+    except Exception as e:      # the backend's own failure, said
+        return {"error": f"{name} couldn't open {url}: {e}"}
+    if not p or not os.path.isfile(p):
+        return {"error": f"{name} opened {url} but gave no file"}
+    return {"path": os.path.abspath(p), **out}
+
+
+def resolve(url, doc=None, rules_path=None, find_class=None, data=None, names=None):
     """Where URL, clicked in DOC, goes (see the module's docstring).
-    FIND_CLASS is backend.find_class; DATA the folder for working copies
-    (default: beside the rules)."""
+    FIND_CLASS is backend.find_class; NAMES, backend.names, lists the
+    backends whose own link patterns (Backend.links, a program's
+    describe) are tried after the rules; DATA the folder for working
+    copies (default: beside the rules)."""
     rules_path = rules_path or default_rules()
+    work_root = data or os.path.dirname(os.path.abspath(rules_path))
     doc_dir = os.path.dirname(os.path.abspath(doc)) if doc else os.getcwd()
     try:
         rules = read_rules(rules_path)
@@ -118,14 +137,21 @@ def resolve(url, doc=None, rules_path=None, find_class=None, data=None):
             return {"error": f"{url} needs backend {r['backend']!r}, which can't load here"}
         try:
             cls = find_class(r["backend"])
-            work = os.path.join(data or os.path.dirname(os.path.abspath(rules_path)), "links", r["backend"])
-            os.makedirs(work, exist_ok=True)
-            p = cls.open_link(url, m, list(r.get("args") or []), work)
-        except Exception as e:      # the backend's own failure, said
+        except Exception as e:
             return {"error": f"{r['backend']} couldn't open {url}: {e}"}
-        if not p or not os.path.isfile(p):
-            return {"error": f"{r['backend']} opened {url} but gave no file"}
-        return {"path": os.path.abspath(p), **out}
+        return by_backend(url, m, r["backend"], cls, r.get("args"), work_root, out)
+    for name in (names() if names and find_class else []):
+        try:
+            cls = find_class(name)
+        except Exception:          # one that won't load claims nothing
+            continue
+        for pat in getattr(cls, "links", ()) or ():
+            try:
+                m = re.search(pat, url)
+            except re.error:
+                continue
+            if m:
+                return by_backend(url, m, name, cls, [], work_root, {"backend": name})
     p = local(url, doc_dir)
     if p and p.lower().endswith(MARKDOWN):
         return {"path": p} if os.path.isfile(p) else {"error": f"{p} isn't there"}

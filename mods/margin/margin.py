@@ -601,7 +601,7 @@ def open_cmd(argv):
     if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) and not target.lower().startswith("file:"):
         import backend
         import links
-        to = links.resolve(target, None, None, backend.find_class)
+        to = links.resolve(target, None, None, backend.find_class, names=backend.names)
         if "error" in to or "url" in to:
             print(f"margin: {to.get('error') or f'no rule opens {target} in Margin'}", file=sys.stderr)
             return 1
@@ -645,6 +645,40 @@ def open_cmd(argv):
     return 0
 
 
+@command_line("backends", "[--json]", 1, "the agents Margin can run, and the links each opens",
+              "Built in: backend_<name>.py beside margin.py (claude, codex, ...). Programs: margin-<name> in "
+              "<app home>/data/margin/backends/ or on PATH, which say what they are when asked (`margin-<name> "
+              "describe`; the protocol is in cli.py). A backend_<name>.py wins over a program of the same name. "
+              "--json prints [{name, kind, path?, links, features, error?}].")
+def backends_cmd(argv):
+    if argv not in ([], ["--json"]):
+        raise Usage("backends")
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import backend
+    rows = []
+    for name in backend.names():
+        row = {"name": name}
+        try:
+            cls = backend.find_class(name)
+            path = getattr(cls, "exe", None)
+            row.update({"kind": "program" if path else "built in", "agent": cls.name, "links": list(cls.links),
+                        "features": list(getattr(cls, "features", ()))})
+            if path:
+                row["path"] = path
+        except Exception as e:
+            row.update({"kind": "broken", "error": str(e)})
+        rows.append(row)
+    if argv:
+        print(json.dumps(rows, ensure_ascii=False))
+        return 0
+    for r in rows:
+        line = f"{r['name']:<10} {r.get('agent', ''):<10} {r['kind']}" + (f"  {r['path']}" if r.get("path") else "")
+        print(line + (f"\n{'':<10} {r['error']}" if r.get("error") else ""))
+        for p in r.get("links", []):
+            print(f"{'':<10} opens {p}")
+    return 0
+
+
 @command_line("link", "URL [DOC] [RULES]", 2, "where a link clicked in DOC goes (link interceptors)",
               "Tries the rules in RULES (default <app home>/data/margin/links.json; see links.py for the format) "
               "in order; with none that fits, a Markdown file opens in Margin and anything else goes to the system. "
@@ -654,7 +688,7 @@ def link_cmd(argv):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import backend
     import links
-    out = links.resolve(argv[0], argv[1] if len(argv) > 1 and argv[1] else None, argv[2] if len(argv) > 2 else None, backend.find_class)
+    out = links.resolve(argv[0], argv[1] if len(argv) > 1 and argv[1] else None, argv[2] if len(argv) > 2 else None, backend.find_class, names=backend.names)
     print(json.dumps(out, ensure_ascii=False))
     return 1 if "error" in out else 0
 

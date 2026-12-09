@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""margin-echo: a command-line Margin backend, in one file (cli.py has the
+protocol). Its "agent" has no model: it echoes. Copy it to
+<app home>/data/margin/backends/ (or anywhere on PATH), make it executable,
+and open a document with `margin.py open doc.md --backend echo`.
+
+  margin-echo describe            what it is
+  margin-echo run                 a conversation, JSON lines both ways
+  margin-echo open URL WORKDIR    echo:<words> links become a document
+
+One comment is answered by the turn's last words. Comments sent together
+are answered each in its own thread, through the margin tool (a margin
+event, then Margin's margin_done), like a remote agent would.
+"""
+import json
+import os
+import re
+import sys
+import uuid
+
+
+def emit(**ev):
+    print(json.dumps(ev), flush=True)
+
+
+def run():
+    session, pending = None, {}
+    for line in sys.stdin:
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        call = msg.get("call")
+        if call == "start":
+            session = msg.get("session") or str(uuid.uuid4())
+            emit(kind="ready", session=session, model="echo")
+        elif call == "send":
+            m, turn = msg["msg"], msg["msg"]["turn"]
+            emit(kind="turn_start", turn=turn)
+            if m.get("asks"):
+                for i, ask in enumerate(m["asks"]):
+                    cid = f"{turn}-{i}"
+                    pending[cid] = turn
+                    emit(kind="margin", id=cid, input={"command": "reply", "thread": ask["id"], "text": f"Echo: {ask['text']}"})
+                # the turn ends once Margin has answered every margin call (margin_done below)
+            else:
+                text = f"Echo: {m['ask']['text']}" if m.get("ask") else f"Echo: {m.get('text', '')}"
+                emit(kind="text", text=text)
+                emit(kind="turn_end", turns=[turn], reason="done", text=text)
+        elif call == "margin_done":
+            turn = pending.pop(msg["id"], None)
+            if turn and turn not in pending.values():
+                emit(kind="turn_end", turns=[turn], reason="done", text="Echoed each one.")
+        elif call == "interrupt":
+            for turn in set(pending.values()):
+                emit(kind="turn_end", turns=[turn], reason="interrupted", text="")
+            pending.clear()
+        # answer and set_mode: this agent never asks, and has no modes
+
+
+def main(argv):
+    cmd = argv[0] if argv else ""
+    if cmd == "describe":
+        print(json.dumps({"name": "Echo", "protocol": 1, "links": ["^echo:"], "features": ["open-link"]}))
+    elif cmd == "run":
+        run()
+    elif cmd == "open" and len(argv) >= 3:
+        words = argv[1].split(":", 1)[1]
+        path = os.path.join(argv[2], (re.sub(r"[^\w-]+", "-", words).strip("-") or "echo") + ".md")
+        with open(path, "w") as f:
+            f.write(f"# {words}\n\nOpened from {argv[1]}.\n")
+        print(json.dumps({"path": path}))
+    else:
+        print("usage: margin-echo describe | run | open URL WORKDIR", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

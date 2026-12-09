@@ -1,0 +1,181 @@
+"""Command-line backends (cli.py): a margin-<name> program found, described
+and driven by the real Driver; its links; margin.py backends."""
+import json
+import os
+import selectors
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MOD = os.path.join(HERE, "..", "mods", "margin")
+sys.path.insert(0, MOD)
+sys.path.insert(0, HERE)
+import backend  # noqa: E402
+import cli  # noqa: E402
+import links  # noqa: E402
+import margin  # noqa: E402
+from driver import Driver  # noqa: E402
+from test_driver import FakeScreen  # noqa: E402
+
+ECHO = os.path.join(HERE, "..", "examples", "margin-echo")
+
+
+class Programs(unittest.TestCase):
+    def setUp(self):
+        self.data = tempfile.mkdtemp()
+        self.bin = os.path.join(self.data, "backends")
+        os.makedirs(self.bin)
+        shutil.copy(ECHO, self.bin)
+        self.env = {"MARGIN_DATA": self.data, "PATH": os.environ["PATH"]}
+        self.old = {k: os.environ.get(k) for k in self.env}
+        os.environ.update(self.env)
+
+    def tearDown(self):
+        for k, v in self.old.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.data, ignore_errors=True)
+
+    def program(self, name, body, mode=0o755):
+        path = os.path.join(self.bin, f"margin-{name}")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + body)
+        os.chmod(path, mode)
+        return path
+
+    def test_found_described_and_kept(self):
+        self.program("plain", "echo '{}'\n", mode=0o644)                 # not executable: not a backend
+        self.program("Bad", "echo '{}'\n")                               # not a backend name
+        self.assertEqual(cli.programs(), {"echo": os.path.join(self.bin, "margin-echo")})
+        self.assertIn("echo", backend.names())
+        cls = backend.find_class("echo")
+        self.assertEqual((cls.name, cls.links, cls.features, cls.modes), ("Echo", ("^echo:",), ("open-link",), ()))
+        with open(os.path.join(self.data, "backends.json")) as f:
+            self.assertIn("margin-echo", next(iter(json.load(f))))
+        # The answer is kept: a second look runs nothing, until the program changes.
+        log = os.path.join(self.data, "asked")
+        self.program("counted", f"""echo x >> {log}\necho '{{"name": "Counted"}}'\n""")
+        for _ in range(3):
+            self.assertEqual(backend.find_class("counted").name, "Counted")
+        with open(log) as f:
+            self.assertEqual(len(f.readlines()), 1)
+        self.program("counted", "echo nope >&2\nexit 3\n")
+        with self.assertRaisesRegex(LookupError, "describe: nope"):
+            backend.find_class("counted")
+
+    def test_wrong_protocol_is_refused(self):
+        self.program("future", """echo '{"name": "F", "protocol": 9}'\n""")
+        with self.assertRaisesRegex(LookupError, "protocol 9"):
+            backend.find_class("future")
+
+    def test_a_built_in_backend_wins(self):
+        self.program("claude", """echo '{"name": "Impostor"}'\n""")
+        self.assertEqual(backend.find_class("claude").name, "Claude")
+
+    def test_links_the_program_claims(self):
+        doc = os.path.join(self.data, "doc.md")
+        got = links.resolve("echo:hello world", doc, None, backend.find_class, names=backend.names)
+        self.assertEqual(got, {"path": os.path.join(self.data, "links", "echo", "hello-world.md"), "backend": "echo"})
+        with open(got["path"]) as f:
+            self.assertEqual(f.readline(), "# hello world\n")
+        # A rule of yours comes first.
+        with open(os.path.join(self.data, "links.json"), "w") as f:
+            json.dump([{"match": "^echo:", "path": doc}], f)
+        open(doc, "w").close()
+        self.assertEqual(links.resolve("echo:x", doc, None, backend.find_class, names=backend.names), {"path": doc})
+
+    def test_margin_py_backends(self):
+        r = subprocess.run([sys.executable, os.path.join(MOD, "margin.py"), "backends", "--json"], capture_output=True, text=True)
+        rows = {row["name"]: row for row in json.loads(r.stdout)}
+        self.assertEqual((rows["echo"]["kind"], rows["echo"]["links"], rows["claude"]["kind"]), ("program", ["^echo:"], "built in"))
+        r = subprocess.run([sys.executable, os.path.join(MOD, "margin.py"), "backends"], capture_output=True, text=True)
+        self.assertIn("opens ^echo:", r.stdout)
+
+
+class Conversation(unittest.TestCase):
+    """The echo program behind the real driver: one comment, then a batch
+    answered through the margin tool."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.doc = os.path.join(self.dir, "doc.md")
+        with open(self.doc, "w") as f:
+            f.write("The cat sat on the mat.\n")
+        os.environ["MARGIN_DATA"] = self.dir
+        os.makedirs(os.path.join(self.dir, "backends"))
+        shutil.copy(ECHO, os.path.join(self.dir, "backends"))
+        self.be = backend.load("echo", cwd=self.dir, doc=self.doc, script="/m/margin.py")
+        self.d = Driver(self.doc, os.path.join(self.dir, "chan"), None, self.be, FakeScreen())
+        self.d.GUARD = 0
+
+    def tearDown(self):
+        self.be.stop()
+        os.environ.pop("MARGIN_DATA", None)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def queue(self, *comments):
+        ask = lambda cid, q, t: {"kind": "comment", "doc": "doc.md", "id": cid, "line": 1, "quote": q, "text": t}
+        data = {"version": 1, "comments": []}
+        for i, (cid, q, t, batch) in enumerate(comments):
+            start = "The cat sat on the mat.\n".index(q)
+            data["comments"].append({"id": cid, "quote": q, "start": start, "end": start + len(q), "status": "queued", "created": i,
+                                     "ask": ask(cid, q, t), "thread": [{"who": "you", "text": t, "at": i}], **({"batch": batch} if batch else {})})
+        with open(margin.sidecar(self.doc), "w") as f:
+            json.dump(data, f)
+
+    def threads(self):
+        with open(margin.sidecar(self.doc)) as f:
+            return {c["id"]: c for c in json.load(f)["comments"]}
+
+    def run_turn(self):
+        sel = selectors.DefaultSelector()
+        self.d.ensure()
+        end = time.time() + 10
+        while not self.be.fds() and time.time() < end:
+            time.sleep(0.05)
+        for f in self.be.fds():
+            sel.register(f, selectors.EVENT_READ)
+        self.d.pump()
+        while (self.d.turn or not self.d.session) and time.time() < end:
+            sel.select(0.2)
+            for ev in self.d.call(self.be.read) or []:
+                self.d.on(ev)
+            if not self.d.turn:
+                self.d.pump()
+        self.assertIsNone(self.d.turn, "the turn never ended")
+
+    def test_one_comment_then_a_batch(self):
+        self.queue(("c1", "The cat", "Which cat?", None))
+        self.run_turn()
+        th = self.threads()
+        self.assertEqual((th["c1"]["status"], th["c1"]["thread"][-1]["text"], th["c1"]["thread"][-1]["agent"]),
+                         ("answered", "Echo: Which cat?", "Echo"))
+        self.assertTrue(self.d.session)
+        self.queue(("c1", "The cat", "Which cat?", "b1"), ("c2", "mat", "Rug?", "b1"))
+        self.run_turn()
+        th = self.threads()
+        for cid, said in (("c1", "Echo: Which cat?"), ("c2", "Echo: Rug?")):
+            self.assertEqual((th[cid]["status"], th[cid]["thread"][-1]["text"]), ("answered", said))
+
+    def test_the_agent_was_told_about_the_tool_not_margin_py(self):
+        sent = []
+        real = self.be.write
+        self.be.write = lambda obj: (sent.append(obj), real(obj))[1]
+        self.queue(("c1", "The cat", "Which cat?", None))
+        self.run_turn()
+        start = next(m for m in sent if m["call"] == "start")
+        self.assertNotIn("script", start)                 # no shell feature
+        self.assertEqual(start["tool"]["name"], "margin")
+        self.assertNotIn("python3", start["system"])
+        send = next(m for m in sent if m["call"] == "send")
+        self.assertTrue(send["text"].startswith("[margin doc.md c1"))
+
+
+if __name__ == "__main__":
+    unittest.main()

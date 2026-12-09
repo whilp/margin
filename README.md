@@ -28,7 +28,7 @@ Claude is the default agent. The tab's `backend` prop picks another:
 It installs everything under the name `margin`, beside any other
 Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js` and its parts, `doc.js`, `view.js`, `nav.js`, `panes.js`, `protocol.js`,
 `driver.py`, `threads.py`, `pane.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
-`views.py`, `links.py`, `margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
+`views.py`, `links.py`, `cli.py`, `margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
 `layouts/margin.json` and `margin.svg`, `themes/pierre-dark-colorblind.json`
 (a layout or theme you changed is kept as `.bak`), `data/margin/` (image
 copies), and its keys merged into `keys.json` (it never replaces a key you
@@ -100,6 +100,15 @@ working copy) and runs the new tab:
 The first rule that matches wins; with none, a Markdown file opens in
 Margin and anything else in the browser. `margin.py link URL DOC` shows
 where a link would go. See `links.py`, and `open_link` in `backend.py`.
+
+Backends as programs. An agent can be any program named `margin-<name>`,
+in `<app home>/data/margin/backends/` or on your PATH: it is backend
+`<name>`. It says what it is when asked (`margin-<name> describe`: its name,
+the links it opens, what it can do), drives the conversation with `run`
+(JSON lines both ways: Margin sends the comments, it sends back Margin's
+events), and opens the links it claims with `open`. `margin.py backends`
+lists every backend and its links. The protocol is in `cli.py`;
+`examples/margin-echo` is a whole backend in one file.
 
 The command line. `margin.py` with no arguments lists its commands, and
 `margin.py help COMMAND` (or `COMMAND --help`) explains one. To open a
@@ -325,6 +334,7 @@ in one file; `tests/test_remote.py` runs it against a fake agent.
   uses to start, reply to and resolve threads, and the mod's (generators,
   links, image copies). `margin.py` with no arguments lists them.
 - `mods/margin/links.py`: link interceptors (rules in `links.json`).
+- `mods/margin/cli.py`: command-line backends (`margin-<name>` programs) and their protocol.
 - `mods/margin-toast`: the layout's notifications, quiet about the agent
   of the Margin tab you are in.
 - `examples/backend_http.py`: an example remote backend (an agent

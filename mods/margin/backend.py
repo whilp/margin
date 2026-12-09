@@ -262,6 +262,7 @@ class Backend:
     commands = ""              # for /help: the agent's own /commands that work here
     slash = ()                 # its /command names for tab completion, until ready lists them
     key = None                 # the name it was loaded by (backend_<key>.py); load() sets it
+    links = ()                 # link patterns (regular expressions) it opens itself (open_link; links.py tries them)
 
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
         self.cwd, self.doc, self.script = cwd, doc, script
@@ -571,8 +572,8 @@ def proc_info(pid, what):
 
 
 def find_class(name):
-    """The Backend subclass in backend_NAME.py. LookupError when there
-    is no such backend."""
+    """The Backend subclass in backend_NAME.py, else the program
+    margin-NAME's (cli.py). LookupError when there is no such backend."""
     if not re.fullmatch(r"[a-z][a-z0-9_]*", name or ""):
         raise LookupError(f"no backend {name!r}")
     try:
@@ -580,11 +581,27 @@ def find_class(name):
     except ModuleNotFoundError as e:
         if e.name != f"backend_{name}":
             raise
+        import cli
+        try:
+            found = cli.backend_class(name)
+        except RuntimeError as err:
+            raise LookupError(f"backend {name!r}: {err}") from None
+        if found:
+            return found
         raise LookupError(f"no backend {name!r}") from None
     for v in vars(mod).values():
         if isinstance(v, type) and issubclass(v, Backend) and v.__module__ == mod.__name__:
             return v
     raise LookupError(f"backend_{name}.py has no Backend")
+
+
+def names():
+    """Every backend's name: backend_*.py beside this file, and margin-*
+    programs (cli.py), sorted."""
+    import cli
+    here = os.path.dirname(os.path.abspath(__file__))
+    mine = {f[len("backend_"):-3] for f in os.listdir(here) if re.fullmatch(r"backend_[a-z][a-z0-9_]*\.py", f)}
+    return sorted(mine | set(cli.programs()))
 
 
 def load(name, **kw):
