@@ -6,6 +6,7 @@ import { ownParagraph, readline, quoteOf } from "./doc.js";
 import { tintsOf, snapWords } from "./view.js";
 import { fromAgent, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, canReply, resend, setResolved } from "./protocol.js";
 import { KEYS, FOLD_KEYS } from "./keys.js";
+import { REVIEW_KEYS, LIST_KEYS } from "./walk.js";
 
 export class Actions {
 
@@ -178,6 +179,8 @@ export class Actions {
     if (this.help) { this.help = false; cx.notify(); return true; }
     if (this.otherFor) { this.otherFor = null; this.other.set_value(""); this.handle.focus(); cx.notify(); return true; }
     if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.editMsg = null; this.draft.set_value(""); this.reply.set_value(""); this.attach = { draft: [], reply: [] }; this.handle.focus(); cx.notify(); return true; }
+    if (this.listing) { this.listing = false; cx.notify(); return true; }
+    if (this.review) { this.review = false; cx.notify(); return true; }
     return false;
   }
 
@@ -272,7 +275,8 @@ export class Actions {
       if (FOLD_KEYS[k]) { this.kb = true; FOLD_KEYS[k](this); }
       cx.stop_propagation(); return cx.notify();
     }
-    const act = KEYS[k];
+    if (this.listing) { const a = LIST_KEYS[k]; if (a) { this.kb = true; a(this, cx); } cx.stop_propagation(); return cx.notify(); }
+    const act = (this.review && REVIEW_KEYS[k]) || KEYS[k];
     if (!act) return;
     this.kb = true;
     act(this, cx);

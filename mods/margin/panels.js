@@ -3,6 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, Input } from "gpui-base";
 import { GUTTER, MEASURE, columns, tintsOf, rgb, mix } from "./view.js";
+import { ORDER_NAMES } from "./nav.js";
 import { previewLines, drafts } from "./protocol.js";
 import { agentStatus } from "./panes.js";
 import { MONO, ringPath } from "./ui.js";
@@ -84,6 +85,11 @@ export class Panels {
           ? div().text_color(t.dim).child([this.agentName(), this.drv?.model, this.drv?.effort].filter(Boolean).join(" · "))
           : div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text))
         .child(this.contextRing(t) ?? div()))
+      // After ] or [: where the walk is, in which order; a click picks the next order.
+      .when(!this.review && Boolean(this.open) && this.walked === this.open, (el) => {
+        const { i, n } = this.walkPlace();
+        return i ? el.child(btn("walk", `${ORDER_NAMES[this.order]} · ${i} of ${n}`, () => this.cycleOrder())) : el;
+      })
       .when(drafts(this.data).length > 0, (el) => el.child(btn("send-drafts", (() => { const n = drafts(this.data).length; return n === 1 ? "Send 1 draft" : `Send ${n} drafts`; })(),
         (cx) => this.sendDrafts(cx))))
       .when(resolved > 0, (el) => el.child(btn("resolved", this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`,

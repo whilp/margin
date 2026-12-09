@@ -4,11 +4,12 @@ import { readTextFile, writeTextFile, appHome, checking } from "herdr";
 import { sentences, words, imageOf, visibleWords, hintLabels, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, cells,
   rows as tableRowSpans } from "./doc.js";
 import { blockTops, landOn } from "./view.js";
-import { blockAt, threadsAt, nextThread, findText } from "./nav.js";
+import { blockAt, threadsAt, findText } from "./nav.js";
 import { MOD } from "./ui.js";
 
 // One key, one verb. Movement is j/k and the arrows; selection grows from a
-// sentence; c comments; / finds and selects; ] and [ walk the threads.
+// sentence; c comments; / finds and selects; ] and [ walk the threads
+// (walk.js: q reviews them one at a time, ⇧c lists them).
 export const KEYS = {
   "j": (v) => v.go(v.cursor + 1), "down": (v) => v.go(v.cursor + 1), "ctrl-n": (v) => v.go(v.cursor + 1),
   "k": (v) => v.go(v.cursor - 1), "up": (v) => v.go(v.cursor - 1), "ctrl-p": (v) => v.go(v.cursor - 1),
@@ -37,6 +38,7 @@ export const KEYS = {
   "/": (v) => v.startFind(), "ctrl-f": (v) => v.startFind(),
   "n": (v) => v.findFrom((v.sel?.start ?? 0) + 1, 1), "shift-n": (v) => v.findFrom((v.sel?.start ?? 1) - 1, -1),
   "]": (v) => v.thread(1), "[": (v) => v.thread(-1),
+  "q": (v) => v.startReview(), "shift-q": (v) => v.cycleOrder(), "shift-c": (v) => v.openList(),
   "o": (v) => { const c = v.current(); if (c) v.open = v.open === c.id ? null : c.id; },
   "r": (v) => { const c = v.quoteSel ? { id: v.quoteSel.id } : v.current(); if (c) v.startReply(c.id); },
   "x": (v, cx) => { const c = v.current(); if (c && c.status !== "draft") v.resolve(c.id, c.status !== "resolved", cx); },
@@ -71,9 +73,12 @@ export const HELP = [
   ["+ -", "grow to sentence, block; back"], ["⇧← ⇧→", "end in, out by a word"],
   ["/ n N", "find, next, previous"],
   ["Discuss"],
-  ["c ⏎", "comment on the selection"], ["⏎ in a comment", "keep it as a draft"], ["r on a draft", "add to it (Edit on its card changes it)"], ["⌃⏎", "send it now; elsewhere, send every draft"], ["⌘v", "comment with the image you copied"], ["] [", "next, previous thread"], ["r x o", "reply, resolve, fold"], ["select in a thread, r", "reply quoting it"],
+  ["c ⏎", "comment on the selection"], ["⏎ in a comment", "keep it as a draft"], ["r on a draft", "add to it (Edit on its card changes it)"], ["⌃⏎", "send it now; elsewhere, send every draft"], ["⌘v", "comment with the image you copied"], ["r x o", "reply, resolve, fold"], ["select in a thread, r", "reply quoting it"],
   ["⇧r", "resend an interrupted message"], ["y a d", "allow, always allow, deny the first request"],
   ["1–9", "answer the first question"],
+  ["Threads, one by one"],
+  ["] [", "next, previous thread"], ["⇧q", "order: waiting on you, doc, newest, oldest"],
+  ["q", "review them: x resolves and goes on, esc ends"], ["⇧c", "list them all; ⏎ goes, q reviews from there"],
   ["Sections"],
   ["za", "fold, unfold this section"], ["zc zo", "fold, unfold it"], ["zM zR", "fold, unfold everything"],
   ["zm zr", "show a heading level less, more"], ["z1–6", "show headings down to that level"],
@@ -323,15 +328,6 @@ export class Keys {
   threadsAt(i) { return threadsAt(this.data.comments, this.blocks[i], this.showResolved); }
 
   // ] and [: the next thread, opened and brought on screen.
-  thread(dir) {
-    const next = nextThread(this.data.comments, this.blocks[this.cursor].start, this.open, dir, this.showResolved);
-    if (!next) return;
-    this.open = next.id; this.hover = next.id;
-    const i = this.blockAt(next.start);
-    this.reveal(i);
-    this.go(i);
-  }
-
   // The thread keys act on: the open one, else the first beside the
   // keyboard's block. Once a frame: every card asks.
   current() { return this.once("current", () => this.data.comments.find((c) => c.id === this.open) ?? this.threadsAt(this.cursor)[0] ?? null); }

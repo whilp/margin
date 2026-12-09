@@ -4,7 +4,7 @@ import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineO
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, segToSrc, plainCell, tintRanges, snapWords, hintOverlay, ownWords,
   threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop, linkTarget } from "../mods/margin/view.js";
-import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers } from "../mods/margin/nav.js";
+import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers, walkOrder, groupOf, stepFrom, nextOrder, lastAt, ago } from "../mods/margin/nav.js";
 import { findSelf, findAgentPane, agentStatus, liveFiles } from "../mods/margin/panes.js";
 
 const results = [];
@@ -13,6 +13,34 @@ const eq = (name, got, want) => {
   results.push(ok ? `ok   ${name}` : `FAIL ${name}\n     got  ${JSON.stringify(got)}\n     want ${JSON.stringify(want)}`);
 };
 const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
+
+// going through threads one by one
+{
+  const at = (t) => [{ who: "agent", text: "a", at: t }];
+  const cs = [
+    { id: "c1", start: 50, status: "answered", seen: true, thread: [{ who: "you", text: "q", at: 1 }, ...at(30)] },
+    { id: "c2", start: 10, status: "queued", thread: [{ who: "you", text: "q", at: 40 }] },
+    { id: "c3", start: 30, status: "answered", thread: at(20) },
+    { id: "c4", start: 40, status: "interrupted", thread: [{ who: "you", text: "q", at: 10 }] },
+    { id: "c5", start: 20, status: "draft", thread: [{ who: "you", text: "d", at: 50 }] },
+    { id: "c6", start: 0, status: "resolved", thread: at(60) },
+    { id: "c7", start: 60, status: "sent", thread: [{ who: "you", text: "q", at: 5 }] },
+  ];
+  const ids = (xs) => xs.map((c) => c.id);
+  eq("waiting on you: ended early, unread, answered, then with the agent", ids(walkOrder(cs, "you")), ["c4", "c3", "c1", "c2", "c7"]);
+  eq("the thread the agent asks in comes first", ids(walkOrder(cs, "you", { asking: "c7" })), ["c7", "c4", "c3", "c1", "c2"]);
+  eq("doc order", ids(walkOrder(cs, "doc")), ["c2", "c3", "c4", "c1", "c7"]);
+  eq("newest by last message", ids(walkOrder(cs, "newest")), ["c2", "c1", "c3", "c4", "c7"]);
+  eq("oldest", ids(walkOrder(cs, "oldest")), ["c7", "c4", "c3", "c1", "c2"]);
+  eq("drafts and resolved only when asked", ids(walkOrder(cs, "doc", { drafts: true, resolved: true })), ["c6", "c2", "c5", "c3", "c4", "c1", "c7"]);
+  eq("groups", cs.map((c) => groupOf(c, null)), [2, 3, 1, 0, 4, 5, 3]);
+  const list = walkOrder(cs, "doc");
+  eq("a step goes round the ends", [stepFrom(list, "c7", 1).id, stepFrom(list, "c2", -1).id, stepFrom(list, "c3", 1).id], ["c2", "c7", "c4"]);
+  eq("with nothing open a step starts at an end", [stepFrom(list, null, 1).id, stepFrom(list, null, -1).id, stepFrom([], null, 1)], ["c2", "c7", null]);
+  eq("orders go round", [nextOrder("you"), nextOrder("oldest")], ["doc", "you"]);
+  eq("a thread with no messages dates from when it was made", lastAt({ created: 7 }), 7);
+  eq("how long ago", [ago(0, 10e3), ago(0, 200e3), ago(0, 7300e3), ago(0, 3 * 86400e3)], ["now", "3m", "2h", "3d"]);
+}
 
 // a pasted image is a paragraph of its own
 {

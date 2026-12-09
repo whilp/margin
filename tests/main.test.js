@@ -282,6 +282,51 @@ A last line here.
   eq("a mouse down anywhere else drops the quote", v.quoteSel, null);
 }
 
+// threads one by one: ] [ in an order, review (q), the list (⇧c)
+{
+  const doc = DOC;
+  const { v, cx, side } = await mount(doc, { version: 1, comments: [
+    comment("c1", doc, "cat", "answered", { thread: [{ who: "you", text: "q", at: 1 }, { who: "agent", text: "old answer", at: 2 }] }),
+    comment("c2", doc, "warm", "interrupted"),
+    comment("c3", doc, "last line", "answered", { thread: [{ who: "agent", text: "new thread", at: 3 }] }),
+    comment("c4", doc, "Numbers", "resolved"),
+  ] });
+  layout(v, cx);
+  key(v, cx, "]");
+  eq("] goes first to what waits on you", v.open, "c2");
+  key(v, cx, "]"); key(v, cx, "]");
+  eq("then unread, then answered", v.open, "c1");
+  let tree = layout(v, cx);
+  eq("the title bar says where the walk is", textOf(byId(tree, "walk")), "Waiting on you · 3 of 3");
+  key(v, cx, "shift-q");
+  eq("⇧q picks the next order", v.order, "doc");
+  key(v, cx, "]");
+  eq("doc order goes on from the open thread", v.open, "c2");
+  key(v, cx, "shift-q"); key(v, cx, "shift-q"); key(v, cx, "shift-q");
+  key(v, cx, "q");
+  tree = layout(v, cx);
+  eq("q reviews from the open thread", [v.review, v.open, textOf(byId(tree, "review-bar")).startsWith("Review · 1 of 3")], [true, "c2", true]);
+  eq("reviewing, only its card shows", Boolean(byId(tree, "slot-c1")), false);
+  eq("reviewing, the rest of the page fades", byId(tree, "bd-0").calls.some(([p, x]) => p === "opacity" && x[0] === 0.3), true);
+  key(v, cx, "x");
+  await settle();
+  eq("x resolves and goes on", [threadsIn(side).comments.find((c) => c.id === "c2").status, v.open], ["resolved", "c3"]);
+  tree = layout(v, cx);
+  eq("an unread thread, once read, keeps its place in the review", textOf(byId(tree, "review-bar")).startsWith("Review · 1 of 2"), true);
+  key(v, cx, "]");
+  eq("and ] goes on to the one after it", v.open, "c1");
+  key(v, cx, "escape");
+  eq("esc ends review", v.review, false);
+  key(v, cx, "shift-c");
+  tree = layout(v, cx);
+  eq("⇧c lists the open threads", [v.listing, Boolean(byId(tree, "li-c3")), Boolean(byId(tree, "li-c1")), Boolean(byId(tree, "li-c4"))], [true, true, true, false]);
+  key(v, cx, "j");
+  key(v, cx, "enter");
+  eq("⏎ goes to the picked thread", [v.listing, v.open], [false, "c1"]);
+  key(v, cx, "shift-c"); key(v, cx, "q");
+  eq("q in the list reviews from its row", [v.listing, v.review, v.open], [false, true, "c1"]);
+}
+
 // a threads file written underneath: mutate reads again
 {
   const { v, cx, side } = await mount(DOC, { version: 1, comments: [] });

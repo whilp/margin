@@ -110,7 +110,9 @@ export class DocView {
   docView(t) {
     const cols = columns(this.docW);
     const zoom = herdrZoom();
-    const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
+    // Reviewing (q), only the thread under review shows; the page around it fades.
+    const live = this.review ? this.data.comments.filter((c) => c.id === this.open) : this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
+    const span = this.reviewSpan();
     const tinted = live.filter((c) => c.id === this.hover || c.id === this.replyTo || !this.folded(c));
     // Folded sections take no room; their threads wait on the folded heading.
     const { keys, by } = this.foldInfo();
@@ -189,6 +191,7 @@ export class DocView {
     const docRows = rows.map((r, i) => !r ? row(`row-${i}`, div().flex_1().h(0)) : r.spacer !== undefined ? div().h(r.spacer + (i === 0 ? TOP : 0)) : row(`row-${i}`, div().id(`bd-${i}`).relative().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
       // The keyboard's block: a faint wash behind it, not a bar beside it.
       .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface))
+      .when(Boolean(span) && (i < span[0] || i > span[1]), (el) => el.opacity(0.3))
       // A click puts the keyboard's block where you clicked, so ⌘V, a drop or e acts there.
       .on_mouse_down("left", (_e, cx) => { if (this.cursor !== i || this.kb) { this.cursor = i; this.kb = false; cx.notify(); } })
       .when(Boolean(keys[i]), (el) => el.on_hover((h, cx) => this.hoverHeading(i, h, cx))
