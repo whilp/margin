@@ -4,7 +4,7 @@ import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineO
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, segToSrc, plainCell, tintRanges, snapWords, hintOverlay, ownWords,
   threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
-import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers } from "../mods/margin/nav.js";
+import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers, followFolds } from "../mods/margin/nav.js";
 import { findSelf, findAgentPane, agentStatus, liveFiles } from "../mods/margin/panes.js";
 
 const results = [];
@@ -428,6 +428,16 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("findText: forward, back, round, any case, missing", [findText("Ab ab AB", "ab", 1, 1), findText("Ab ab AB", "ab", 2, -1), findText("Ab ab AB", "ab", 7, 1), findText("x", "y", 0, 1), findText("x", "", 0, 1)], [3, 0, 0, -1, -1]);
   const pts = [{ id: "p1", quote: "![](a)", point: {} }, { id: "p2", quote: "![](b)", point: {} }, { id: "p3", quote: "![](a)", point: {}, status: "resolved" }, { id: "p4", quote: "![](a)", point: {} }, { id: "n", quote: "x" }];
   eq("pinNumbers: by image, in order, resolved only when shown", [[...pinNumbers(pts)], [...pinNumbers(pts, true)]], [[["p1", 1], ["p2", 1], ["p4", 2]], [["p1", 1], ["p2", 1], ["p3", 2], ["p4", 3]]]);
+}
+
+// folds through an edit
+{
+  const f = (old, now, folds) => { const r = followFolds(old, now, new Set(folds)); return r && [...r]; };
+  eq("folds: a renamed heading stays folded", f([null, "1 A", "2 B", null], [null, "1 A", "2 Bee", null], ["2 B"]), ["2 Bee"]);
+  eq("folds: gone with no clear new name: forgotten", f(["1 A", "2 B"], ["1 A", "2 New", "2 C"], ["2 B"]), []);
+  eq("folds: one gone, one new: renamed", f(["1 A", "2 B"], ["1 A", "2 C", null], ["1 A", "2 B"]), ["1 A", "2 C"]);
+  eq("folds: a heading that went is forgotten", f(["1 A", "2 B", "2 C"], ["1 A", "2 C"], ["2 B"]), []);
+  eq("folds: nothing to follow", [f(["1 A"], ["1 A", "2 B"], ["1 A"]), f(["1 A"], ["1 B"], [])], [null, null]);
 }
 
 // Herdr's panes (panes.js)

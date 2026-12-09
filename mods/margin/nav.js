@@ -75,3 +75,24 @@ export function pinNumbers(comments, all = false) {
   }
   return out;
 }
+
+// Folds through an edit: OLD and NEW are the heading keys before and after
+// (headingKeys), FOLDS the folded keys. A folded heading whose key is gone
+// takes the key of the heading now in its place (renamed: the same count
+// of headings, or one heading's key gone and one new); a fold whose heading
+// went is dropped. Null when nothing changes.
+export function followFolds(old, now, folds) {
+  if (!folds.size) return null;
+  const was = old.filter(Boolean), is = now.filter(Boolean), have = new Set(is), had = new Set(was);
+  const gone = was.filter((k) => !have.has(k)), added = is.filter((k) => !had.has(k));
+  const to = new Map();
+  if (was.length === is.length) was.forEach((k, i) => { if (!have.has(k) && !had.has(is[i])) to.set(k, is[i]); });
+  else if (gone.length === 1 && added.length === 1) to.set(gone[0], added[0]);
+  let changed = false;
+  const next = new Set();
+  for (const k of folds) {
+    if (have.has(k)) next.add(k);
+    else { changed = true; if (to.has(k)) next.add(to.get(k)); }
+  }
+  return changed ? next : null;
+}

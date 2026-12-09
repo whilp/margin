@@ -3,7 +3,8 @@
 import { readTextFile, writeTextFile, watchFolder, checking, run, pickFiles, exec } from "herdr";
 import { splitBlocks, anchor, remap, tableOf } from "./doc.js";
 import { parse } from "./protocol.js";
-import { carryBy } from "./nav.js";
+import { carryBy, followFolds } from "./nav.js";
+import { headingKeys } from "./doc.js";
 import { MOD } from "./ui.js";
 
 export class Files {
@@ -31,6 +32,9 @@ export class Files {
       if (first) this.filledOnce = true;
       if (first) this.generatorPath = await this.findGenerator();
       this.setSource(src, cx);
+      // Folds kept for headings the document no longer has are forgotten.
+      const keys = new Set(headingKeys(this.blocks));
+      if (this.blocks.length && [...this.folds].some((k) => !keys.has(k))) this.setFolds(new Set([...this.folds].filter((k) => keys.has(k))));
       this.readThreads(raw);
       if (first && this.generatorPath) this.makeDoc(cx);
       cx.notify();
@@ -71,6 +75,9 @@ export class Files {
     // An image the document named before it existed gets another look.
     for (const [k, it] of this.images) if (it.missing) this.images.delete(k);
     this.keepCursor(old);
+    // A folded heading that was renamed stays folded; one that went is forgotten.
+    const folds = prev !== null && followFolds(headingKeys(old), headingKeys(this.blocks), this.folds);
+    if (folds) this.setFolds(folds);
     // Each table gets its own sideways scroll; handles are made here, not in render.
     this.tx ??= [];               // how far each wide table has scrolled sideways, by its place among the tables
     let tables = 0;
