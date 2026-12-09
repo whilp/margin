@@ -2,23 +2,34 @@
 // beside it, views.py), and links: a linked Markdown file opens in a new
 // Margin tab. Its methods join the Margin class (main.js, mixin in ui.js).
 import { props, run, exec, readTextFile, checking } from "herdr";
-import { linkTarget } from "./view.js";
 import { MOD } from "./ui.js";
 
 export class Views {
-  // A link clicked in the document: a Markdown file opens in a new Margin
-  // tab, like this one; anything else goes to the system.
+  // A link clicked in the document. margin.py open decides (links.py): a
+  // rule may send it to a local file or to a backend (a remote agent
+  // fetches it), a Markdown file opens in a new Margin tab, anything else
+  // goes to the system. An in-page #anchor does nothing.
   openLink(url, cx) {
-    const to = linkTarget(url, this.dir);
-    if (to.kind === "file") this.openTab(to.path);
-    else if (!to.url.startsWith("#")) cx.open_url(to.url);
+    if (!url || url.startsWith("#")) return;
+    cx.spawn(async (cx) => {
+      const r = await exec("python3", [this.script, "open", url, this.file ?? ""]).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+      let out = null;
+      try { out = JSON.parse(r.stdout || "null"); } catch { /* said below */ }
+      if (out?.path) this.openTab(out.path, out.backend, out.args);
+      else if (out?.url) cx.open_url(out.url);
+      else { this.banner = `Margin couldn’t open ${url}: ${out?.error ?? (r.stderr || "no answer").trim()}`; cx.notify(); }
+    });
   }
 
   // PATH in a new Margin tab beside this one, with this tab's props (its
-  // agent, mode, allow list).
-  openTab(path) {
-    const me = this.self();
-    run("tab.new", { ...(me?.space ? { space: me.space } : {}), mod: MOD, props: { ...(props() ?? {}), file: path } });
+  // agent, mode, allow list). With BACKEND (a link rule's): that agent,
+  // with ARGS as its own arguments, and its own defaults for the rest.
+  openTab(path, backend, args) {
+    const me = this.self(), mine = props() ?? {};
+    const p = backend && backend !== (mine.backend || "claude")
+      ? { file: path, backend, ...(args?.length ? { agent_args: args } : {}) }
+      : { ...mine, file: path, ...(args?.length ? { agent_args: args } : {}) };
+    run("tab.new", { ...(me?.space ? { space: me.space } : {}), mod: MOD, props: p });
   }
 
   // foo.md made by foo.md.py (or .sh) beside it: its path, or null.

@@ -1,0 +1,145 @@
+"""Link interceptors (links.py, margin.py open): rules that send a link to
+a local file or to a backend, and what happens with no rule."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MOD = os.path.join(HERE, "..", "mods", "margin")
+sys.path.insert(0, MOD)
+sys.path.insert(0, os.path.join(HERE, "..", "examples"))
+sys.path.insert(0, HERE)
+import backend  # noqa: E402
+import links  # noqa: E402
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+class Fake(backend.Backend):
+    name = "Fake"
+    calls = []
+
+    @classmethod
+    def open_link(cls, url, match, args, work):
+        cls.calls.append((url, match.group("id"), args, work))
+        path = os.path.join(work, match.group("id") + ".md")
+        write(path, "# fetched\n")
+        return path
+
+
+def find_class(name):
+    return Fake if name == "fake" else backend.find_class(name)
+
+
+class Resolve(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.rules = os.path.join(self.root, "data", "links.json")
+        self.doc = os.path.join(self.root, "docs", "doc.md")
+        write(self.doc, "# Doc\n")
+        write(os.path.join(self.root, "docs", "other notes.md"), "# Other\n")
+        write(os.path.join(self.root, "notes", "plan.md"), "# Plan\n")
+        Fake.calls = []
+
+    def rule(self, *rules):
+        write(self.rules, json.dumps(list(rules)))
+
+    def go(self, url):
+        return links.resolve(url, self.doc, self.rules, find_class)
+
+    def test_no_rules_markdown_opens_here_the_rest_goes_out(self):
+        self.assertEqual(self.go("other%20notes.md#part"), {"path": os.path.join(self.root, "docs", "other notes.md")})
+        self.assertEqual(self.go("file://" + os.path.join(self.root, "notes", "plan.md")), {"path": os.path.join(self.root, "notes", "plan.md")})
+        self.assertEqual(self.go("https://example.com/a.md"), {"url": "https://example.com/a.md"})
+        self.assertEqual(self.go("pic.png"), {"url": "file://" + os.path.join(self.root, "docs", "pic.png")})
+        self.assertEqual(self.go("missing.md"), {"error": os.path.join(self.root, "docs", "missing.md") + " isn't there"})
+
+    def test_a_rule_maps_a_link_to_a_local_file(self):
+        self.rule({"match": r"^https://github\.com/me/notes/blob/[^/]+/(.+\.md)$", "path": "../notes/{1}"},
+                  {"match": r"^https://wiki/(?P<page>\w+)$", "path": "../notes/{page}.md", "backend": "codex", "args": ["-m", "x"]})
+        self.assertEqual(self.go("https://github.com/me/notes/blob/main/plan.md"), {"path": os.path.join(self.root, "notes", "plan.md")})
+        self.assertEqual(self.go("https://wiki/plan"), {"path": os.path.join(self.root, "notes", "plan.md"), "backend": "codex", "args": ["-m", "x"]})
+        self.assertIn("isn't there", self.go("https://github.com/me/notes/blob/main/gone.md")["error"])
+        self.assertEqual(self.go("https://example.com/"), {"url": "https://example.com/"})     # no rule fits: as before
+
+    def test_a_rule_sends_a_link_to_a_backend(self):
+        self.rule({"match": r"^https://docs\.example\.com/d/(?P<id>\w+)", "backend": "fake", "args": ["http://agent"]})
+        got = self.go("https://docs.example.com/d/abc")
+        work = os.path.join(self.root, "data", "links", "fake")
+        self.assertEqual(got, {"path": os.path.join(work, "abc.md"), "backend": "fake", "args": ["http://agent"]})
+        self.assertEqual(Fake.calls, [("https://docs.example.com/d/abc", "abc", ["http://agent"], work)])
+
+    def test_a_backend_that_cannot_open_links_says_so(self):
+        self.rule({"match": "^x:", "backend": "claude"}, {"match": "^y:", "backend": "nope"})
+        self.assertIn("can't open links", self.go("x:1")["error"])
+        self.assertIn("no backend 'nope'", self.go("y:1")["error"])
+
+    def test_bad_rules_are_said(self):
+        for bad, why in (('{"match": "x"}', "a list"), ('[{"path": "a"}]', "needs"), ('[{"match": "(", "path": "a"}]', "bad match"), ("[", "")):
+            write(self.rules, bad)
+            self.assertIn(why, self.go("a.md")["error"])
+        os.remove(self.rules)
+        self.assertEqual(self.go("https://x"), {"url": "https://x"})     # no file: no rules
+
+    def test_the_http_example_fetches_a_working_copy(self):
+        from test_remote import Agent
+        agent = Agent()
+        url = agent.serve()
+        try:
+            self.rule({"match": r"^https://docs\.example\.com/", "backend": "http", "args": [url]})
+            shutil.copy(os.path.join(HERE, "..", "examples", "backend_http.py"), self.root)
+            sys.path.insert(0, self.root)
+            got = links.resolve("https://docs.example.com/d/9", self.doc, self.rules, backend.find_class)
+            self.assertEqual(got["backend"], "http")
+            self.assertEqual(os.path.basename(got["path"]), "Plan-Q3.md")
+            with open(got["path"]) as f:
+                self.assertEqual(f.read(), "# Plan\n\nFrom the agent.\n")
+            self.assertEqual(agent.opened, ["https://docs.example.com/d/9"])
+        finally:
+            agent.server.shutdown()
+
+
+class Command(unittest.TestCase):
+    def margin(self, *args):
+        return subprocess.run([sys.executable, os.path.join(MOD, "margin.py"), *args], capture_output=True, text=True)
+
+    def test_open_prints_json(self):
+        root = tempfile.mkdtemp()
+        write(os.path.join(root, "a.md"), "# A\n")
+        r = self.margin("open", "a.md", os.path.join(root, "doc.md"), os.path.join(root, "none.json"))
+        self.assertEqual((r.returncode, json.loads(r.stdout)), (0, {"path": os.path.join(root, "a.md")}))
+        r = self.margin("open", "b.md", os.path.join(root, "doc.md"), os.path.join(root, "none.json"))
+        self.assertEqual(r.returncode, 1)
+
+    def test_help_is_self_documenting(self):
+        r = self.margin()
+        self.assertEqual(r.returncode, 0)
+        for name in ("comment", "list", "show", "reply", "resolve", "make", "open", "image", "paste", "attach"):
+            self.assertIn(f"\n  {name} ", r.stdout)
+            one = self.margin("help", name)
+            self.assertEqual((one.returncode, one.stdout.splitlines()[0].split()[:2]), (0, ["usage:", "margin.py"]))
+            self.assertEqual(self.margin(name, "--help").stdout, one.stdout)
+        self.assertEqual(self.margin("reply", "doc.md").returncode, 2)
+        self.assertIn("usage: margin.py reply DOC ID TEXT", self.margin("reply", "doc.md").stderr)
+        self.assertEqual(self.margin("frob").returncode, 2)
+        self.assertEqual(self.margin("help", "frob").returncode, 2)
+
+    def test_a_reply_may_start_with_a_dash(self):
+        d = tempfile.mkdtemp()
+        doc = os.path.join(d, "doc.md")
+        write(doc, "The cat sat.\n")
+        self.assertEqual(self.margin("comment", doc, "The cat", "-1 for cats").returncode, 0)
+        self.assertEqual(self.margin("reply", doc, "c1", "--help").returncode, 0)
+        self.assertIn("--help", self.margin("show", doc, "c1").stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -303,18 +303,33 @@ A last line here.
   eq("a threads file that isn't JSON is left alone and said so", [ok, fs.get(side), Boolean(v.banner?.includes("valid JSON"))], [false, "{ not json", true]);
 }
 
-// links open tabs: a Markdown file like this one
+// links: margin.py open decides; a path opens a Margin tab, a url goes to the system
 {
   const { v, cx, file } = await mount("# Docs\n\n- [Plan](plan.md)\n");
+  const calls = [], opened = [];
+  let answer = null;
+  state.exec = async (cmd, argv) => { calls.push(argv); return { code: answer.error ? 1 : 0, stdout: JSON.stringify(answer), stderr: "" }; };
+  cx.open_url = (u) => opened.push(u);
   const tree = layout(v, cx);
   eq("a block's links are Margin's to open", walk(tree).some((x) => x.kind === "markdown" && x.on.on_link_click), true);
-  sent.length = 0;
-  v.openLink("plan.md", cx);
-  eq("a local link opens a Margin tab on that file, like this one", sent.find(([n]) => n === "tab.new")?.[1]?.props, { file: file.replace("doc.md", "plan.md") });
-  sent.length = 0;
-  state.props = { file, backend: "codex" };
-  v.openLink("notes.md", cx);
-  eq("it keeps this tab's props (its agent)", sent.find(([n]) => n === "tab.new")?.[1]?.props, { file: file.replace("doc.md", "notes.md"), backend: "codex" });
+  const tabOf = async (url, out, props) => {
+    if (props) state.props = props;
+    answer = out; sent.length = 0;
+    v.openLink(url, cx);
+    await settle();
+    return sent.find(([n]) => n === "tab.new")?.[1]?.props;
+  };
+  eq("margin.py open is asked, with the document", [await tabOf("plan.md", { path: "/w/plan.md" }), calls.at(-1).slice(1)], [{ file: "/w/plan.md" }, ["open", "plan.md", file]]);
+  eq("a plain path keeps this tab's props (its agent)", await tabOf("n.md", { path: "/w/n.md" }, { file, backend: "codex", mode: "plan" }), { file: "/w/n.md", backend: "codex", mode: "plan" });
+  eq("a rule's backend: that agent with the rule's args, not this tab's props", await tabOf("https://d/1", { path: "/data/links/http/1.md", backend: "http", args: ["http://a"] }),
+    { file: "/data/links/http/1.md", backend: "http", agent_args: ["http://a"] });
+  eq("a url goes to the system", [await tabOf("https://x", { url: "https://x" }), opened], [undefined, ["https://x"]]);
+  await tabOf("gone.md", { error: "gone.md isn't there" });
+  eq("a failure says why", v.banner, "Margin couldn’t open gone.md: gone.md isn't there");
+  const before = calls.length;
+  v.openLink("#top", cx);
+  eq("an in-page anchor does nothing", calls.length, before);
+  state.exec = null;
 }
 
 // a document its generator makes: run on open, and again on Refresh

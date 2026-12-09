@@ -16,6 +16,8 @@ The agent's API (its own, not Margin's):
   POST /sessions/<s>/interrupt
   POST /sessions/<s>/tool_results   {call_id, ok, output}
   GET  /sessions/<s>/events?after=N -> {events, next}, waiting up to a second
+  POST /documents/open              {link} -> {name, text}: a document a link names
+                                    (Margin's link interceptors, links.py)
 
 Its events:
 
@@ -30,6 +32,7 @@ names a thread that began in Margin (the ask's id).
 """
 import json
 import os
+import re
 import threading
 import urllib.request
 
@@ -56,6 +59,23 @@ class HTTP(Backend):
         with urllib.request.urlopen(req, timeout=5) as r:
             raw = r.read()
         return json.loads(raw) if raw.strip() else {}
+
+    @classmethod
+    def open_link(cls, url, match, args, work):
+        """A link a rule sends here (links.py): the agent hands back the
+        document it names, which becomes a working copy in WORK."""
+        base = (args[0] if args else os.environ.get("MARGIN_HTTP_URL", "")).rstrip("/")
+        if not base:
+            raise LookupError("no agent address: give the rule \"args\": [\"http://host:port\"]")
+        req = urllib.request.Request(base + "/documents/open", method="POST", data=json.dumps({"link": url}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            doc = json.loads(r.read())
+        name = re.sub(r"[^\w.-]+", "-", str(doc.get("name") or "document")).strip(".-") or "document"
+        path = os.path.join(work, name if name.endswith(".md") else name + ".md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(str(doc.get("text", "")))
+        return path
 
     def start(self, session):
         if not self.url:

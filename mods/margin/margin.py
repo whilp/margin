@@ -1,30 +1,16 @@
 #!/usr/bin/env python3
-"""margin: comments in the margin of a Markdown file, shared with the Herdr margin mod.
+"""margin: the command line beside Herdr's Margin view.
 
-Threads live beside the document in .<name>.comments.json. The mod writes the
-person's comments, the driver (driver.py) writes the agent's answers, and the
-agent can reply, resolve and leave its own comments here.
+A Markdown document's threads live beside it in .<name>.comments.json. The
+mod writes the person's comments, the driver (driver.py) writes the agent's
+answers, and the agent (or you) replies, resolves and starts threads with
+this command. It also runs a document's generator, decides where a clicked
+link goes, and copies pictures for the mod.
 
-For the agent (and for you, by hand):
-
-  margin.py comment DOC QUOTE TEXT      start a thread on the first exact match of QUOTE
-  margin.py list    DOC                 open threads, oldest first
-  margin.py show    DOC ID              one thread in full
-  margin.py reply   DOC ID TEXT         answer a thread
-  margin.py resolve DOC ID [TEXT]       close a thread, optionally with a last word
-
-For generated documents (the mod runs it; so may you):
-
-  margin.py make DOC                    DOC is made by DOC.py (or DOC.sh) beside it: run it and
-                                        write what it prints as DOC; prints {"changed", "error"?}
-
-For the mod:
-
-  margin.py image   PATH CACHE_DIR      copy an image where Herdr can show it;
-                                        prints {"file", "w", "h"}
-  margin.py paste   DIR STEM            save the clipboard's image as DIR/STEM-<hash>.png;
-                                        prints {"path", "w", "h"}, or exits 1 with why
-  margin.py attach  PATH DIR STEM       copy a dropped image file into DIR the same way
+Run it with no arguments, or `help COMMAND`, for the commands (COMMANDS,
+below). Mod-facing commands print JSON; the rest print plain text. Exit
+codes: 0 done, 1 failed (the reason on stderr, or in the JSON), 2 wrong
+arguments.
 """
 import contextlib
 import fcntl
@@ -36,6 +22,7 @@ import shutil
 import struct
 import sys
 import tempfile
+import textwrap
 import time
 
 
@@ -379,9 +366,6 @@ def gtk_clipboard_png():
         return None
 
 
-AGENT_VERBS = ("comment", "list", "show", "reply", "resolve")
-
-
 class Usage(Exception):
     """A command with the wrong arguments."""
 
@@ -412,7 +396,7 @@ def next_id(data):
 
 
 def command(doc, argv, name=None):
-    """One of the agent's commands (AGENT_VERBS, as the usage above says)
+    """One of the agent's commands (the Threads group of COMMANDS)
     on DOC's threads, written as agent NAME (default: the one running us).
     Returns what it prints; MarginError says why it failed, Usage when the
     arguments are wrong. The driver runs this for an agent that isn't
@@ -494,39 +478,145 @@ def make(doc, argv):
     return 0
 
 
-def main(argv):
-    if len(argv) < 2 or argv[0] in ("-h", "--help"):
-        print(__doc__.strip())
+class Cmd:
+    """One command: its arguments as help shows them, its group, a line
+    for the list, more for `help COMMAND`, and how many arguments it takes."""
+
+    def __init__(self, name, args, group, summary, more, fn, least, most):
+        self.name, self.args, self.group, self.summary, self.more = name, args, group, summary, more
+        self.fn, self.least, self.most = fn, least, most
+
+    def usage(self):
+        return f"margin.py {self.name} {self.args}".rstrip()
+
+
+COMMANDS = {}
+GROUPS = ("Threads (for the agent, and for you)", "Documents and links (the mod runs these; so may you)",
+          "Pictures (the mod runs these)")
+
+
+def command_line(name, args, group, summary, more="", least=None, most=None):
+    """Registers the function below as margin.py NAME. LEAST and MOST
+    count its arguments (default: the words in ARGS, [optional] ones too)."""
+    words = args.split()
+    least = sum(1 for w in words if not w.startswith("[")) if least is None else least
+    most = len(words) if most is None else most
+
+    def add(fn):
+        COMMANDS[name] = Cmd(name, args, GROUPS[group], summary, more, fn, least, most)
+        return fn
+    return add
+
+
+def thread_verb(verb):
+    """margin.py VERB DOC ...: an agent verb (command()), printed."""
+    def run(argv):
+        print(command(argv[0], [verb] + argv[1:]))
         return 0
-    cmd, doc, rest = argv[0], argv[1], argv[2:]
-    if cmd == "make":
-        return make(doc, rest)
-    if cmd == "image" and len(rest) == 1:
-        image(doc, rest[0])
-    elif cmd == "paste" and len(rest) == 1:
-        data = clipboard_png()
-        if not data or not data.startswith(b"\x89PNG"):
-            print("The clipboard holds no image" if data is not None else
-                  "Margin can't read images from the clipboard here: install xclip (X11) or wl-clipboard (Wayland)", file=sys.stderr)
-            return 1
-        keep(data, ".png", doc, rest[0])
-    elif cmd == "attach" and len(rest) == 2:
-        ext = os.path.splitext(doc)[1].lower()
-        if ext not in IMAGE_EXT:
-            print(f"{os.path.basename(doc)} isn't an image", file=sys.stderr)
-            return 1
-        with open(doc, "rb") as f:
-            keep(f.read(), ".jpg" if ext == ".jpeg" else ext, rest[0], rest[1])
-    elif cmd in AGENT_VERBS:
-        try:
-            print(command(doc, [cmd] + rest))
-        except Usage:
-            print(__doc__.strip(), file=sys.stderr)
-            return 2
-    else:
-        print(__doc__.strip(), file=sys.stderr)
-        return 2
+    return run
+
+
+for _name, _args, _summary, _more in (
+        ("comment", "DOC QUOTE TEXT", "start a thread on the first exact match of QUOTE",
+         "QUOTE is copied from the document as it is now; TEXT is your note. Prints the new thread's id."),
+        ("list", "DOC", "the open threads, oldest first", "One line each: id, status, the passage and the last message."),
+        ("show", "DOC ID", "one thread in full", ""),
+        ("reply", "DOC ID TEXT", "answer a thread", "A thread the agent is answering right now takes the reply after the turn."),
+        ("resolve", "DOC ID [TEXT]", "close a thread, with a last word if you like",
+         "The thread being answered stays open: its answer is the last word, and the person resolves it.")):
+    command_line(_name, _args, 0, _summary, _more)(thread_verb(_name))
+
+
+@command_line("make", "DOC", 1, "run DOC's generator and write what it prints as DOC",
+              "DOC.py (or DOC.sh) beside DOC makes it (views.py). Runs in DOC's folder with MARGIN_DOC set, for at "
+              "most 30 s. Prints {\"changed\": bool} or {\"changed\": false, \"error\": why}.")
+def make_cmd(argv):
+    return make(argv[0], argv[1:])
+
+
+@command_line("open", "URL [DOC] [RULES]", 1, "where a link clicked in DOC goes (link interceptors)",
+              "Tries the rules in RULES (default <app home>/data/margin/links.json; see links.py for the format) "
+              "in order; with none that fits, a Markdown file opens in Margin and anything else goes to the system. "
+              "Prints {\"path\", \"backend\"?, \"args\"?} (open it in a Margin tab), {\"url\"} (hand it to the "
+              "system) or {\"error\"}.")
+def open_cmd(argv):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import backend
+    import links
+    out = links.resolve(argv[0], argv[1] if len(argv) > 1 and argv[1] else None, argv[2] if len(argv) > 2 else None, backend.find_class)
+    print(json.dumps(out, ensure_ascii=False))
+    return 1 if "error" in out else 0
+
+
+@command_line("image", "PATH CACHE_DIR", 2, "copy an image where Herdr can show it", "Prints {\"file\", \"w\", \"h\"}.")
+def image_cmd(argv):
+    image(argv[0], argv[1])
     return 0
+
+
+@command_line("paste", "DIR STEM", 2, "save the clipboard's image as DIR/STEM-<hash>.png",
+              "Prints {\"path\", \"w\", \"h\"}, or says why on stderr and exits 1.")
+def paste_cmd(argv):
+    data = clipboard_png()
+    if not data or not data.startswith(b"\x89PNG"):
+        print("The clipboard holds no image" if data is not None else
+              "Margin can't read images from the clipboard here: install xclip (X11) or wl-clipboard (Wayland)", file=sys.stderr)
+        return 1
+    keep(data, ".png", argv[0], argv[1])
+    return 0
+
+
+@command_line("attach", "PATH DIR STEM", 2, "copy a dropped image file into DIR, as paste does", "Prints {\"path\", \"w\", \"h\"}.")
+def attach_cmd(argv):
+    path, dest, stem = argv
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in IMAGE_EXT:
+        print(f"{os.path.basename(path)} isn't an image", file=sys.stderr)
+        return 1
+    with open(path, "rb") as f:
+        keep(f.read(), ".jpg" if ext == ".jpeg" else ext, dest, stem)
+    return 0
+
+
+def help_text(name=None):
+    """The list of commands, or one command's help."""
+    if name:
+        c = COMMANDS[name]
+        out = [f"usage: {c.usage()}", "", textwrap.fill(c.summary[0].upper() + c.summary[1:] + ".", 78)]
+        return "\n".join(out + (["", textwrap.fill(c.more, 78)] if c.more else []))
+    width = max(len(f"{c.name} {c.args}") for c in COMMANDS.values()) + 2
+    out = ["margin.py: threads beside a Markdown document, for Herdr's Margin view.", "",
+           "usage: margin.py COMMAND ARGS...      margin.py help COMMAND for more"]
+    for g in GROUPS:
+        out += ["", g + ":"]
+        out += [f"  {(c.name + ' ' + c.args):<{width}}{c.summary}" for c in COMMANDS.values() if c.group == g]
+    return "\n".join(out)
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help") and len(argv) == 1:
+        print(help_text())
+        return 0
+    if argv[0] == "help" or argv[1:] in (["-h"], ["--help"]):
+        name = argv[1] if argv[0] == "help" else argv[0]
+        if name not in COMMANDS:
+            print(f"margin: no command {name!r}\n\n{help_text()}", file=sys.stderr)
+            return 2
+        print(help_text(name))
+        return 0
+    c = COMMANDS.get(argv[0])
+    if not c:
+        print(f"margin: no command {argv[0]!r}\n\n{help_text()}", file=sys.stderr)
+        return 2
+    rest = argv[1:]
+    if not c.least <= len(rest) <= c.most:
+        print(f"usage: {c.usage()}\n(margin.py help {c.name} for more)", file=sys.stderr)
+        return 2
+    try:
+        return c.fn(rest)
+    except Usage:
+        print(f"usage: {c.usage()}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

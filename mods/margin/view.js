@@ -330,24 +330,3 @@ export function numberKey(q, n) {
   if (n === done) return { done: true };
   return null;
 }
-
-// ------------------------------------------------------------ links
-
-// Where a link in the document goes. A local Markdown file:
-// {kind: "file", path}, absolute,
-// relative links taken from DIR. Anything else: {kind: "url", url}, for
-// the system to open (another local file as a file:// address).
-export function linkTarget(url, dir) {
-  const u = String(url ?? "").trim();
-  const dec = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
-  let path = null;
-  if (/^file:\/\//i.test(u)) path = dec(u.replace(/^file:\/\/(localhost)?/i, ""));
-  else if (!/^[a-z][a-z0-9+.-]*:/i.test(u) && !u.startsWith("#")) path = dec(u.replace(/[?#].*$/, ""));
-  if (path === null || path === "") return { kind: "url", url: u };
-  if (!path.startsWith("/")) {
-    const parts = `${dir.replace(/\/$/, "")}/${path}`.split("/"), out = [];
-    for (const p of parts) { if (p === "..") out.pop(); else if (p !== "." && p !== "") out.push(p); }
-    path = "/" + out.join("/");
-  }
-  return /\.(md|markdown)$/i.test(path) ? { kind: "file", path } : { kind: "url", url: "file://" + encodeURI(path) };
-}

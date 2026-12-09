@@ -81,6 +81,16 @@ Calls the driver makes:
                                 again: its first result is sent again (the last 500
                                 are kept per document, through reloads and restarts)
 
+A class method, for link interceptors (links.py), which run with no
+driver and no conversation:
+
+  open_link(url, match, args, work) -> path
+                                a link a rule sends to this backend, as a local file:
+                                MATCH is the rule's re.Match on URL, ARGS the rule's
+                                args (the agent's own, such as its address), WORK a
+                                folder for working copies. Raises why it can't. The
+                                default can't: a rule for a local agent gives a path
+
 One Backend subclass per file: load() takes the first it finds. Class
 attributes the driver reads: app, name, program, modes, quiet_modes,
 tui_exit, commands, slash (see Backend below).
@@ -347,6 +357,11 @@ class Backend:
     def moved(self, old, new):
         """The document was renamed from OLD to NEW: nothing of ours to move."""
         pass
+
+    @classmethod
+    def open_link(cls, url, match, args, work):
+        """URL (a link a rule sends here) as a local file's path; see links.py."""
+        raise LookupError(f"{cls.name} can't open links; give the rule a \"path\"")
 
 
 class Process(Backend):

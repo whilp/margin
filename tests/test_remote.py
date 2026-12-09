@@ -31,7 +31,7 @@ class Agent:
     and a script it plays for each message."""
 
     def __init__(self):
-        self.events, self.results, self.messages, self.sessions = [], {}, [], []
+        self.events, self.results, self.messages, self.sessions, self.opened = [], {}, [], [], []
         self.cond = threading.Condition()
 
     def emit(self, **ev):
@@ -76,6 +76,9 @@ class Agent:
 
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])) or b"{}")
+                if self.path == "/documents/open":
+                    agent.opened.append(body["link"])
+                    return self.reply({"name": "Plan / Q3", "text": "# Plan\n\nFrom the agent.\n"})
                 if self.path == "/sessions":
                     agent.sessions.append(body)
                     return self.reply({"session": body.get("session") or "s-remote", "model": "remote-1"})

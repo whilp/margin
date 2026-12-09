@@ -28,7 +28,7 @@ Claude is the default agent. The tab's `backend` prop picks another:
 It installs everything under the name `margin`, beside any other
 Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js` and its parts, `doc.js`, `view.js`, `nav.js`, `panes.js`, `protocol.js`,
 `driver.py`, `threads.py`, `pane.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
-`views.py`, `margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
+`views.py`, `links.py`, `margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
 `layouts/margin.json` and `margin.svg`, `themes/pierre-dark-colorblind.json`
 (a copy of yours that differs is kept as `.bak`), `data/margin/` (image
 copies), and its keys merged into `keys.json` (it never replaces a key you
@@ -81,6 +81,25 @@ folder, with `MARGIN_DOC` set; opening `foo.md.py`
 opens `foo.md`). So a script that prints a list of documents is a view of
 them. The result is a real file: comment and chat on it as on any other.
 Click a link to another Markdown file to open it in a new tab.
+
+Link interceptors. Rules in `<app home>/data/margin/links.json` send a link
+that matches a pattern somewhere else: to a local file, or to one of
+Margin's backends, which opens it (a remote agent fetches the document as a
+working copy) and runs the new tab:
+
+```json
+[
+  {"match": "^https://github\\.com/me/notes/blob/[^/]+/(.+\\.md)$", "path": "~/notes/{1}"},
+  {"match": "^https://docs\\.example\\.com/d/(\\w+)", "backend": "http", "args": ["http://agent:8080"]}
+]
+```
+
+The first rule that matches wins; with none, a Markdown file opens in
+Margin and anything else in the browser. `margin.py open URL DOC` shows
+where a link would go. See `links.py`, and `open_link` in `backend.py`.
+
+The command line. `margin.py` with no arguments lists its commands, and
+`margin.py help COMMAND` (or `COMMAND --help`) explains one.
 
 With the mouse: select rendered text to comment (it snaps to whole words),
 click a point in an image, click a folded thread to open it, click the # marks left
@@ -296,8 +315,10 @@ in one file; `tests/test_remote.py` runs it against a fake agent.
 - `mods/margin/backend_codex.py`: Codex over its app-server (JSON-RPC).
 - `mods/margin/screen.py`: terminal drawing, Markdown and diffs,
   the input line.
-- `mods/margin/margin.py`: image copies, and the commands the agent
-  uses to start, reply to and resolve threads.
+- `mods/margin/margin.py`: the command line: the commands the agent
+  uses to start, reply to and resolve threads, and the mod's (generators,
+  links, image copies). `margin.py` with no arguments lists them.
+- `mods/margin/links.py`: link interceptors (rules in `links.json`).
 - `mods/margin-toast`: the layout's notifications, quiet about the agent
   of the Margin tab you are in.
 - `examples/backend_http.py`: an example remote backend (an agent

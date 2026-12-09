@@ -3,7 +3,7 @@
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, segToSrc, plainCell, tintRanges, snapWords, hintOverlay, ownWords,
-  threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop, linkTarget } from "../mods/margin/view.js";
+  threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
 import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers } from "../mods/margin/nav.js";
 import { findSelf, findAgentPane, agentStatus, liveFiles } from "../mods/margin/panes.js";
 
@@ -452,15 +452,6 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
     [{ p1: { file: "/a.md", tab: "t1" } }, null]);
 }
 
-// Links (view.js linkTarget)
-{
-  const d = "/home/w/docs";
-  eq("linkTarget: Markdown files open here (relative, encoded, file://), the rest to the system",
-    [linkTarget("a.md", d), linkTarget("../x/b%20c.md#part", d), linkTarget("file:///tmp/a.md", d),
-      linkTarget("https://x.com/a.md", d), linkTarget("pic.png", d), linkTarget("#top", d)],
-    [{ kind: "file", path: "/home/w/docs/a.md" }, { kind: "file", path: "/home/w/x/b c.md" }, { kind: "file", path: "/tmp/a.md" },
-      { kind: "url", url: "https://x.com/a.md" }, { kind: "url", url: "file:///home/w/docs/pic.png" }, { kind: "url", url: "#top" }]);
-}
 
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 if (typeof document !== "undefined") document.body.textContent = out; else console.log(out);
