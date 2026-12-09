@@ -174,13 +174,18 @@ export class Walk {
     this.open = rest.length ? rest[Math.min(i, rest.length - 1)].id : null;
   }
 
-  // A few lines of the document around C, its passage tinted.
-  excerpt(c, t, when) {
-    const ex = excerptOf(this.blocks, c);
-    if (!ex) return null;
-    const b = this.blocks[ex.block];
-    const text = imageOf(b.text) || b.table ? oneLine(c.quote ?? "", 200) : this.src.slice(ex.from, ex.to);
-    const tv = this.paint(TextView.markdown(`ex-${c.id}`, text).selectable(true).raw_html(false), ex.from, ex.to, t, null, [c]);
+  // A few lines of the document around the threads CS (one passage or
+  // several in the same block), their passages tinted.
+  excerpt(cs, t, when) {
+    const exs = cs.map((c) => excerptOf(this.blocks, c)).filter(Boolean);
+    if (!exs.length) return null;
+    const ex = exs[0], b = this.blocks[ex.block];
+    const from = Math.min(...exs.map((x) => x.from)), to = Math.max(...exs.map((x) => x.to));
+    const text = imageOf(b.text) || b.table ? cs.map((c) => oneLine(c.quote ?? "", 200)).join(" · ") : this.src.slice(from, to);
+    // Keyed by its text too: a text view kept its old words when the same
+    // key got new ones (the passage moved, or the thread's id was reused).
+    let h = 0; for (let k = 0; k < text.length; k++) h = (Math.imul(h, 31) + text.charCodeAt(k)) | 0;
+    const tv = this.paint(TextView.markdown(`ex-${cs[0].id}-${from}-${(h >>> 0).toString(36)}`, text).selectable(true).raw_html(false), from, to, t, null, cs);
     return v_flex().gap(4)
       // Where it is and how long ago it changed, on one quiet line.
       .child(div().text_size(12).text_color(t.dim).child([ex.heading, when].filter(Boolean).join(" · ")))
@@ -196,25 +201,33 @@ export class Walk {
         .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.order = o; this.snapWalk(); this.listScrollTo(); cx.notify(); }).child(ORDER_NAMES[o])))
       .child(div().flex_1())
       .child(div().child(`${list.length} open` + (resolved ? ` · ${resolved} resolved` : "")));
-    // Each thread under its excerpt; a group's name above its first one in "waiting on you".
+    // Threads next to each other in the walk, on the same block (and, waiting
+    // on you, in the same group), share one excerpt: the paragraph once, each thread under it.
+    const runs = [];
+    for (const c of list) {
+      const g = groupOf(c, asking), blk = this.blockAt(c.start), last = runs.at(-1);
+      if (last && last.blk === blk && (last.g === g || this.order !== "you")) last.cs.push(c); else runs.push({ g, blk, cs: [c] });
+    }
     const bg = rgb(bgOf(t)), fg = rgb(t.muted), rule = bg && fg ? mix(bg, fg, 0.18) : t.border;
     const kids = [sorts], rowOf = [];
-    let group = -1;
-    list.forEach((c) => {
-      const g = groupOf(c, asking), on = c.id === this.open;
-      if (this.order === "you" && g !== group) { group = g; kids.push(div().w_full().max_w(w).pt(kids.length > 1 ? 28 : 8).text_size(13).text_color(t.muted).child(GROUPS[g])); }
-      // A faint rule between two threads; a group's name stands in for one.
-      if (rowOf.length && rowOf.at(-1) === kids.length - 1) kids.push(h_flex().w_full().max_w(w).gap(cols.gap)
-        .child(div().id(`lr-${c.id}`).flex_1().max_w(MEASURE).h(1).bg(rule)).child(div().w(cols.gutter).flex_none()));
-      rowOf.push(kids.length);
-      kids.push(h_flex().id(`li-${c.id}`).w_full().max_w(w).gap(cols.gap).py(22)
-        .child(v_flex().id(`lx-${c.id}`).flex_1().min_w(0).max_w(MEASURE).gap(10)
-          .child(div().id(`le-${c.id}`).cursor_pointer().when(!on, (el) => el.opacity(0.45))
-            .on_click((_e, cx) => { if (this.open !== c.id) { this.open = c.id; cx.notify(); } })
-            .child(this.excerpt(c, t, ago(lastAt(c), now)) ?? div()))
-          .child(this.card(c, t)))
+    let group = -1, prevRun = false;
+    for (const { g, cs } of runs) {
+      const on = cs.some((c) => c.id === this.open), key = cs[0].id;
+      if (this.order === "you" && g !== group) { group = g; prevRun = false; kids.push(div().w_full().max_w(w).pt(kids.length > 1 ? 28 : 8).text_size(13).text_color(t.muted).child(GROUPS[g])); }
+      // A faint rule between two excerpts; a group's name stands in for one.
+      if (prevRun) kids.push(h_flex().w_full().max_w(w).gap(cols.gap)
+        .child(div().id(`lr-${key}`).flex_1().max_w(MEASURE).h(1).bg(rule)).child(div().w(cols.gutter).flex_none()));
+      prevRun = true;
+      for (const _c of cs) rowOf.push(kids.length);
+      const pick = cs.find((c) => c.id === this.open) ?? cs[0];
+      kids.push(h_flex().id(`li-${key}`).w_full().max_w(w).gap(cols.gap).py(22)
+        .child(v_flex().id(`lx-${key}`).flex_1().min_w(0).max_w(MEASURE).gap(10)
+          .child(div().id(`le-${key}`).cursor_pointer().when(!on, (el) => el.opacity(0.45))
+            .on_click((_e, cx) => { if (this.open !== pick.id) { this.open = pick.id; cx.notify(); } })
+            .child(this.excerpt(cs, t, ago(Math.max(...cs.map(lastAt)), now)) ?? div()))
+          .children(cs.map((c) => div().id(`lc-${c.id}`).child(this.card(c, t)))))
         .child(div().w(cols.gutter).flex_none()));
-    });
+    }
     if (!list.length) kids.push(div().w_full().max_w(w).text_size(14).text_color(t.dim).child("No open threads."));
     this.listRowOf = rowOf;
     return v_flex().flex_1().min_h(0)

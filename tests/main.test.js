@@ -343,6 +343,17 @@ A last line here.
   eq("q in the view reviews from the picked thread", [v.listing, v.review, v.open], [false, true, ids[1]]);
 }
 
+// the threads view: two threads on one paragraph share its excerpt
+{
+  const { v, cx } = await mount(DOC, { version: 1, comments: [comment("c1", DOC, "cat", "answered"), comment("c2", DOC, "warm", "answered")] });
+  layout(v, cx);
+  key(v, cx, "shift-c");
+  const tree = layout(v, cx);
+  eq("one excerpt, both threads under it", [Boolean(byId(tree, "le-c1")), Boolean(byId(tree, "le-c2")), Boolean(byId(tree, "lc-c1")), Boolean(byId(tree, "lc-c2"))], [true, false, true, true]);
+  key(v, cx, "j");
+  eq("j still steps thread by thread", v.open, "c2");
+}
+
 // a threads file written underneath: mutate reads again
 {
   const { v, cx, side } = await mount(DOC, { version: 1, comments: [] });
