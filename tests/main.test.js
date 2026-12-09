@@ -202,13 +202,15 @@ A last line here.
   eq("and writes no thread and starts no edit until it moved", [ok, fs.get(side) === before, v.editing], [false, true, false]);
   const moved = file.replace("doc.md", "New.md");
   state.panes = [{ pane: "p1", tab: "t1", mod: "margin", name: file }];
+  state.spaces = [{ id: "s1", tabs: [{ id: "t1", index: 0, named: true, name: "doc" }] }];
   sent.length = 0;
   v.drv = { moved };
   v.follow(cx);
   await settle();
   const opened = sent.find(([name]) => name === "tab.new");
   eq("moved: the tab reopens on the new path", [v.file, opened?.[1]?.props?.file, sent.some(([name]) => name === "tab.close")], [moved, moved, true]);
-  state.panes = [];
+  eq("and a tab called after the old name takes the new one", opened?.[1]?.name, undefined);
+  state.panes = []; state.spaces = [];
 }
 
 // a threads file written underneath: mutate reads again

@@ -273,7 +273,8 @@ export class Agent {
           await new Promise((ok) => cx.timer.after(150, ok));
         }
       }
-      run("tab.new", { ...(sp ? { space: sp.id } : {}), ...(tab?.named ? { name: tab.name } : {}), mod: MOD, props: { ...(props() ?? {}), file: this.file } });
+      const keep = tab?.named && tab.name !== this.oldName;
+      run("tab.new", { ...(sp ? { space: sp.id } : {}), ...(keep ? { name: tab.name } : {}), mod: MOD, props: { ...(props() ?? {}), file: this.file } });
       if (tab) run("tab.move", { index: tab.index });
       run("tab.close", { id: me.tab, confirmed: true });
     });
@@ -288,6 +289,7 @@ export class Agent {
     const want = this.drv?.rename, moved = this.drv?.moved;
     if (moved && moved !== this.file && !this.reopening) {
       if (!this.self()) return;          // found by the old name: before the name changes
+      this.oldName = this.name.replace(/\.(md|markdown)$/i, "");   // a tab called after the document takes the new name
       this.file = moved; this.moving = false;
       if (this.editing) { this.editor?.release(); this.editor = null; this.editing = false; }
       this.reopen(cx);
