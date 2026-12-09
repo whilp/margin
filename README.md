@@ -30,9 +30,12 @@ Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.j
 `driver.py`, `threads.py`, `pane.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
 `views.py`, `links.py`, `margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
 `layouts/margin.json` and `margin.svg`, `themes/pierre-dark-colorblind.json`
-(a copy of yours that differs is kept as `.bak`), `data/margin/` (image
+(a layout or theme you changed is kept as `.bak`), `data/margin/` (image
 copies), and its keys merged into `keys.json` (it never replaces a key you
-already use). Run it again to update: it copies only what changed.
+already use). Run it again to update: it copies only what changed, and
+removes files (fonts too) that an earlier install put there and the repo
+dropped. `./install.sh --uninstall` takes it out again, except
+`data/margin/` and the theme.
 Herdr reloads the mod at once. Each running terminal's driver reloads itself
 the next time it is idle (no turn, question or half-typed line), and the
 conversation resumes; new Python that won't compile is not loaded, and the

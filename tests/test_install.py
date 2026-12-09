@@ -51,6 +51,42 @@ class Install(unittest.TestCase):
         self.assertEqual(json.load(open(os.path.join(self.home, "keys.json")))[section][key], "their-own")
         self.assertIn("keeping your", r.stderr)
 
+    def test_a_stale_font_goes_and_an_old_f2_binding_too(self):
+        with open(os.path.join(self.home, "keys.json"), "w") as f:
+            json.dump({"layout:margin": {"f2": "terminal", "f3": "mine"}}, f)
+        self.install()
+        open(os.path.join(self.home, "mods", "margin", "fonts", "Old.ttf"), "w").close()
+        with open(os.path.join(self.home, "data", "margin", "installed"), "a") as f:
+            f.write("fonts/Old.ttf\n")
+        self.install()
+        self.assertFalse(os.path.exists(os.path.join(self.home, "mods", "margin", "fonts", "Old.ttf")))
+        self.assertTrue(os.listdir(os.path.join(self.home, "mods", "margin", "fonts")))
+        keys = json.load(open(os.path.join(self.home, "keys.json")))["layout:margin"]
+        self.assertNotIn("f2", keys)
+        self.assertEqual(keys["f3"], "mine")
+
+    def test_a_changed_layout_is_kept_aside_an_untouched_one_is_not(self):
+        self.install()
+        layout = os.path.join(self.home, "layouts", "margin.json")
+        self.install()
+        self.assertFalse(os.path.exists(layout + ".bak"))
+        open(layout, "w").write('{"mine": true}')
+        self.install()
+        self.assertEqual(open(layout + ".bak").read(), '{"mine": true}')
+
+    def test_uninstall_takes_out_what_is_ours_only(self):
+        with open(os.path.join(self.home, "keys.json"), "w") as f:
+            json.dump({"global": {"ctrl-q": "quit"}}, f)
+        self.install()
+        open(os.path.join(self.home, "data", "margin", "folds.json"), "w").write("{}")
+        env = dict(os.environ, HERDR_APP_HOME=self.home, PATH="/usr/bin:/bin")
+        r = subprocess.run(["sh", os.path.join(ROOT, "install.sh"), "--uninstall"], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        left = self.files()
+        self.assertFalse([f for f in left if f.startswith(("mods/margin", "layouts/margin"))], left)
+        self.assertIn("data/margin/folds.json", left)
+        self.assertEqual(json.load(open(os.path.join(self.home, "keys.json"))), {"global": {"ctrl-q": "quit"}})
+
     def test_a_changed_theme_is_kept_aside(self):
         os.makedirs(os.path.join(self.home, "themes"))
         theme = os.path.join(self.home, "themes", "pierre-dark-colorblind.json")
