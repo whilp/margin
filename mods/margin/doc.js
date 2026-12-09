@@ -106,19 +106,11 @@ export function hintLabels(n, skip) {
   return out.slice(0, n);       // at most (A-1)²: callers label only that many
 }
 
-// Plain words (a message you typed) as Markdown that shows them as typed,
-// with each web address a link: everything else escaped, line breaks kept.
-// null when the words hold no address, so they can stay plain text.
+// Plain words (a message you typed) as Markdown that draws them exactly as
+// typed, so you can select in them: each web address a link, everything
+// else escaped, line breaks kept.
 const URL_RE = /https?:\/\/[^\s<>]+/g;
-export function linkedText(text) {
-  if (!URL_RE.test(text ?? "")) return null;
-  URL_RE.lastIndex = 0;
-  return asTyped(text);
-}
-// The same, whether or not the words hold an address: a message you can
-// select in, drawn exactly as typed.
 export function asTyped(text) {
-  URL_RE.lastIndex = 0;
   const esc = (s) => s.replace(/[\\`*_{}[\]()#+\-.!|<>~&]/g, "\\$&");
   const line = (l) => {
     let out = "", at = 0;

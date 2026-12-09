@@ -1,6 +1,6 @@
 // Tests for the pure modules. tests/run.sh runs them in Node (headless Chrome
 // is the fallback); they import nothing from Herdr.
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, linkedText, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, segToSrc, plainCell, tintRanges, snapWords, hintOverlay, ownWords,
   threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
@@ -118,16 +118,15 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
     eq("cut: the path goes, the space it leaves too", cutRanges("see  /a.png  here", [{ start: 5, end: 11 }]), "see here");
     eq("cut: blank lines left at the end go", cutRanges("test --\n\n/a.png", [{ start: 9, end: 15 }]), "test --");
   }
-  eq("linked: no address stays plain", linkedText("just *words*"), null);
   eq("typed: no address is still escaped, line breaks kept", asTyped("a *b*\nc"), "a \\*b\\*\\\nc");
   eq("quote: each line quoted, a blank line for the reply", quoteOf(" one\n\ntwo \n"), "> one\n>\n> two\n\n");
   eq("quote parts: quotes and own words, markers off", quoteParts("> a\n>\n> b\n\nmine\n> c"),
     [{ quote: true, text: "a\n\nb" }, { quote: false, text: "mine" }, { quote: true, text: "c" }]);
   eq("quote parts: a quote alone, or none", [quoteParts("> x").length, quoteParts("plain")], [1, [{ quote: false, text: "plain" }]]);
-  eq("linked: the address is a link, the rest escaped", linkedText("see https://a.b/x_y?q=1#f, *now*"), "see <https://a.b/x_y?q=1#f>, \\*now\\*");
-  eq("linked: a ) the address opened stays", linkedText("(https://a.b/c_(d))."), "\\(<https://a.b/c_(d)>\\)\\.");
-  eq("linked: lines break where you broke them; blank lines stay", linkedText("a\nhttps://x.y\n\nb"), "a\\\n<https://x.y>\n\nb");
-  eq("linked: indentation is not a code block", linkedText("    https://x.y"), "\u00a0\u00a0\u00a0\u00a0<https://x.y>");
+  eq("linked: the address is a link, the rest escaped", asTyped("see https://a.b/x_y?q=1#f, *now*"), "see <https://a.b/x_y?q=1#f>, \\*now\\*");
+  eq("linked: a ) the address opened stays", asTyped("(https://a.b/c_(d))."), "\\(<https://a.b/c_(d)>\\)\\.");
+  eq("linked: lines break where you broke them; blank lines stay", asTyped("a\nhttps://x.y\n\nb"), "a\\\n<https://x.y>\n\nb");
+  eq("linked: indentation is not a code block", asTyped("    https://x.y"), "\u00a0\u00a0\u00a0\u00a0<https://x.y>");
 }
 // tables
 {
