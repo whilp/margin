@@ -386,5 +386,28 @@ A last line here.
   state.exec = null; state.checking = true;
 }
 
+// timestamps: a <time> tag shows relative; a click shows it absolute; a
+// selection on it quotes the tag; a tint on the tag lights the label
+{
+  const at = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const tag = `<time datetime="${at}">then</time>`, doc = `# T\n\nChanged ${tag} here.\n`;
+  const { v, cx } = await mount(doc);
+  const blk = (tree) => [...walk(tree)].find((x) => x.kind === "markdown" && x.args[0] === "blk-1");
+  let b = blk(layout(v, cx));
+  eq("a time shows as a link, relative", b.args[1], `Changed [5m ago](margin-time:8) here.`);
+  b.on.on_link_click("margin-time:8", cx);
+  b = blk(layout(v, cx));
+  eq("a click shows the absolute time", b.args[1].includes("](margin-time:8)") && !b.args[1].includes("ago"), true);
+  b.on.on_link_click("margin-time:8", cx);
+  eq("and another goes back", blk(layout(v, cx)).args[1].includes("[5m ago]"), true);
+  const l = "Changed [".length;
+  blk(layout(v, cx)).on.on_selection_change({ text: "5m", range: { start: l, end: l + 2 } }, cx);
+  eq("a selection on it quotes the whole tag", v.sel?.quote, tag);
+  v.composing = false;      // the stubs draw no comment box
+  const hl = blk(layout(v, cx)).calls.filter(([p]) => p === "highlight_range").map(([, a]) => [a[0], a[1]]);
+  eq("its tint lights the label, not the link target", hl, [[l, l + "5m ago".length]]);
+  v.sel = null;
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);

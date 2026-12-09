@@ -85,6 +85,12 @@ opens `foo.md`). So a script that prints a list of documents is a view of
 them. The result is a real file: comment and chat on it as on any other.
 Click a link to another Markdown file to open it in a new tab.
 
+Times. `<time datetime="2026-12-09T15:02:00Z">Dec 9, 15:02</time>` shows
+as the time from now ("2m ago", "3h ago", "Nov 3"), worked out when the
+document is drawn; click it for the full local time, and again to go back.
+Other Markdown views show the text inside the tag. A selection on it quotes
+the whole tag, and `e` shows it as written. Inside code it stays as written.
+
 Link interceptors. Rules in `<app home>/data/margin/links.json` send a link
 that matches a pattern somewhere else: to a local file, or to one of
 Margin's backends, which opens it (a remote agent fetches the document as a

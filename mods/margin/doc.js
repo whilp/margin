@@ -87,10 +87,11 @@ export function imageOf(text) {
   return m ? { alt: m[1], src: m[2] ?? m[3] } : null;
 }
 
-// Words a jump can land on: what the reader sees, not link targets.
+// Words a jump can land on: what the reader sees, not link targets or
+// <time> tags (they show as a time: view.js timeMarkdown).
 export function visibleWords(b) {
   if (imageOf(b.text)) return [];
-  const hidden = [...b.text.matchAll(/\]\([^)]*\)|<[a-z]+:[^>]*>|^\s*```.*$|^\s*\d+[.)](?=\s)|\[[ xX]\]/gimu)].map((m) => [b.start + m.index, b.start + m.index + m[0].length]);
+  const hidden = [...b.text.matchAll(/\]\([^)]*\)|<[a-z]+:[^>]*>|<time\s[^>]*>[^<]*<\/time>|^\s*```.*$|^\s*\d+[.)](?=\s)|\[[ xX]\]/gimu)].map((m) => [b.start + m.index, b.start + m.index + m[0].length]);
   return words(b).filter((w) => !hidden.some(([s, e]) => w.start < e && w.end > s));
 }
 

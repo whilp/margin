@@ -4,7 +4,7 @@ import { div, Background } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { imageOf, nearest, headingLevel, cellPrefix } from "./doc.js";
 import { MEASURE, TOP, LEADING, BLOCK_PAD, blockPadTop, columns, bgOf, tintsOf, focusIndex, stackCards, blockTops, rowTop, TABLE_TEXT, TABLE_ROW,
-  TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, segToSrc, tintRanges, hintOverlay } from "./view.js";
+  TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, segToSrc, tintRanges, hintOverlay, timesIn, timeMarkdown, mdToSrc, srcToMd } from "./view.js";
 import { SANS, fillPath, herdrZoom } from "./ui.js";
 import { carryBy, keepCursor } from "./nav.js";
 
@@ -169,8 +169,7 @@ export class DocView {
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(BLOCK_PAD).line_height(LEADING)
         .on_size_change((size, cx) => this.measureBlock(b, i, size.height / zoom, cx)).child(hinted);
-      const text = this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false).on_link_click((url, cx) => this.openLink(url, cx))
-        .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, hotChanged, tintsAt[i]);
+      const text = this.blockText(b, i, t, hotChanged, tintsAt[i]);
       // A heading sits closer to the text it leads than to the text above it.
       return div().id(`bw-${i}`).w_full().pt(blockPadTop(i, headingLevel(b.text))).pb(BLOCK_PAD).line_height(LEADING)
         .on_size_change((size, cx) => this.measureBlock(b, i, size.height / zoom, cx)).child(text);
@@ -202,6 +201,32 @@ export class DocView {
       .children(docRows)
       .child(row("tail", div().flex_1().max_w(MEASURE).pb(Math.max(160, bottom - y + 40))))
       .child(div().absolute().top(0).left(gutterX).w(cols.gutter).h(Math.max(y, bottom)).children(cards));
+  }
+
+  // Block B's text view. Its <time> tags show as times relative to now
+  // (view.js timeMarkdown); selections and tints map through them to the
+  // source, and a click on one shows its absolute time, or back.
+  blockText(b, i, t, hotChanged, tinted) {
+    const times = (b.times ??= timesIn(b.text));
+    if (!times.length) {
+      return this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false).on_link_click((url, cx) => this.openLink(url, cx))
+        .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, hotChanged, tinted);
+    }
+    const abs = (this.timeAbs ??= new Set());
+    const { md, segs } = timeMarkdown(b.text, times, Date.now(), (n) => abs.has(b.start + n));
+    let tv = TextView.markdown(`blk-${i}`, md).selectable(true).raw_html(false)
+      .on_link_click((url, cx) => {
+        const m = /^margin-time:(\d+)$/.exec(url ?? "");
+        if (!m) return this.openLink(url, cx);
+        const k = b.start + Number(m[1]);
+        if (!abs.delete(k)) abs.add(k);
+        cx.notify();
+      })
+      .on_selection_change((s, cx) => this.select(b, s?.range ? { ...s, range: { start: mdToSrc(segs, s.range.start), end: mdToSrc(segs, s.range.end, true) } } : s, cx));
+    // paint() lights source offsets from the block's start; this moves them into the Markdown.
+    const view = { highlight_range: (a, e, color) => { for (const [x, y] of srcToMd(segs, a, e)) tv = tv.highlight_range(x, y, color); return view; } };
+    this.paint(view, b.start, b.end, t, hotChanged, tinted);
+    return tv;
   }
 
   // The tints on the source range [from, to) of one text view: threads

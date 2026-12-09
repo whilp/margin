@@ -180,6 +180,100 @@ export function segToSrc(segs, o) {
   return g.src + Math.max(0, Math.min(o - g.md, g.len));
 }
 
+// ------------------------------------------------------------ timestamps
+
+// <time datetime="2026-12-09T15:02:00Z">Dec 9, 15:02</time> shows as "2m
+// ago" (other Markdown views show its own text). A click shows the absolute
+// time instead, and back. The label is worked out when the block is drawn;
+// nothing redraws it on a timer.
+
+// The <time> tags in TEXT (offsets in it) outside code: {start, end, at}, AT
+// the time in ms (NaN when datetime doesn't parse; it shows its own text).
+export function timesIn(text) {
+  if (!text.includes("<time") || /^\s*(```|~~~)/.test(text)) return [];
+  const code = [...text.matchAll(/(`+)[\s\S]*?\1/g)].map((m) => [m.index, m.index + m[0].length]);
+  const out = [];
+  for (const m of text.matchAll(/<time\s[^>]*?\bdatetime\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([^<]*)<\/time>/gi)) {
+    const start = m.index, end = start + m[0].length;
+    if (code.some(([s, e]) => start < e && end > s)) continue;
+    out.push({ start, end, at: Date.parse(m[1] ?? m[2]), own: m[3] });
+  }
+  return out;
+}
+
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const two = (n) => String(n).padStart(2, "0");
+
+// MS against NOW, as GitHub says it: "just now", "5m ago", "3h ago", "2d
+// ago", "in 4h"; past four weeks, the date ("Nov 3", with the year when it
+// isn't this year's).
+export function relTime(ms, now) {
+  const d = (now - ms) / 1000, a = Math.abs(d);
+  const say = (n, u) => (d >= 0 ? `${n}${u} ago` : `in ${n}${u}`);
+  if (a < 45) return "just now";
+  if (a < 45 * 60) return say(Math.max(1, Math.round(a / 60)), "m");
+  if (a < 22 * 3600) return say(Math.round(a / 3600), "h");
+  if (a < 26 * 86400) return say(Math.round(a / 86400), "d");
+  const t = new Date(ms), y = t.getFullYear() !== new Date(now).getFullYear();
+  return `${MON[t.getMonth()]} ${t.getDate()}${y ? `, ${t.getFullYear()}` : ""}`;
+}
+
+// MS in local time, in full: "Wed, Dec 9, 2026, 15:02".
+export function absTime(ms) {
+  const t = new Date(ms);
+  return `${DAY[t.getDay()]}, ${MON[t.getMonth()]} ${t.getDate()}, ${t.getFullYear()}, ${two(t.getHours())}:${two(t.getMinutes())}`;
+}
+
+// TEXT with each of TIMES (timesIn) drawn as a link, [label](margin-time:N),
+// N the tag's offset in TEXT; ABS(N) says it shows the absolute time. SEGS
+// map the two texts: {md, src, len, srcLen}, md the offset in the Markdown
+// and src in TEXT. A plain stretch has len === srcLen; a time's label (len)
+// stands for its whole tag (srcLen). A time that doesn't parse shows its
+// own text, as plain words.
+export function timeMarkdown(text, times, now, abs = () => false) {
+  let md = "", last = 0;
+  const segs = [];
+  const plain = (to) => { if (to > last) { segs.push({ md: md.length, src: last, len: to - last, srcLen: to - last }); md += text.slice(last, to); } };
+  for (const t of times) {
+    plain(t.start);
+    const ok = !Number.isNaN(t.at);
+    const label = ok ? (abs(t.start) ? absTime(t.at) : relTime(t.at, now)) : t.own.replace(/[\\`*_[\]<>]/g, "\\$&");
+    if (ok) md += "[";
+    segs.push({ md: md.length, src: t.start, len: label.length, srcLen: t.end - t.start });
+    md += label;
+    if (ok) md += `](margin-time:${t.start})`;
+    last = t.end;
+  }
+  plain(text.length);
+  return { md, segs };
+}
+
+// Offset O in timeMarkdown's text, back in the block. A time's label maps
+// to its whole tag: a range that starts in it starts at the tag, and one
+// that ends in it (END) ends after the tag.
+export function mdToSrc(segs, o, end = false) {
+  let g = segs[0];
+  if (!g) return o;
+  for (const x of segs) if (x.md <= o) g = x;
+  const k = o - g.md;
+  if (k <= 0) return g.src;
+  if (k >= g.len) return g.src + g.srcLen;
+  return g.len === g.srcLen ? g.src + k : end ? g.src + g.srcLen : g.src;
+}
+
+// The block's [s, e) as ranges in timeMarkdown's text: a time is lit whole.
+export function srcToMd(segs, s, e) {
+  const out = [];
+  for (const g of segs) {
+    const a = Math.max(s, g.src), b = Math.min(e, g.src + g.srcLen);
+    if (b <= a) continue;
+    if (g.len === g.srcLen) out.push([g.md + a - g.src, g.md + b - g.src]);
+    else out.push([g.md, g.md + g.len]);
+  }
+  return out;
+}
+
 // ------------------------------------------------------------ text
 
 // The parts of [s, e) a tint may cover in a text view of SRC[from, to):

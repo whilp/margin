@@ -3,7 +3,7 @@
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, segToSrc, plainCell, tintRanges, snapWords, hintOverlay, ownWords,
-  threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
+  threadFooter, newestAnswered, timesIn, relTime, absTime, timeMarkdown, mdToSrc, srcToMd, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
 import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers, followFolds } from "../mods/margin/nav.js";
 import { findSelf, findAgentPane, agentStatus, liveFiles } from "../mods/margin/panes.js";
 
@@ -460,6 +460,31 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("liveFiles: adds this pane, drops gone ones, null when the same",
     [liveFiles({ p9: { file: "/x", tab: "t" } }, new Set(["p1"]), me, "/a.md"), liveFiles({ p1: { file: "/a.md", tab: "t1" } }, new Set(["p1"]), me, "/a.md")],
     [{ p1: { file: "/a.md", tab: "t1" } }, null]);
+}
+
+
+// timestamps: <time datetime> shows relative, maps back to its tag
+{
+  const now = Date.parse("2026-12-09T15:02:00Z"), ago = (s) => relTime(now - s * 1000, now);
+  eq("relative: just now, minutes, hours, days, the future",
+    [ago(10), ago(120), ago(3 * 3600), ago(2 * 86400), relTime(now + 4 * 3600 * 1000, now)], ["just now", "2m ago", "3h ago", "2d ago", "in 4h"]);
+  const old = new Date(2026, 10, 3, 12).getTime(), older = new Date(2025, 10, 3, 12).getTime();
+  eq("past four weeks, the date (with the year when not this year's)", [relTime(old, now), relTime(older, now)], ["Nov 3", "Nov 3, 2025"]);
+  eq("absolute, in full, local time", absTime(new Date(2026, 11, 9, 7, 5).getTime()), "Wed, Dec 9, 2026, 07:05");
+  const src = 'Changed <time datetime="2026-12-09T15:00:00Z">Dec 9</time> ok `<time datetime="x">y</time>`';
+  const ts = timesIn(src);
+  eq("a time tag is found; one in code is not", ts.map((x) => [x.start, x.end, x.own]), [[8, 58, "Dec 9"]]);
+  eq("a code block has none", timesIn('```\n<time datetime="2026-12-09">x</time>\n```'), []);
+  const { md, segs } = timeMarkdown(src, ts, now);
+  eq("it shows as a link with the relative time", md.slice(0, 31), "Changed [2m ago](margin-time:8)");
+  eq("or the absolute one", timeMarkdown(src, ts, now, (n) => n === 8).md.startsWith(`Changed [${absTime(ts[0].at)}](margin-time:8)`), true);
+  const l = md.indexOf("2m"), r = md.indexOf(" ok");
+  eq("offsets map back: text as is, the label to the whole tag",
+    [mdToSrc(segs, 3), mdToSrc(segs, l + 1), mdToSrc(segs, l + 1, true), mdToSrc(segs, r)], [3, 8, 58, 58]);
+  eq("a source range lights the whole label, never the link target", srcToMd(segs, 4, 20), [[4, 8], [l, l + 6]]);
+  const bad = 'At <time datetime="soon">*later*</time>.', bt = timesIn(bad);
+  eq("a time that doesn't parse shows its own text, plainly", timeMarkdown(bad, bt, now).md, "At \\*later\\*.");
+  eq("jump labels skip time tags", visibleWords({ start: 0, text: src }).map((w) => src.slice(w.start, w.end)), ["Changed", "ok"]);
 }
 
 
