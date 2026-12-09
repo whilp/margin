@@ -213,6 +213,30 @@ A last line here.
   state.panes = []; state.spaces = [];
 }
 
+// quote-reply: the click on "Reply to selection" clears the selection
+// first (mouse down), and the quote must still reach the reply box
+{
+  const ans = "Add **light shade cloth** in the afternoon.";
+  const c1 = comment("c1", DOC, "warm", "answered", { thread: [{ who: "you", text: "too hot?", at: 1 }, { who: "agent", agent: "Claude", text: ans, at: 2 }] });
+  const { v, cx } = await mount(DOC, { version: 1, comments: [c1] });
+  const md = (tree) => [...walk(tree)].find((x) => x.kind === "markdown" && x.args[0] === "msg-c1-1");
+  const view = () => md(layout(v, cx));
+  const at = ans.indexOf("ight shade");
+  view().on.on_selection_change({ text: "ight shade", range: { start: at, end: at + 10 } }, cx);
+  let tree = layout(v, cx);
+  eq("a selection in an answer offers Reply to selection, whole words", [textOf(tree).includes("Reply to selection"), v.quoteSel?.text], [true, "light shade"]);
+  md(tree).on.on_selection_change(null, cx);      // mouse down on the link
+  tree = layout(v, cx);
+  eq("the link keeps its name under the pointer", textOf(tree).includes("Reply to selection"), true);
+  byId(tree, "reply-c1").on.on_click(null, cx);
+  eq("and the click opens the reply quoted", [v.replyTo, v.reply.value()], ["c1", "> light shade\n\n"]);
+  v.replyTo = null;
+  view().on.on_selection_change({ text: "afternoon", range: { start: ans.indexOf("afternoon"), end: ans.indexOf("afternoon") + 9 } }, cx);
+  view().on.on_selection_change(null, cx);
+  await settle();
+  eq("a cleared selection nobody clicks is dropped soon after", v.quoteSel, null);
+}
+
 // a threads file written underneath: mutate reads again
 {
   const { v, cx, side } = await mount(DOC, { version: 1, comments: [] });
