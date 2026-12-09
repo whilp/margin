@@ -104,7 +104,7 @@ export class DocView {
         .when(more, (el) => el.child(fade("right")));
     }
     return div().id(`bw-${i}`).relative().w_full().py(TABLE_PAD_Y).text_size(TABLE_TEXT).line_height(1.4)
-      .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).when(Boolean(probe), (el) => el.child(probe)).child(body);
+      .on_size_change((size, cx) => this.measureBlock(b, i, size.height / zoom, cx)).when(Boolean(probe), (el) => el.child(probe)).child(body);
   }
 
   docView(t) {
@@ -169,12 +169,12 @@ export class DocView {
       if (b.table && !labelled) return this.tableRow(b, i, b.table, t, tintsAt[i], hotChanged, !pos.some((p, k) => p < tops[i] + hs[i] && p + h(items[k]) > tops[i]));
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(BLOCK_PAD).line_height(LEADING)
-        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(hinted);
+        .on_size_change((size, cx) => this.measureBlock(b, i, size.height / zoom, cx)).child(hinted);
       const text = this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false)
         .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, hotChanged, tintsAt[i]);
       // A heading sits closer to the text it leads than to the text above it.
       return div().id(`bw-${i}`).w_full().pt(blockPadTop(i, headingLevel(b.text))).pb(BLOCK_PAD).line_height(LEADING)
-        .on_size_change((size, cx) => this.measure(this.bh, i, size.height / zoom, cx)).child(text);
+        .on_size_change((size, cx) => this.measureBlock(b, i, size.height / zoom, cx)).child(text);
     });
     const cards = items.map((it, i) => {
       const top = pos[i];
@@ -296,6 +296,10 @@ export class DocView {
     for (const [s, e] of marks) text = text.highlight_range(s, e, tintsOf(t).hint);
     return text;
   }
+
+  // Block I's height, as drawn for block B: a size that lands after the
+  // text changed (blocks shifted) belongs to no block now and is dropped.
+  measureBlock(b, i, h, cx) { if (this.blocks[i] === b) this.measure(this.bh, i, h, cx); }
 
   measure(map, key, h, cx) {
     if (map === this.bh) this.bhKey[key] = this.blockKey(key);

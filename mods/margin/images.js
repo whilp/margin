@@ -240,7 +240,7 @@ export class Images {
       : it.missing ? div().p(12).text_size(13).text_color(t.dim).child(`Can’t show ${img.src}`)
       : it.loading ? div() : image(`data/${MOD}/img/${it.file}`).size_full();
     return v_flex().id(`bw-${i}`).w_full().py(8).gap(6)
-      .on_size_change((size, cx) => this.measure(this.bh, i, size.height / herdrZoom(), cx))
+      .on_size_change((size, cx) => this.measureBlock(b, i, size.height / herdrZoom(), cx))
       .child(box.child(body)
         .children(live.map((c) => pin(c.id, c.point, String(nums.get(c.id)), c.id === this.hover || c.id === this.open, fromAgent(c.thread.at(-1)) ? t.done : t.accent)))
         .when(Boolean(this.sel?.point && this.sel.start >= b.start && this.sel.start <= b.end), (el) => el.child(pin("new", this.sel.point, "+", true, t.working))))

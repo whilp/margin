@@ -213,6 +213,17 @@ A last line here.
   state.panes = []; state.spaces = [];
 }
 
+// a block's size that lands after the text changed is not another block's
+{
+  const { v, cx } = await mount("First.\n\nSecond.\n");
+  const tree = v.render(cx);
+  v.setSource("New.\n\nFirst.\n\nSecond.\n", cx);
+  for (const x of walk(tree)) if (String(x.idv ?? "").startsWith("bw-")) x.on.on_size_change?.({ width: 1200, height: 77 }, cx);
+  eq("stale sizes are dropped", [v.bh[0], v.measured(0)], [undefined, false]);
+  for (const x of walk(v.render(cx))) if (String(x.idv ?? "").startsWith("bw-")) x.on.on_size_change?.({ width: 1200, height: 41 }, cx);
+  eq("fresh ones land", [v.bh[0], v.measured(0)], [41, true]);
+}
+
 // reopen keeps words being written; a tick asks Herdr for panes once
 {
   const c1 = comment("c1", DOC, "warm", "draft", { thread: [{ who: "you", text: "first", at: 1 }] });
