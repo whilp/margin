@@ -7,9 +7,6 @@ import { tintsOf, snapWords } from "./view.js";
 import { fromAgent, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, canReply, resend, setResolved } from "./protocol.js";
 import { KEYS, FOLD_KEYS } from "./keys.js";
 
-// How long a quote outlives its selection (ms): see quoteSelect.
-const QUOTE_GRACE = 1500;
-
 export class Actions {
 
   select(block, s, cx) {
@@ -119,8 +116,7 @@ export class Actions {
   }
 
   // A settled selection in a thread's message (KEY names the view, MD is
-  // its Markdown): kept so Reply or r quotes it; cleared when that view's
-  // selection goes.
+  // its Markdown): kept so Reply or r quotes it.
   quoteSelect(c, key, md, s, cx) {
     let text = s?.text?.trim();
     // A drag that starts or ends inside a word takes the whole word, as in the document.
@@ -129,15 +125,13 @@ export class Actions {
       const [a, b] = snapWords(md, s.range.start, s.range.end);
       text = md.slice(a, s.range.start) + text + md.slice(s.range.end, b);
     }
-    if (text && !["resolved", "queued", "sent"].includes(c.status)) { this.quoteSel = { id: c.id, key, text }; cx.notify(); return; }
-    // Pressing "Reply to selection" clears the selection on mouse down,
-    // before the click. Dropping the quote then would rename the link to
-    // "Reply" under the pointer (the click misses) and lose the quote, so
-    // it stays a moment: long enough for a click, not for a later reply.
-    const q = this.quoteSel;
-    if (q?.key !== key || q.gone) return;
-    q.gone = true;
-    cx.timer.after(QUOTE_GRACE, (cx) => { if (this.quoteSel === q) { this.quoteSel = null; cx.notify(); } });
+    // A cleared selection (null) is not news: any mouse down clears it,
+    // even the one on "Reply to selection", before that click lands. The
+    // quote goes with the selection you see: on a mouse down anywhere but
+    // the quote links (render's root), a selection in the document, or its use.
+    if (!text || ["resolved", "queued", "sent"].includes(c.status)) return;
+    this.quoteSel = { id: c.id, key, text };
+    cx.notify();
   }
 
   // Edits your last message on a draft, in the reply box.

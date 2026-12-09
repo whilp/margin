@@ -116,7 +116,10 @@ export default class Margin extends View {
     let root = v_flex().id("margin").key_context("Margin").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).bg(bgOf(t)).text_color(t.foreground).font_family(SANS)
       .on_size_change((size, _cx) => { const z = herdrZoom(), h = size.height / z; if (this.self()?.zoomed) this.height = h; else this.fitNow(h); })
-      .on_mouse_down("left", (_e, _cx) => { if (!this.editing && !this.sel && !this.replyTo) this.handle.focus(); })
+      .on_mouse_down("left", (_e, cx) => {
+        if (this.quoteSel) { this.quoteSel = null; cx.notify(); }      // a click elsewhere drops a quote-reply's selection
+        if (!this.editing && !this.sel && !this.replyTo) this.handle.focus();
+      })
       .on_drop((e, cx) => { if (this.src !== null && e.paths?.length) this.drop(e.paths, cx); });
     for (const k of READLINE_KEYS) root = root.on_action(rlAction(k), (_e, cx) => { if (this.readlineKey(k, true)) cx.notify(); });
     if (!this.file) return root.items_center().justify_center().gap(10)

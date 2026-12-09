@@ -73,6 +73,8 @@ export class Cards {
     const footer = asks ? null : this.footer(c, t);
     const link = (id, label, on, color) => div().id(id).cursor_pointer().text_color(color ?? t.dim).hover((s) => s.text_color(t.foreground))
       .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
+    // The quote links keep their mouse down from the root, which would drop the quote.
+    const keeps = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     // Earlier turns shrink to one line so the latest exchange is what you
     // read; click one to read it whole.
     const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(13)
@@ -135,7 +137,7 @@ export class Cards {
         .when(this.attach.reply.length > 0, (r) => r.child(this.chips("reply", this.attach.reply, t, (i) => this.attach.reply.splice(i, 1))))
         .child(this.boxArea("reply", t))
         .child(h_flex().gap(12).text_size(13)
-          .when(quoted, (r) => r.child(link(`r-quote-${c.id}`, "Quote selection", () => this.insertQuote())))
+          .when(quoted, (r) => r.child(keeps(link(`r-quote-${c.id}`, "Quote selection", () => this.insertQuote()))))
           .child(div().flex_1())
           .when(c.status === "draft", (r) => r
             .child(link(`r-cancel-${c.id}`, "Cancel", () => { this.replyTo = null; this.editMsg = null; this.reply.set_value(""); this.attach.reply = []; this.handle.focus(); }))
@@ -144,7 +146,7 @@ export class Cards {
           .when(c.status !== "draft", (r) => r.child(link(`r-send-${c.id}`, "Reply", (cx) => this.submitReply(cx), t.muted))))))
       .when(!replying, (el) => el.child(h_flex().pt(6).gap(12).text_size(13).when(!active && !quoted, (r) => r.opacity(0))
         .when(c.status === "draft", (r) => r.child(link(`edit-${c.id}`, "Edit", () => this.startEdit(c.id))))
-        .when(canReply(c), (r) => r.child(link(`reply-${c.id}`, quoted ? "Reply to selection" : "Reply", () => this.startReply(c.id))))
+        .when(canReply(c), (r) => r.child(keeps(link(`reply-${c.id}`, quoted ? "Reply to selection" : "Reply", () => this.startReply(c.id)))))
         // A draft was never sent: Discard throws it away.
         .child(c.status === "draft" ? link(`res-${c.id}`, "Discard", (cx) => this.discard(c.id, cx))
           : link(`res-${c.id}`, c.status === "resolved" ? "Reopen" : "Resolve", (cx) => this.resolve(c.id, c.status !== "resolved", cx)))

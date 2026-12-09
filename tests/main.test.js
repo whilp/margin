@@ -214,7 +214,8 @@ A last line here.
 }
 
 // quote-reply: the click on "Reply to selection" clears the selection
-// first (mouse down), and the quote must still reach the reply box
+// first (mouse down), and the quote must still reach the reply box; no
+// timer: it goes on a click elsewhere
 {
   const ans = "Add **light shade cloth** in the afternoon.";
   const c1 = comment("c1", DOC, "warm", "answered", { thread: [{ who: "you", text: "too hot?", at: 1 }, { who: "agent", agent: "Claude", text: ans, at: 2 }] });
@@ -231,10 +232,12 @@ A last line here.
   byId(tree, "reply-c1").on.on_click(null, cx);
   eq("and the click opens the reply quoted", [v.replyTo, v.reply.value()], ["c1", "> light shade\n\n"]);
   v.replyTo = null;
-  view().on.on_selection_change({ text: "afternoon", range: { start: ans.indexOf("afternoon"), end: ans.indexOf("afternoon") + 9 } }, cx);
-  view().on.on_selection_change(null, cx);
-  await settle();
-  eq("a cleared selection nobody clicks is dropped soon after", v.quoteSel, null);
+  const pick = () => view().on.on_selection_change({ text: "afternoon", range: { start: ans.indexOf("afternoon"), end: ans.indexOf("afternoon") + 9 } }, cx);
+  pick();
+  tree = layout(v, cx);
+  eq("the quote links keep their mouse down from the root", byId(tree, "reply-c1").calls.some(([p]) => p === "on_mouse_down"), true);
+  byId(tree, "margin").on.on_mouse_down(null, cx);
+  eq("a mouse down anywhere else drops the quote", v.quoteSel, null);
 }
 
 // a threads file written underneath: mutate reads again
