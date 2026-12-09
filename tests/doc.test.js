@@ -2,7 +2,7 @@
 // is the fallback); they import nothing from Herdr.
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
-import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, segToSrc, plainCell, tintRanges, snapWords, hintOverlay, ownWords,
+import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, plainCell, shownText, tintRanges, snapWords, hintOverlay, ownWords,
   threadFooter, newestAnswered, timesIn, relTime, absTime, timeMarkdown, mdToSrc, srcToMd, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
 import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers, followFolds } from "../mods/margin/nav.js";
 import { findSelf, findAgentPane, agentStatus, liveFiles } from "../mods/margin/panes.js";
@@ -353,7 +353,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("table: widths from the widest cell plus padding", columnWidths(tbl, (r, j) => [[1, 4, 1], [3, 1, 1], [2, 1, 1]][r][j] * 10), [50, 60, 30]);
   const { md, segs } = columnMarkdown(tbl, 1, (t) => (t.startsWith("*") ? "" : ""));
   eq("table: a column is one Markdown text, a cell a line", md, "*a*\\\n[b](u)");
-  eq("table: offsets in it map back to the block", [segToSrc(segs, 1), segToSrc(segs, md.indexOf("b"))], [tbl.rows[0][1].start + 1, tbl.rows[1][1].start + 1]);
+  eq("table: offsets in it map back to the block", [mdToSrc(segs, 1), mdToSrc(segs, md.indexOf("b"))], [tbl.rows[0][1].start + 1, tbl.rows[1][1].start + 1]);
 }
 
 // view.js: text
@@ -476,14 +476,26 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("a time tag is found; one in code is not", ts.map((x) => [x.start, x.end, x.own]), [[8, 58, "Dec 9"]]);
   eq("a code block has none", timesIn('```\n<time datetime="2026-12-09">x</time>\n```'), []);
   const { md, segs } = timeMarkdown(src, ts, now);
-  eq("it shows as a link with the relative time", md.slice(0, 31), "Changed [2m ago](margin-time:8)");
-  eq("or the absolute one", timeMarkdown(src, ts, now, (n) => n === 8).md.startsWith(`Changed [${absTime(ts[0].at)}](margin-time:8)`), true);
+  eq("it shows as an italic link with the relative time", md.slice(0, 33), "Changed [*2m ago*](margin-time:8)");
+  eq("or the absolute one", timeMarkdown(src, ts, now, (n) => n === 8).md.startsWith(`Changed [*${absTime(ts[0].at)}*](margin-time:8)`), true);
   const l = md.indexOf("2m"), r = md.indexOf(" ok");
   eq("offsets map back: text as is, the label to the whole tag",
     [mdToSrc(segs, 3), mdToSrc(segs, l + 1), mdToSrc(segs, l + 1, true), mdToSrc(segs, r)], [3, 8, 58, 58]);
   eq("a source range lights the whole label, never the link target", srcToMd(segs, 4, 20), [[4, 8], [l, l + 6]]);
   const bad = 'At <time datetime="soon">*later*</time>.', bt = timesIn(bad);
   eq("a time that doesn't parse shows its own text, plainly", timeMarkdown(bad, bt, now).md, "At \\*later\\*.");
+  eq("a label marks itself, even one as long as its tag", segs.filter((g) => g.time).length, 1);
+  const day = timesIn('<time datetime="2026-12-07">Mon</time>')[0];
+  eq("a date alone is that local day, in calendar days", [day.day, new Date(day.at).getHours(), relTime(day.at, now, true), relTime(day.at, day.at + 3600000, true), absTime(day.at, true)],
+    [true, 0, "2d ago", "today", "Mon, Dec 7, 2026"]);
+  eq("shownText: a text with no times is itself", shownText("plain *x*"), { md: "plain *x*", segs: [{ md: 0, src: 0, len: 9, srcLen: 9 }] });
+  eq("shownText: BASE names a time by its offset in the block", shownText(src, now, () => false, ts, 100).md.includes("](margin-time:108)"), true);
+  const t2 = tableOf(`| a | when |\n|---|---|\n| x | <time datetime="2026-12-09T15:00:00Z">then</time> |\n| y | soon |`);
+  const col = columnMarkdown(t2, 1, () => "", (c) => shownText(c.text, now, () => false, timesIn(c.text), c.start));
+  const cell = t2.rows[0][1], lab = col.md.indexOf("2m ago");
+  eq("a table column shows its times, linked by their offset in the block", col.md, `[*2m ago*](margin-time:${cell.start})\\\nsoon`);
+  eq("and maps them back to the whole tag", [mdToSrc(col.segs, lab + 1), mdToSrc(col.segs, lab + 1, true), mdToSrc(col.segs, col.md.indexOf("soon") + 1)],
+    [cell.start, cell.end, t2.rows[1][1].start + 1]);
   eq("jump labels skip time tags", visibleWords({ start: 0, text: src }).map((w) => src.slice(w.start, w.end)), ["Changed", "ok"]);
 }
 

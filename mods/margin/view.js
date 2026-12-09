@@ -34,7 +34,7 @@ export function columns(docW) {
 // Margin's own background, darker than most themes', on a dark theme.
 export const BG = "#121212";
 // Pierre dark, protanopia/deuteranopia: tints the theme has no names for.
-export const DARK = { mark: "#141e2b", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad", text: "#e0e0e0",
+export const DARK = { mark: "#141e2b", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad", time: "#68cdf21c", text: "#e0e0e0",
   syntax: { heading: "#fafafa", strong: "#fafafa", emphasis: "#d4d4d4", code: "#97c4ff", quote: "#737373",
     list: "#69b1ff", link: "#68cdf2", keyword: "#b969f3", string: "#97c4ff", function: "#68cdf2" } };
 
@@ -54,7 +54,7 @@ export function tintsOf(t) {
   tintsFor = t.background + t.accent;
   const bg = rgb(t.background), ac = rgb(t.accent);
   tints = !isLight(t) || !ac ? DARK : {
-    mark: mix(bg, ac, 0.13), markHot: mix(bg, ac, 0.26), pending: hex(ac) + "55", changed: hex(ac) + "30", hint: mix(bg, ac, 0.4),
+    mark: mix(bg, ac, 0.13), markHot: mix(bg, ac, 0.26), pending: hex(ac) + "55", changed: hex(ac) + "30", hint: mix(bg, ac, 0.4), time: hex(ac) + "1c",
     text: t.foreground,
     syntax: { heading: t.foreground, strong: t.foreground, emphasis: t.foreground, code: t.ansi4, quote: t.muted,
       list: t.accent, link: t.ansi6, keyword: t.ansi5, string: t.ansi4, function: t.ansi6 },
@@ -157,27 +157,21 @@ export function columnWidths(tbl, width) {
 }
 
 // Column J's body as one Markdown text, a cell a line (hard breaks), and
-// SEGS mapping it back to the file: {md, src, len} per cell, md its
-// offset in the text, src its offset in the block. PREFIX(text) is what
-// keeps a cell from starting a block (doc.js cellPrefix).
-export function columnMarkdown(tbl, j, prefix) {
+// SEGS mapping it back to the block (as shownText's, with src offsets in
+// the block). PREFIX(text) is what keeps a cell from starting a block
+// (doc.js cellPrefix); SHOW(cell) is the cell as drawn (shownText).
+export function columnMarkdown(tbl, j, prefix, show = (c) => shownText(c.text)) {
   let md = "";
   const segs = [];
   for (const row of tbl.rows) {
-    const c = row[j];
+    const c = row[j], s = show(c);
     if (md) md += "\\\n";
-    md += prefix(c.text);
-    segs.push({ md: md.length, src: c.start, len: c.text.length });
-    md += c.text || " ";
+    md += prefix(s.md);
+    segs.push({ md: md.length, src: c.start, len: 0, srcLen: 0 });     // an empty cell still maps
+    for (const g of s.segs) segs.push({ ...g, md: md.length + g.md, src: c.start + g.src });
+    md += s.md || " ";
   }
   return { md, segs };
-}
-
-// An offset O in a column's Markdown, back in the block (SEGS from columnMarkdown).
-export function segToSrc(segs, o) {
-  let g = segs[0];
-  for (const x of segs) if (x.md <= o) g = x;
-  return g.src + Math.max(0, Math.min(o - g.md, g.len));
 }
 
 // ------------------------------------------------------------ timestamps
@@ -187,8 +181,9 @@ export function segToSrc(segs, o) {
 // time instead, and back. The label is worked out when the block is drawn;
 // nothing redraws it on a timer.
 
-// The <time> tags in TEXT (offsets in it) outside code: {start, end, at}, AT
-// the time in ms (NaN when datetime doesn't parse; it shows its own text).
+// The <time> tags in TEXT (offsets in it) outside code: {start, end, at,
+// day, own}, AT the time in ms (NaN when datetime doesn't parse; it shows
+// OWN, its own text), DAY when datetime is a date alone (2026-12-09).
 export function timesIn(text) {
   if (!text.includes("<time") || /^\s*(```|~~~)/.test(text)) return [];
   const code = [...text.matchAll(/(`+)[\s\S]*?\1/g)].map((m) => [m.index, m.index + m[0].length]);
@@ -196,7 +191,10 @@ export function timesIn(text) {
   for (const m of text.matchAll(/<time\s[^>]*?\bdatetime\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([^<]*)<\/time>/gi)) {
     const start = m.index, end = start + m[0].length;
     if (code.some(([s, e]) => start < e && end > s)) continue;
-    out.push({ start, end, at: Date.parse(m[1] ?? m[2]), own: m[3] });
+    const v = (m[1] ?? m[2]).trim(), day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    // A date alone is that day where you are, not midnight in London.
+    const at = day ? new Date(+day[1], day[2] - 1, +day[3]).getTime() : Date.parse(v);
+    out.push({ start, end, at, day: Boolean(day), own: m[3] });
   }
   return out;
 }
@@ -207,8 +205,13 @@ const two = (n) => String(n).padStart(2, "0");
 
 // MS against NOW, as GitHub says it: "just now", "5m ago", "3h ago", "2d
 // ago", "in 4h"; past four weeks, the date ("Nov 3", with the year when it
-// isn't this year's).
-export function relTime(ms, now) {
+// isn't this year's). DAY: MS is a date alone ("today", "yesterday", "in 3d").
+export function relTime(ms, now, day = false) {
+  if (day) {
+    // A date alone counts days on the calendar: today, yesterday, in 3d.
+    const n = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86400000);
+    if (Math.abs(n) < 26) return n === 0 ? "today" : n === 1 ? "yesterday" : n === -1 ? "tomorrow" : n > 0 ? `${n}d ago` : `in ${-n}d`;
+  }
   const d = (now - ms) / 1000, a = Math.abs(d);
   const say = (n, u) => (d >= 0 ? `${n}${u} ago` : `in ${n}${u}`);
   if (a < 45) return "just now";
@@ -219,37 +222,48 @@ export function relTime(ms, now) {
   return `${MON[t.getMonth()]} ${t.getDate()}${y ? `, ${t.getFullYear()}` : ""}`;
 }
 
-// MS in local time, in full: "Wed, Dec 9, 2026, 15:02".
-export function absTime(ms) {
-  const t = new Date(ms);
-  return `${DAY[t.getDay()]}, ${MON[t.getMonth()]} ${t.getDate()}, ${t.getFullYear()}, ${two(t.getHours())}:${two(t.getMinutes())}`;
+// MS in local time, in full: "Wed, Dec 9, 2026, 15:02" (DAY: no clock time).
+export function absTime(ms, day = false) {
+  const t = new Date(ms), date = `${DAY[t.getDay()]}, ${MON[t.getMonth()]} ${t.getDate()}, ${t.getFullYear()}`;
+  return day ? date : `${date}, ${two(t.getHours())}:${two(t.getMinutes())}`;
 }
 
-// TEXT with each of TIMES (timesIn) drawn as a link, [label](margin-time:N),
-// N the tag's offset in TEXT; ABS(N) says it shows the absolute time. SEGS
+// TEXT with each of TIMES (timesIn) drawn as an italic link, [*label*](margin-time:N),
+// N the tag's offset in the block (BASE + its offset in TEXT); ABS(N) says
+// it shows the absolute time. SEGS
 // map the two texts: {md, src, len, srcLen}, md the offset in the Markdown
-// and src in TEXT. A plain stretch has len === srcLen; a time's label (len)
-// stands for its whole tag (srcLen). A time that doesn't parse shows its
+// and src in TEXT. A plain stretch has len === srcLen; a time's label (len,
+// marked time) stands for its whole tag (srcLen). A time that doesn't parse shows its
 // own text, as plain words.
-export function timeMarkdown(text, times, now, abs = () => false) {
+export function timeMarkdown(text, times, now, abs = () => false, base = 0) {
   let md = "", last = 0;
   const segs = [];
   const plain = (to) => { if (to > last) { segs.push({ md: md.length, src: last, len: to - last, srcLen: to - last }); md += text.slice(last, to); } };
   for (const t of times) {
     plain(t.start);
     const ok = !Number.isNaN(t.at);
-    const label = ok ? (abs(t.start) ? absTime(t.at) : relTime(t.at, now)) : t.own.replace(/[\\`*_[\]<>]/g, "\\$&");
-    if (ok) md += "[";
-    segs.push({ md: md.length, src: t.start, len: label.length, srcLen: t.end - t.start });
+    const label = ok ? (abs(base + t.start) ? absTime(t.at, t.day) : relTime(t.at, now, t.day)) : t.own.replace(/[\\`*_[\]<>]/g, "\\$&");
+    if (ok) md += "[*";
+    segs.push({ md: md.length, src: t.start, len: label.length, srcLen: t.end - t.start, time: true });
     md += label;
-    if (ok) md += `](margin-time:${t.start})`;
+    if (ok) md += `*](margin-time:${base + t.start})`;
     last = t.end;
   }
   plain(text.length);
   return { md, segs };
 }
 
-// Offset O in timeMarkdown's text, back in the block. A time's label maps
+// TEXT as Margin draws it: {md, segs}, as timeMarkdown (a text with no
+// times is itself, one plain stretch). Every text view goes through this,
+// so what it changes in the drawing still maps back to the source.
+// BASE is TEXT's offset in its block: a time's link and ABS name the
+// tag by its offset in the block, so cells of one column don't clash.
+export function shownText(text, now = Date.now(), abs = () => false, times = timesIn(text), base = 0) {
+  if (!times.length) return { md: text, segs: text ? [{ md: 0, src: 0, len: text.length, srcLen: text.length }] : [] };
+  return timeMarkdown(text, times, now, abs, base);
+}
+
+// Offset O in shownText's (or columnMarkdown's) text, back in the source. A time's label maps
 // to its whole tag: a range that starts in it starts at the tag, and one
 // that ends in it (END) ends after the tag.
 export function mdToSrc(segs, o, end = false) {
@@ -259,16 +273,16 @@ export function mdToSrc(segs, o, end = false) {
   const k = o - g.md;
   if (k <= 0) return g.src;
   if (k >= g.len) return g.src + g.srcLen;
-  return g.len === g.srcLen ? g.src + k : end ? g.src + g.srcLen : g.src;
+  return !g.time ? g.src + k : end ? g.src + g.srcLen : g.src;
 }
 
-// The block's [s, e) as ranges in timeMarkdown's text: a time is lit whole.
+// The source's [s, e) as ranges in the shown text: a time is lit whole.
 export function srcToMd(segs, s, e) {
   const out = [];
   for (const g of segs) {
     const a = Math.max(s, g.src), b = Math.min(e, g.src + g.srcLen);
     if (b <= a) continue;
-    if (g.len === g.srcLen) out.push([g.md + a - g.src, g.md + b - g.src]);
+    if (!g.time) out.push([g.md + a - g.src, g.md + b - g.src]);
     else out.push([g.md, g.md + g.len]);
   }
   return out;

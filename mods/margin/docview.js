@@ -4,7 +4,7 @@ import { div, Background } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { imageOf, nearest, headingLevel, cellPrefix } from "./doc.js";
 import { MEASURE, TOP, LEADING, BLOCK_PAD, blockPadTop, columns, bgOf, tintsOf, focusIndex, stackCards, blockTops, rowTop, TABLE_TEXT, TABLE_ROW,
-  TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, segToSrc, tintRanges, hintOverlay, timesIn, timeMarkdown, mdToSrc, srcToMd } from "./view.js";
+  TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, tintRanges, hintOverlay, timesIn, shownText, mdToSrc, srcToMd } from "./view.js";
 import { SANS, fillPath, herdrZoom } from "./ui.js";
 import { carryBy, keepCursor } from "./nav.js";
 
@@ -27,16 +27,22 @@ export class DocView {
     // (A TextView fills its parent, so the copy holds plain text.)
     this.tw ??= {};
     // A width depends only on the text and its weight, so it survives edits elsewhere.
-    const key = (r, j) => `${r === 0 ? "h" : "b"}|${all[r][j].text}`;
-    const cw = (r, j) => (this.tw[key(r, j)] ?? plainCell(all[r][j].text).length * CHAR_W) + 2;
+    // Cells are measured as drawn: a time by its label (shown).
+    const shown = (c) => this.shown(b, c.text, c.start, c);
+    const key = (r, j) => `${r === 0 ? "h" : "b"}|${shown(all[r][j]).md}`;
+    const cw = (r, j) => (this.tw[key(r, j)] ?? plainCell(shown(all[r][j]).md).length * CHAR_W) + 2;
     // Once every cell is measured the copy goes (it cost a layout every frame), and the widths are kept.
-    const measured = (tbl.measured ||= all.every((row, r) => row.every((_, j) => this.tw[key(r, j)] !== undefined)));
-    const w = (measured && tbl.w) || columnWidths(tbl, cw);
+    // A time's label changes ("59m ago", "1h ago", or its full time after a click), so a table with
+    // times checks again each frame: a new label is measured, a known one is looked up.
+    const timed = (tbl.timed ??= all.some((row) => row.some((c) => timesIn(c.text).length)));
+    const every = () => all.every((row, r) => row.every((_, j) => this.tw[key(r, j)] !== undefined));
+    const measured = timed ? every() : (tbl.measured ||= every());
+    const w = (measured && !timed && tbl.w) || columnWidths(tbl, cw);
     if (measured) tbl.w = w;
     const probe = measured ? null : v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).children(all.flatMap((row, r) => row.map((c, j) =>
       h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1).font_weight(600))
         .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
-        .child(plainCell(c.text) || " "))));
+        .child(plainCell(shown(c).md) || " "))));
     // With no card beside it, a table may run on across the gutter.
     const W = this.docW ?? 1000, g = columns(this.docW), content = Math.min(W - 2 * g.pad, MEASURE + g.gutter + g.gap);
     const avail = wide ? content : this.docW ? g.text : MEASURE;
@@ -48,31 +54,25 @@ export class DocView {
       return el;
     };
     // The header: one TextView per cell, on a hairline.
-    const head = (c, j) => {
-      // A selection or comment in a cell maps back to the file by the cell's offset.
-      const tv = this.paint(TextView.markdown(`blk-${i}-0-${j}`, c.text || " ").selectable(true).raw_html(false).on_link_click((url, cx) => this.openLink(url, cx))
-        .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: s.range.start + c.start, end: s.range.end + c.start } }, cx)),
-        b.start + c.start, b.start + c.end, t, live, tinted);
-      return box(j, div()).py(4).text_color(t.muted).text_size(TABLE_TEXT - 1).font_weight(600).child(tv);
-    };
+    // A cell's segments, from its own text to the block's (columnMarkdown does this for the body).
+    const atCell = (c) => { const x = shown(c); return { md: x.md, segs: x.segs.map((g) => ({ ...g, src: c.start + g.src })) }; };
+    const head = (c, j) => box(j, div()).py(4).text_color(t.muted).text_size(TABLE_TEXT - 1).font_weight(600)
+      .child(this.textView(`blk-${i}-0-${j}`, b, atCell(c), t, live, tinted));
     // The body: one TextView per column, a cell a line (hard breaks), each
     // line as tall as a padded row. A TextView costs a layout every frame
     // (~0.3 ms each, on screen or not), so N columns replace N × rows of
-    // them. SEGS maps the column's Markdown back to the file, so
-    // selections, comments and tints still land on the cell.
+    // them. Its segments map the column's Markdown back to the file, so
+    // selections, comments and tints still land on the cell. A column
+    // with no times is kept; one with times is drawn anew (they say "now").
     const ROW = TABLE_ROW;
     const column = (j) => {
-      const { md, segs } = ((tbl.cols ??= [])[j] ??= columnMarkdown(tbl, j, cellPrefix));
-      const toSrc = (o) => segToSrc(segs, o);
-      let tv = TextView.markdown(`tcol-${i}-${j}`, md).selectable(true).raw_html(false).on_link_click((url, cx) => this.openLink(url, cx))
-        .on_selection_change((s, cx) => s?.range && this.select(b, { range: { start: toSrc(s.range.start), end: toSrc(s.range.end) } }, cx));
-      for (const g of segs) {
-        if (!g.len) continue;
-        // paint() offsets from the cell's start; this moves them into the column.
-        const cell = { highlight_range: (s, e, color) => { tv = tv.highlight_range(g.md + s, g.md + e, color); return cell; } };
-        this.paint(cell, b.start + g.src, b.start + g.src + g.len, t, live, tinted);
+      const cols = (tbl.cols ??= []);
+      let col = cols[j];
+      if (!col) {
+        col = columnMarkdown(tbl, j, cellPrefix, shown);
+        if (!col.segs.some((g) => g.time)) cols[j] = col;
       }
-      return box(j, div()).line_height(`${ROW}px`).child(tv);
+      return box(j, div()).line_height(`${ROW}px`).child(this.textView(`tcol-${i}-${j}`, b, col, t, live, tinted));
     };
     // Row heights for rowTop: the header is measured, body rows are ROW each.
     const rh = (this.rh[i] ??= []);
@@ -207,26 +207,39 @@ export class DocView {
   // (view.js timeMarkdown); selections and tints map through them to the
   // source, and a click on one shows its absolute time, or back.
   blockText(b, i, t, hotChanged, tinted) {
-    const times = (b.times ??= timesIn(b.text));
-    if (!times.length) {
-      return this.paint(TextView.markdown(`blk-${i}`, b.text).selectable(true).raw_html(false).on_link_click((url, cx) => this.openLink(url, cx))
-        .on_selection_change((s, cx) => this.select(b, s, cx)), b.start, b.end, t, hotChanged, tinted);
-    }
+    return this.textView(`blk-${i}`, b, this.shown(b, b.text, 0, b), t, hotChanged, tinted);
+  }
+
+  // TEXT (at BASE in block B) as drawn: shownText, its times worked out
+  // now. HOLDER keeps the tags found in it (it lives as long as the text).
+  shown(b, text, base, holder) {
     const abs = (this.timeAbs ??= new Set());
-    const { md, segs } = timeMarkdown(b.text, times, Date.now(), (n) => abs.has(b.start + n));
-    let tv = TextView.markdown(`blk-${i}`, md).selectable(true).raw_html(false)
-      .on_link_click((url, cx) => {
-        const m = /^margin-time:(\d+)$/.exec(url ?? "");
-        if (!m) return this.openLink(url, cx);
-        const k = b.start + Number(m[1]);
-        if (!abs.delete(k)) abs.add(k);
-        cx.notify();
-      })
-      .on_selection_change((s, cx) => this.select(b, s?.range ? { ...s, range: { start: mdToSrc(segs, s.range.start), end: mdToSrc(segs, s.range.end, true) } } : s, cx));
+    return shownText(text, Date.now(), (n) => abs.has(b.start + n), (holder.times ??= timesIn(text)), base);
+  }
+
+  // A text view of SHOWN ({md, segs}: shown or columnMarkdown, src offsets
+  // in block B). Selections and tints map through the segments to the
+  // source; a time's label sits on a faint wash (Herdr draws every link
+  // alike), and a click on it shows its absolute time, or back.
+  textView(id, b, { md, segs }, t, live, tinted) {
+    let tv = TextView.markdown(id, md || " ").selectable(true).raw_html(false)
+      .on_link_click((url, cx) => this.clickLink(b, url, cx))
+      .on_selection_change((s, cx) => this.select(b, s?.range && segs.length ? { ...s, range: { start: mdToSrc(segs, s.range.start), end: mdToSrc(segs, s.range.end, true) } } : s, cx));
+    for (const g of segs) if (g.time) tv = tv.highlight_range(g.md, g.md + g.len, tintsOf(t).time);
     // paint() lights source offsets from the block's start; this moves them into the Markdown.
     const view = { highlight_range: (a, e, color) => { for (const [x, y] of srcToMd(segs, a, e)) tv = tv.highlight_range(x, y, color); return view; } };
-    this.paint(view, b.start, b.end, t, hotChanged, tinted);
+    this.paint(view, b.start, b.end, t, live, tinted);
     return tv;
+  }
+
+  // A link clicked in block B: a time (margin-time:N, N its tag's offset in
+  // the block) shows its absolute time, or back; the rest go to openLink.
+  clickLink(b, url, cx) {
+    const m = /^margin-time:(\d+)$/.exec(url ?? "");
+    if (!m) return this.openLink(url, cx);
+    const k = b.start + Number(m[1]), abs = (this.timeAbs ??= new Set());
+    if (!abs.delete(k)) abs.add(k);
+    cx.notify();
   }
 
   // The tints on the source range [from, to) of one text view: threads

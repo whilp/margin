@@ -402,18 +402,18 @@ A last line here.
   const { v, cx } = await mount(doc);
   const blk = (tree) => [...walk(tree)].find((x) => x.kind === "markdown" && x.args[0] === "blk-1");
   let b = blk(layout(v, cx));
-  eq("a time shows as a link, relative", b.args[1], `Changed [5m ago](margin-time:8) here.`);
+  eq("a time shows as an italic link, relative", b.args[1], `Changed [*5m ago*](margin-time:8) here.`);
   b.on.on_link_click("margin-time:8", cx);
   b = blk(layout(v, cx));
   eq("a click shows the absolute time", b.args[1].includes("](margin-time:8)") && !b.args[1].includes("ago"), true);
   b.on.on_link_click("margin-time:8", cx);
-  eq("and another goes back", blk(layout(v, cx)).args[1].includes("[5m ago]"), true);
-  const l = "Changed [".length;
+  eq("and another goes back", blk(layout(v, cx)).args[1].includes("[*5m ago*]"), true);
+  const l = "Changed [*".length;
   blk(layout(v, cx)).on.on_selection_change({ text: "5m", range: { start: l, end: l + 2 } }, cx);
   eq("a selection on it quotes the whole tag", v.sel?.quote, tag);
   v.composing = false;      // the stubs draw no comment box
   const hl = blk(layout(v, cx)).calls.filter(([p]) => p === "highlight_range").map(([, a]) => [a[0], a[1]]);
-  eq("its tint lights the label, not the link target", hl, [[l, l + "5m ago".length]]);
+  eq("the label sits on its wash, and a tint lights it, never the link target", hl, [[l, l + 6], [l, l + 6]]);
   v.sel = null;
 }
 
@@ -434,6 +434,25 @@ A last line here.
   await settle(); await settle();
   eq("Refresh does", [calls.map((a) => a[1]), v.src], [["make"], "# Made\n"]);
   state.exec = null; state.checking = true; state.props = {};
+}
+
+// times in a table: the column and the header show them, a click works there too
+{
+  const at = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
+  const tag = `<time datetime="${at}">then</time>`, doc = `# T\n\n| ${tag} | b |\n|---|---|\n| x | ${tag} |\n| y | z |\n`;
+  const { v, cx } = await mount(doc);
+  const md = (tree, id) => [...walk(tree)].find((x) => x.kind === "markdown" && x.args[0] === id);
+  const b = v.blocks[1], cell = b.table.rows[0][1], head = b.table.head[0];
+  let col = md(layout(v, cx), "tcol-1-1");
+  eq("a table column shows its time", col.args[1], `[*3h ago*](margin-time:${cell.start})\\\nz`);
+  eq("so does a header cell", md(layout(v, cx), "blk-1-0-0").args[1], `[*3h ago*](margin-time:${head.start})`);
+  col.on.on_link_click(`margin-time:${cell.start}`, cx);
+  col = md(layout(v, cx), "tcol-1-1");
+  eq("a click in a column shows that time in full, and only that one",
+    [col.args[1].includes("ago"), md(layout(v, cx), "blk-1-0-0").args[1].includes("3h ago")], [false, true]);
+  md(layout(v, cx), "blk-1-0-0").on.on_selection_change({ text: "3h", range: { start: 2, end: 4 } }, cx);
+  eq("a selection on a header's time quotes its tag", v.sel?.quote, tag);
+  v.composing = false; v.sel = null;
 }
 
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;

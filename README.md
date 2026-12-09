@@ -88,10 +88,13 @@ opened shows the document as it is and runs its generator only on
 **Refresh**, so a click on a link never runs code by itself.
 
 Times. `<time datetime="2026-12-09T15:02:00Z">Dec 9, 15:02</time>` shows
-as the time from now ("2m ago", "3h ago", "Nov 3"), worked out when the
-document is drawn; click it for the full local time, and again to go back.
-Other Markdown views show the text inside the tag. A selection on it quotes
-the whole tag, and `e` shows it as written. Inside code it stays as written.
+as the time from now ("2m ago", "3h ago", "Nov 3"), in italics on a faint
+wash, worked out when the document is drawn; click it for the full local
+time, and again to go back. A date alone (`datetime="2026-12-09"`) counts
+days: "today", "yesterday", "in 3d". It works in paragraphs, lists, headings
+and table cells. Other Markdown views show the text inside the tag. A
+selection on it quotes the whole tag, and `e` shows it as written. Inside
+code it stays as written.
 
 Link interceptors. Rules in `<app home>/data/margin/links.json` send a link
 that matches a pattern somewhere else: to a local file, or to one of
