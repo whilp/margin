@@ -350,11 +350,23 @@ A last line here.
   key(v, cx, "shift-c");
   tree = layout(v, cx);
   eq("⇧c lists the open threads", [v.listing, Boolean(byId(tree, "li-c3")), Boolean(byId(tree, "li-c1")), Boolean(byId(tree, "li-c4"))], [true, true, true, false]);
+  eq("each thread sits under its passage", textOf(byId(tree, "le-c3")).includes("last line"), true);
+  eq("the picked thread is a whole card, the rest faded", [byId(tree, "le-c1").calls.some(([p]) => p === "opacity"), byId(tree, "le-" + v.open).calls.some(([p]) => p === "opacity")], [v.open !== "c1", false]);
+  const picked = v.open;
+  key(v, cx, "r");
+  eq("r replies to the picked thread in the view", [v.replyTo, v.listing], [picked, true]);
+  key(v, cx, "escape");
+  eq("esc first closes the reply", v.listing, true);
+  const ids = v.walkList().map((c) => c.id);
+  v.open = ids[1];
+  key(v, cx, "k");
+  eq("k picks the thread above", v.open, ids[0]);
   key(v, cx, "j");
+  eq("j the one below", v.open, ids[1]);
   key(v, cx, "enter");
-  eq("⏎ goes to the picked thread", [v.listing, v.open], [false, "c1"]);
+  eq("⏎ shows the picked thread in the page", [v.listing, v.open], [false, ids[1]]);
   key(v, cx, "shift-c"); key(v, cx, "q");
-  eq("q in the list reviews from its row", [v.listing, v.review, v.open], [false, true, "c1"]);
+  eq("q in the view reviews from the picked thread", [v.listing, v.review, v.open], [false, true, ids[1]]);
 }
 
 // a threads file written underneath: mutate reads again

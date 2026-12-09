@@ -17,7 +17,7 @@ const keyTable = (t) => Object.fromEntries(Object.entries(t).flatMap(([ks, act])
 
 // One key, one verb. Movement is j/k and the arrows; selection grows from a
 // sentence; c comments; / finds and selects; ] and [ walk the threads
-// (walk.js: q reviews them one at a time, ⇧c lists them).
+// (walk.js: q reviews them one at a time, ⇧c shows them each under its passage).
 export const KEYS = keyTable({
   "j down ctrl-n": (v) => v.go(v.cursor + 1), "k up ctrl-p": (v) => v.go(v.cursor - 1),
   "space pagedown ctrl-d": (v) => v.page(1), "shift-space pageup ctrl-u alt-v": (v) => v.page(-1),
@@ -79,7 +79,7 @@ export const HELP = [
   ["1–9", "answer the first question"],
   ["Threads, one by one"],
   ["] [", "next, previous thread"], ["⇧q", "order: waiting on you, doc, newest, oldest"],
-  ["q", "review them: x resolves and goes on, esc ends"], ["⇧c", "list them all; ⏎ goes, q reviews from there"],
+  ["q", "review them: x resolves and goes on, esc ends"], ["⇧c", "the threads view: each under its passage"],
   ["Sections"],
   ["za", "fold, unfold this section"], ["zc zo", "fold, unfold it"], ["zM zR", "fold, unfold everything"],
   ["zm zr", "show a heading level less, more"], ["z1–6", "show headings down to that level"],

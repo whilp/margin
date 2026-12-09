@@ -53,8 +53,7 @@ export default class Margin extends View {
     this.scroll = ScrollHandle.new();
     this.order = "you";            // the order ] [, review and the list go through threads in (view.js ORDERS)
     this.review = false;           // q: one thread at a time, the rest of the page faded
-    this.listing = false;          // ⇧c: every open thread, to pick from
-    this.listAt = 0;               // the list's picked row
+    this.listing = false;          // ⇧c: the threads view, each thread under its passage
     this.listScroll = ScrollHandle.new();
     this.find = InputState.new({ placeholder: "Find in document" });
     this.find.on("change", (_e, cx) => { this.findQ = this.find.value(); this.findFrom(this.findAnchor ?? 0, 1, cx); });
@@ -140,7 +139,7 @@ export default class Margin extends View {
       .when(this.review && !this.editing && !this.listing, (el) => el.child(this.reviewBar(t)))
       .when(this.finding, (el) => el.child(this.findBar(t)))
       .when(Boolean(this.hints), (el) => el.child(this.hintBar(t)))
-      .when(this.help && !this.editing && !this.listing, (el) => el.child(this.helpCard(t)))
+      .when(this.help && !this.editing, (el) => el.child(this.helpCard(t)))
       .when(Boolean(this.driver()) && this.perms().length > 0 && !this.editing && !this.askingThread(), (el) => el.child(this.permCards(t)));
   }
 }
