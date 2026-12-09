@@ -31,10 +31,13 @@ def system_prompt(doc, script=None):
     has the margin tool (TOOL), which its backend hands to the driver."""
     if script:
         run, d = f"python3 {shlex.quote(script)}", shlex.quote(doc)     # paths with spaces stay one argument
-        reply = f'{run} reply {d} <id> "your answer"'
-        comment = f'{run} comment {d} "exact passage" "your note"'
-        rest = (f"{run} list {d} shows the open threads; reply {d} <id> \"text\" and resolve {d} <id> [\"last word\"] "
-                "answer or close one.")
+        # Single quotes: the shell expands nothing in them ($, backticks), and
+        # a backend that trusts margin.py (backend.allowed) takes them as plain.
+        reply = f"{run} reply {d} <id> 'your answer'"
+        comment = f"{run} comment {d} 'exact passage' 'your note'"
+        rest = (f"{run} list {d} shows the open threads; reply {d} <id> 'text' and resolve {d} <id> ['last word'] "
+                "answer or close one. Put your words in single quotes, so the shell leaves $ and backticks alone, "
+                "and write an apostrophe in your words as ’ (a passage you quote must match exactly: if it holds an apostrophe, put it in double quotes).")
     else:
         reply = 'your margin tool: {"command": "reply", "thread": "<id>", "text": "your answer"}'
         comment = 'your margin tool: {"command": "comment", "quote": "exact passage", "text": "your note"}'

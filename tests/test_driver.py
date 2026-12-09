@@ -3,6 +3,8 @@ a recorded session), the mapping of turns to comments, the inbox, and the
 pane's input handling."""
 import io
 import json
+import shlex
+import re
 import os
 import sys
 import tempfile
@@ -409,6 +411,11 @@ class Loading(unittest.TestCase):
         self.assertIn("python3 '/s p/margin.py' list '/d/My Notes.md'", system_prompt("/d/My Notes.md", "/s p/margin.py"))
         c = Claude("/d", "/d/My Notes.md", "/s p/margin.py")
         self.assertTrue(backend.allowed("python3 '/s p/margin.py' list '/d/My Notes.md'", c.allow))
+        # The reply the prompt shows, filled in with words a shell would expand, is still trusted and kept as written.
+        line = re.search(r"(python3 \S+ reply \S+ <id> 'your answer')", system_prompt("/d/n.md", "/s/margin.py"))[1]
+        filled = line.replace("<id>", "c1").replace("your answer", "Costs $5 and `x`")
+        self.assertTrue(backend.allowed(filled, ["python3 /s/margin.py"]), filled)
+        self.assertEqual(shlex.split(filled)[-1], "Costs $5 and `x`")
 
     def test_only_plain_margin_commands_are_trusted(self):
         rules = ["python3 /m/margin.py"]
