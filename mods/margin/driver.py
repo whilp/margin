@@ -84,7 +84,7 @@ class Driver(Pane):
         self.status = None        # last OSC state sent
         self.written = None       # last state.json written
         self.failures = []        # times the agent failed to start or died young
-        self.margined = {}        # margin tool calls run: id -> (ok, output), so a replayed one runs once
+        self.margined = self.load_margined()   # margin tool calls run: id -> [ok, output], so a replayed one runs once
         self.started = 0
         self.ctrl_c = 0
         self.quit = False
@@ -179,7 +179,7 @@ class Driver(Pane):
             self.backend.start(self.session)
         except Exception as e:      # a remote backend may raise its own errors
             self.failures = [now] * 3
-            self.error = self.backend.start_error(e)
+            self.error = self.safe(self.backend.start_error, f"{self.backend.name} can't start: {e}.", e)
             self.note(self.error, MINUS)
             return False
         self.started, self.error = now, None
@@ -376,8 +376,9 @@ class Driver(Pane):
         """The agent's margin tool call (asks.TOOL), for an agent that has
         no shell here: run as margin.py would, on this document, as this
         agent; shown like a tool; the result goes back to the backend."""
-        if ev["id"] in self.margined:      # replayed (a backend that reconnected): its result again, not a second run
-            self.call(self.backend.margin_done, ev["id"], *self.margined[ev["id"]])
+        key = str(ev["id"])               # as JSON keeps it (margined.json)
+        if key in self.margined:          # replayed (a backend that reconnected): its result again, not a second run
+            self.call(self.backend.margin_done, ev["id"], *self.margined[key])
             return
         argv = tool_argv(ev.get("input"))
         title = clean(command_title(argv)) if argv else "Margin"
@@ -396,10 +397,24 @@ class Driver(Pane):
             except Exception as e:          # the agent always gets a result, or it waits forever
                 ok, out = False, f"margin: {e!r}"
         self.chat.tool_done(ev["id"], ok, clean(out))
-        self.margined[ev["id"]] = (ok, out)
+        self.margined[key] = [ok, out]
         while len(self.margined) > 500:
             self.margined.pop(next(iter(self.margined)))
+        # Kept on disk too: a reload (execv) or a restart after a crash
+        # must not run a call again that a reconnecting backend replays.
+        write_json(os.path.join(self.channel, "margined.json"), self.margined)
         self.call(self.backend.margin_done, ev["id"], ok, out)
+
+    def load_margined(self):
+        """The margin calls an earlier driver for this document ran (margin())."""
+        try:
+            with open(os.path.join(self.channel, "margined.json"), encoding="utf-8") as f:
+                got = json.load(f)
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(got, dict):
+            return {}
+        return {k: v for k, v in got.items() if isinstance(v, list) and len(v) == 2}
 
     def windows(self):
         """Context window sizes seen before, by model, so a resumed
@@ -457,7 +472,7 @@ class Driver(Pane):
             self.note(f"Mode: {self.mode or 'default'}. Choose one with /mode <{' | '.join(modes)}>.")
         elif mode not in modes:
             self.note(f"No mode {mode!r}. Choose one of: {', '.join(modes)}.")
-        elif self.backend.set_mode(mode):
+        elif self.safe(self.backend.set_mode, False, mode):
             self.mode = mode
             try:                  # the next start uses it too
                 with open(mode_file(self.channel, self.backend_key), "w") as f:
@@ -492,7 +507,7 @@ class Driver(Pane):
         if not argv:
             self.note(f"{self.backend.name} has no screen of its own.")
             return
-        self.backend.stop()
+        self.safe(self.backend.stop, None)
         self.handing = True
         self.sync()
         self.chat.leave()
@@ -500,7 +515,7 @@ class Driver(Pane):
         self.chat.write(f"\r\nOpening {self.backend.name}'s own screen. {self.backend.tui_exit} to come back to Margin.\r\n")
         failed = None
         try:
-            subprocess.run(argv, cwd=os.path.dirname(self.doc), env=self.backend.env())
+            subprocess.run(argv, cwd=os.path.dirname(self.doc), env=self.safe(self.backend.env, None))
         except OSError as e:
             failed = e
         finally:
@@ -805,7 +820,7 @@ class Driver(Pane):
         saying the agent is down, so the margin shows why and offers Retry.
         The terminal may be gone, so every write to it may fail."""
         try:
-            self.backend.stop()
+            self.safe(self.backend.stop, None)    # a remote backend that raises still leaves us shut down
         finally:
             self.turn = None
             self.perms.clear()

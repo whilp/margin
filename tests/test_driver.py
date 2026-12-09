@@ -748,6 +748,18 @@ class Mapping(unittest.TestCase):
         self.be.alive = self.be.saved = self.be.known = self.be.recall = boom
         self.assertEqual((self.state()["saved"], self.d.ensure()), ({}, True))
 
+    def test_a_backend_that_raises_on_stop_start_error_or_mode_is_not_a_dead_driver(self):
+        def boom(*a):
+            raise RuntimeError("remote gone")
+        self.be.stop = self.be.set_mode = self.be.start_error = boom
+        self.d.set_mode("auto")                       # said it couldn't, no raise
+        self.be.up = False
+        self.be.start = boom
+        self.assertFalse(self.d.ensure())
+        self.assertIn("remote gone", self.d.error)
+        self.d.shutdown()                             # still shuts down
+        self.assertFalse(os.path.exists(os.path.join(self.d.channel, "state.json")))
+
     def test_the_agents_own_turn_never_lands_on_a_comment(self):
         self.d.pump()
         tid = self.be.last()
