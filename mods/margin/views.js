@@ -7,7 +7,7 @@ import { props, run, exec, appHome, readTextFile, writeTextFile, checking } from
 import { LEADING, BLOCK_PAD, markerLabel, openersOf, linkTarget, insertDocBlock } from "./view.js";
 import { MOD, herdrZoom } from "./ui.js";
 
-const HAS_BLOCK = /<!--\s*margin\s+docs\b/;
+const HAS_BLOCK = /<!--\s*margin\s+(docs\b|run\s)/;
 
 export class Views {
   // The tab's store and its arguments, for margin.py docs and fill. A
@@ -33,7 +33,8 @@ export class Views {
     cx.notify();
     const { store, args } = this.storeArgs();
     cx.spawn(async (cx) => {
-      const r = await exec("python3", [this.script, "fill", this.file, "--store", store, "--trust", this.trustFile(), ...args])
+      const r = await exec("python3", [this.script, "fill", this.file, "--store", store, "--trust", this.trustFile(),
+        "--scripts", `${appHome()}/data/${MOD}/views`, ...args])
         .catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
       let out = null;
       try { out = JSON.parse(r.stdout || "null"); } catch { /* said below */ }
@@ -150,8 +151,8 @@ export class Views {
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click((_e, cx) => fn(cx)).child(label);
     let row = h_flex().flex_wrap().gap(10).text_size(13).text_color(t.dim).child(div().child(markerLabel(m.open)));
     if (waiting) {
-      row = row.child(div().child(from ? `Not filled: copies titles from ${from} into this document` : "Not filled until you trust it"))
-        .child(link(`trust-${i}`, "Trust and fill", (cx) => this.trustDocs([opener], cx)));
+      const why = m.open.run ? "Not run until you trust it" : from ? `Not filled: copies titles from ${from} into this document` : "Not filled until you trust it";
+      row = row.child(div().child(why)).child(link(`trust-${i}`, m.open.run ? "Trust and run" : "Trust and fill", (cx) => this.trustDocs([opener], cx)));
     } else row = row.child(this.filling ? div().child("Refreshing…") : link(`refresh-${i}`, "Refresh", (cx) => this.fillDocs(cx)));
     return wrap.pt(BLOCK_PAD).child(row);
   }

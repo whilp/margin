@@ -105,6 +105,12 @@ trusted; one the agent wrote, or that came from Git or a store, shows
 names a store only by name: its address comes from the tab (`store_args`).
 See `views.py` and `store.py`.
 
+Or your own script: `<!-- margin run NAME args -->` runs
+`<app home>/data/margin/views/NAME` (executable; arguments as written, no
+shell) in the document's folder, with `MARGIN_DOC` and `MARGIN_STORE` set,
+and shows what it prints as Markdown, links and all. A document only names
+a script: the code is always yours. It runs once you trust the marker.
+
 With the mouse: select rendered text to comment (it snaps to whole words),
 click a point in an image, click a folded thread to open it, click the # marks left
 of a heading to fold or open its section, hover a thread

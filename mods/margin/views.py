@@ -22,7 +22,16 @@ The opening marker's attributes (key="value" or key=value):
   template  one line per document, with {title} {link} {updated} {author}
             {snippet} {ref}; default: DEFAULT_TEMPLATE
 
-fill() asks each block's store and writes the result between the markers;
+A script block runs a script the person keeps in their own views folder
+(<app home>/data/margin/views/NAME, executable) and shows what it prints,
+as Markdown:
+
+  <!-- margin run open-prs --mine -->
+
+The document names the script and its arguments, never its code: the code
+is only ever the person's own. Arguments go to it as they are (no shell).
+
+fill() asks each block's store (or runs its script) and writes the result between the markers;
 everything else in the document stays as it was. What is between the
 markers is generated: an edit there lasts until the next fill. A local
 document links by its path relative to the document; one only a store has
@@ -39,6 +48,7 @@ one when the person clicks "Trust and fill", or types the opener in its
 editor; one the agent wrote, or that came from Git or a store, waits.
 """
 import hashlib
+import shlex
 import subprocess
 import datetime
 import os
@@ -46,10 +56,25 @@ import re
 import urllib.parse
 
 DEFAULT_TEMPLATE = "- [{title}]({link}) · {updated}"
-OPEN = re.compile(r"^<!--\s*margin\s+docs\b(.*?)-->[ \t]*$")
+OPEN = re.compile(r"^<!--\s*margin\s+(docs\b|run\s+[a-z0-9][a-z0-9_.-]*)(.*?)-->[ \t]*$")
+RUN_TIMEOUT = 30               # seconds a view script may take
+RUN_OUTPUT_MAX = 512 * 1024    # bytes of its output kept
 CLOSE = re.compile(r"^<!--\s*/margin\s*-->[ \t]*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 ATTR = re.compile(r'([a-z]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|(\S+))')
+
+
+def opener_attrs(m):
+    """An opener's match (OPEN) as its attributes: a docs block's, or
+    {"run": NAME, "args": [...]} for a script block."""
+    kind, rest = m[1], m[2]
+    if kind.startswith("run"):
+        try:
+            args = shlex.split(rest)
+        except ValueError:
+            args = rest.split()
+        return {"run": kind.split()[1], "args": args}
+    return attrs(rest)
 
 
 def attrs(text):
@@ -83,7 +108,7 @@ def blocks(src):
             elif OPEN.match(bare):
                 if at is not None:      # an opener with no end: an empty list, and this one starts afresh
                     out.append((at[0], at[0], at[1], at[2]))
-                at = (pos + len(line), attrs(OPEN.match(bare)[1]), bare.strip())
+                at = (pos + len(line), opener_attrs(OPEN.match(bare)), bare.strip())
         pos += len(line)
     if at is not None:
         out.append((at[0], at[0], at[1], at[2]))
@@ -165,7 +190,33 @@ def render(doc, a, load, store, args=()):
     return [line_of(e, template, doc_dir, name) for e in entries] or ["_No documents._"]
 
 
-def fill(doc, src, load, store="local", args=(), trusted=None):
+def run_script(doc, a, scripts, store="local"):
+    """A script block's lines: the script A names, from SCRIPTS (the
+    person's own folder; a document only names one), run with the block's
+    arguments (no shell) in the document's folder, MARGIN_DOC and
+    MARGIN_STORE in its environment. What it prints is Markdown; a marker
+    line in it is escaped, so it can't end the block."""
+    name = a["run"]
+    path = os.path.join(scripts or "", name)
+    if not scripts or not os.path.isfile(path):
+        raise LookupError(f"no view script {name!r} in {scripts or 'your views folder'}")
+    if not os.access(path, os.X_OK):
+        raise LookupError(f"{path} isn't executable (chmod +x it)")
+    env = dict(os.environ, MARGIN_DOC=os.path.abspath(doc), MARGIN_STORE=store)
+    try:
+        r = subprocess.run([path, *a["args"]], cwd=os.path.dirname(os.path.abspath(doc)), env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, timeout=RUN_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{name} took longer than {RUN_TIMEOUT} s") from None
+    if r.returncode != 0:
+        why = r.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] or [f"exit {r.returncode}"]
+        raise RuntimeError(f"{name}: {why[0]}")
+    text = r.stdout[:RUN_OUTPUT_MAX].decode("utf-8", "replace").replace("\r\n", "\n").strip("\n")
+    lines = [("&lt;" + ln[1:]) if (OPEN.match(ln) or CLOSE.match(ln)) else ln for ln in text.split("\n")]
+    return lines if text.strip() else ["_Nothing to show._"]
+
+
+def fill(doc, src, load, store="local", args=(), trusted=None, scripts=None):
     """SRC with every doc block filled. Returns (new text, errors,
     untrusted): a block whose store fails keeps what it had, and its error
     says why; with TRUSTED (a set of opener_key), a block whose opener
@@ -176,9 +227,9 @@ def fill(doc, src, load, store="local", args=(), trusted=None):
             untrusted.append(opener)
             continue
         try:
-            lines = render(doc, a, load, store, args)
+            lines = run_script(doc, a, scripts, store) if "run" in a else render(doc, a, load, store, args)
         except Exception as e:
-            errors.append(f"{a.get('search') and 'search' or 'list'}: {e}")
+            errors.append(str(e) if "run" in a else f"{a.get('search') and 'search' or 'list'}: {e}")
             continue
         nl = "\r\n" if "\r\n" in src[:start] else "\n"
         missing_close = start == end and not CLOSE.match(src[end:].split("\n", 1)[0].rstrip("\r"))

@@ -458,6 +458,9 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
     [markerOf('<!-- margin docs search="say \\"hi\\"" limit=3 store=remote -->'), markerOf("<!-- /margin -->"), markerOf("<!-- margin docs -->"), markerOf("text <!-- /margin -->"), markerOf("# Docs")],
     [{ open: { search: 'say "hi"', limit: "3", store: "remote" } }, { close: true }, { open: {} }, null, null]);
   eq("markerLabel: the search, else Documents", [markerLabel({ search: "tables" }), markerLabel({})], ["Search “tables”", "Documents"]);
+  eq("a script block: its name and arguments", [markerOf('<!-- margin run open-prs --mine "x y" -->'), markerLabel(markerOf("<!-- margin run open-prs --mine -->").open),
+    markerOf("<!-- margin run ../x -->"), openersOf("<!-- margin run a -->\n<!-- margin runner -->\n")],
+    [{ open: { run: "open-prs", args: '--mine "x y"' } }, "open-prs --mine", null, ["<!-- margin run a -->"]]);
   eq("openersOf: whole opener lines only, at the line's start (as views.py)", openersOf('# A\n<!-- margin docs -->\nx <!-- margin docs -->\n  <!-- margin docs root="a" -->\n<!-- margin docs search="b" -->  \n'),
     ["<!-- margin docs -->", '<!-- margin docs search="b" -->']);
   const d = "/home/w/docs";

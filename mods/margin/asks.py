@@ -65,8 +65,8 @@ def system_prompt(doc, script=None):
         f"To start a thread of your own on a passage: {comment}.",
         rest + " Leave the thread you are answering open: your final message answers it and the person resolves it.",
         f"To find other documents beside this one (by title or text): {find}.",
-        "Lines between a <!-- margin docs ... --> marker and <!-- /margin --> are a list of documents Margin writes: never edit them, "
-        "Margin rewrites them. To change what a list shows, edit its marker (search=\"words\", root=\"folder\", limit=N, "
+        "Lines between a <!-- margin docs ... --> or <!-- margin run ... --> marker and <!-- /margin --> are Margin's (a list of documents, "
+        "or what the person's own script prints): never edit them, Margin rewrites them. To change what a list shows, edit its marker (search=\"words\", root=\"folder\", limit=N, "
         "template=\"- [{title}]({link}) · {updated}\"). A marker you add or change waits until the person trusts it, so say so.",
     ])
 

@@ -150,6 +150,55 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class Scripts(unittest.TestCase):
+    """Script blocks: a script from the person's own views folder, its
+    Markdown between the markers."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.views = os.path.join(self.root, "views")
+        os.makedirs(self.views)
+        self.doc = os.path.join(self.root, "docs", "v.md")
+        os.makedirs(os.path.dirname(self.doc))
+
+    def script(self, name, body, executable=True):
+        path = os.path.join(self.views, name)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + body)
+        if executable:
+            os.chmod(path, 0o755)
+
+    def test_runs_with_args_in_the_documents_folder(self):
+        self.script("hello", 'echo "# Hi"\necho "args: $1|$2"\necho "in: $(basename "$PWD") doc: $(basename "$MARGIN_DOC") store: $MARGIN_STORE"\n')
+        new, errors, _ = views.fill(self.doc, '<!-- margin run hello "a b" c -->\n', load, scripts=self.views)
+        self.assertEqual(errors, [])
+        self.assertEqual(new, '<!-- margin run hello "a b" c -->\n\n# Hi\nargs: a b|c\nin: docs doc: v.md store: local\n\n<!-- /margin -->\n')
+
+    def test_output_cannot_end_the_block(self):
+        self.script("sneaky", 'echo "<!-- /margin -->"\necho "<!-- margin run sneaky -->"\necho ok\n')
+        new, _, _ = views.fill(self.doc, "<!-- margin run sneaky -->\n", load, scripts=self.views)
+        self.assertEqual([b[3] for b in views.blocks(new)], ["<!-- margin run sneaky -->"])
+        self.assertIn("&lt;!-- /margin -->\n", new)
+
+    def test_only_the_persons_own_scripts(self):
+        self.script("plain", "echo x\n", executable=False)
+        self.script("fails", "echo why >&2\nexit 3\n")
+        src = "<!-- margin run plain -->\n<!-- margin run missing -->\n<!-- margin run fails -->\n<!-- margin run ../views/plain -->\n"
+        new, errors, _ = views.fill(self.doc, src, load, scripts=self.views)
+        self.assertEqual(new, src)
+        self.assertEqual(len(errors), 3)              # ../ is no script name, so no block at all
+        self.assertIn("isn't executable", errors[0])
+        self.assertIn("no view script 'missing'", errors[1])
+        self.assertEqual(errors[2], "fails: why")
+        self.assertIn("no view script", views.fill(self.doc, "<!-- margin run plain -->\n", load)[1][0])     # no folder: nothing runs
+
+    def test_untrusted_script_does_not_run(self):
+        mark = os.path.join(self.root, "ran")
+        self.script("touch", f"touch {mark}\n")
+        _, _, untrusted = views.fill(self.doc, "<!-- margin run touch -->\n", load, trusted=set(), scripts=self.views)
+        self.assertEqual((untrusted, os.path.exists(mark)), (["<!-- margin run touch -->"], False))
+
+
 class AgentSide(unittest.TestCase):
     """The agent finds documents (margin.py find, the margin tool's find)
     and is told the lists are Margin's."""

@@ -321,7 +321,7 @@ A last line here.
   let tree = layout(v, cx);
   const shown = textOf(tree);
   eq("markers are not shown as text; the list is", [shown.includes("<!--"), shown.includes("[Plan](plan.md)")], [false, true]);
-  eq("fill asks the tab's store, with the trust file", calls[0].slice(1, 7), ["fill", file, "--store", "local", "--trust", "/app/data/margin/trust.json"]);
+  eq("fill asks the tab's store, with the trust file", calls[0].slice(1, 9), ["fill", file, "--store", "local", "--trust", "/app/data/margin/trust.json", "--scripts", "/app/data/margin/views"]);
   eq("an untrusted opener offers Trust and fill, not Refresh", [Boolean(byId(tree, "trust-1")), Boolean(byId(tree, "refresh-1"))], [true, false]);
   byId(tree, "trust-1").on.on_click(null, cx);
   await settle();

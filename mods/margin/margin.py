@@ -25,9 +25,10 @@ For views that list documents (the mod runs it; so may you):
                                         one of them as a local file; prints {"path"}
                                         ARGs are the store's own (a remote store's address);
                                         a failure prints {"error"} and exits 1
-  margin.py fill DOC [--store NAME] [--trust FILE] [ARG...]
+  margin.py fill DOC [--store NAME] [--trust FILE] [--scripts DIR] [ARG...]
                                         write each doc block's list into DOC (views.py); with
-                                        FILE, only blocks whose opener it trusts; ARGs go to
+                                        FILE, only blocks whose opener it trusts; script blocks
+                                        run from DIR (only); ARGs go to
                                         the store NAME (default local); prints
                                         {"changed", "errors", "untrusted": [opener lines]}
   margin.py trust DOC FILE OPENER...    trust these opener lines of DOC from now on
@@ -533,13 +534,11 @@ def fill(doc, argv):
     """margin.py fill: DOC's doc blocks filled from their stores. The
     document is replaced only if nobody changed it while the stores were
     asked. Returns the exit code."""
-    name, trust = "local", None
-    while argv[:1] in (["--store"], ["--trust"]) and len(argv) >= 2:
-        if argv[0] == "--store":
-            name = argv[1]
-        else:
-            trust = argv[1]
+    opts = {"--store": "local", "--trust": None, "--scripts": None}
+    while argv[:1] and argv[0] in opts and len(argv) >= 2:
+        opts[argv[0]] = argv[1]
         argv = argv[2:]
+    name, trust = opts["--store"], opts["--trust"]
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import store
     import views
@@ -547,7 +546,7 @@ def fill(doc, argv):
     if not isinstance(src, str):
         print(json.dumps({"error": f"no document at {doc}" if src is None else f"{doc} isn't UTF-8 text"}))
         return 1
-    new, errors, untrusted = views.fill(doc, src, store.load, name, argv, read_trust(trust) if trust else None)
+    new, errors, untrusted = views.fill(doc, src, store.load, name, argv, read_trust(trust) if trust else None, opts["--scripts"])
     changed = new != src
     if changed and not write_if(doc, src, new, text=True):
         print(json.dumps({"changed": False, "errors": errors + ["the document changed meanwhile; fill again"], "untrusted": untrusted}))
