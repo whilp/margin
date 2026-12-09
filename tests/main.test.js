@@ -239,6 +239,21 @@ A last line here.
   eq("a short one is never measured", Boolean(v.tooBig), false);
 }
 
+// an image changed in place is copied again
+{
+  let copy = 1;
+  state.exec = async (cmd, argv) => (argv[1] === "image" ? { code: 0, stdout: JSON.stringify({ file: `k${copy}.png`, w: 4, h: 2 }) } : { code: 1, stdout: "" });
+  const { v, cx } = await mount("![](pic.png)\n");
+  layout(v, cx); await settle();
+  const it = [...v.images.values()][0];
+  const before = it?.file;
+  copy = 2;
+  v.refreshImages(["/private" + it.abs], cx);
+  await settle();
+  state.exec = null;
+  eq("refreshed: the new copy shows, no blank in between", [before, it.file, it.loading], ["k1.png", "k2.png", false]);
+}
+
 // reopen keeps words being written; a tick asks Herdr for panes once
 {
   const c1 = comment("c1", DOC, "warm", "draft", { thread: [{ who: "you", text: "first", at: 1 }] });
@@ -353,7 +368,7 @@ A last line here.
   fs.clear(); fs.set(`${file}.py`, "print('# Made')\n");
   state.props = { file: `${file}.py` };       // opening the generator opens what it makes
   const calls = [];
-  state.exec = async (cmd, argv) => { calls.push(argv); fs.set(file, "# Made\n"); return { code: 0, stdout: '{"changed": true}', stderr: "" }; };
+  state.exec = async (cmd, argv) => { if (argv[1] === "prune") return { code: 0, stdout: "0" }; calls.push(argv); fs.set(file, "# Made\n"); return { code: 0, stdout: '{"changed": true}', stderr: "" }; };
   state.checking = false;
   const v = new Margin(), cx = makeCx();
   v.init({}, cx);

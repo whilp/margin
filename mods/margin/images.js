@@ -27,6 +27,16 @@ export class Images {
     return it;
   }
 
+  // The images at PATHS (as the watch reports them: maybe /private/tmp
+  // for /tmp) load again; each keeps showing its old copy until then.
+  refreshImages(paths, cx) {
+    for (const [k, it] of this.images) {
+      if (it.remote || it.loading || it.refreshing || !paths.some((p) => p === k || p.endsWith(k))) continue;
+      it.refreshing = true;
+      this.loadImage(it).then(() => { it.refreshing = false; cx.notify(); });
+    }
+  }
+
   async loadImage(it) {
     const r = await exec("python3", [this.script, "image", it.abs, `${appHome()}/data/${MOD}/img`]).catch(() => null);
     try { Object.assign(it, JSON.parse(r?.stdout ?? ""), { loading: false, missing: false }); }

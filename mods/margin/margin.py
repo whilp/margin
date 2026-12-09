@@ -313,6 +313,35 @@ def keep(data, ext, dest, stem):
     print(json.dumps({"path": path, "w": w, "h": h}))
 
 
+def prune(doc, age=86400):
+    """Comment pictures (.<name>.margin/images) that no thread names and
+    that are older than AGE seconds: pasted or dropped into a box, then
+    discarded. Younger ones may be in a box still. Returns how many went."""
+    folder = os.path.join(beside(doc, ".margin"), "images")
+    raw = read(sidecar(doc))
+    if isinstance(raw, bytes):
+        return 0                       # a broken threads file: it can't say what it names
+    try:
+        parse(raw)
+    except ValueError:
+        return 0
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return 0
+    gone, now = 0, time.time()
+    for n in names:
+        p = os.path.join(folder, n)
+        try:
+            if n in (raw or "") or now - os.stat(p).st_mtime < age or not os.path.isfile(p):
+                continue
+            os.unlink(p)
+            gone += 1
+        except OSError:
+            pass
+    return gone
+
+
 def clipboard_png():
     """The clipboard's image as PNG bytes, b"" when it holds none, or None
     when nothing here can read it. macOS through osascript (no install),
@@ -575,6 +604,14 @@ def attach_cmd(argv):
         return 1
     with open(path, "rb") as f:
         keep(f.read(), ".jpg" if ext == ".jpeg" else ext, dest, stem)
+    return 0
+
+
+@command_line("prune", "DOC", 2, "remove comment pictures no thread names, a day old",
+              "Pictures pasted or dropped into a comment box, then never sent. Any file the threads file names stays, "
+              "and nothing goes while that file is broken. Prints how many went.")
+def prune_cmd(argv):
+    print(prune(argv[0]))
     return 0
 
 

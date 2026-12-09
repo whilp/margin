@@ -30,6 +30,23 @@ class Threads(unittest.TestCase):
         src = open(self.doc).read()
         self.assertEqual((c["id"], c["start"]), ("c1", src.index("the passage")))
 
+    def test_prune_removes_old_pictures_no_thread_names(self):
+        pics = os.path.join(self.dir, ".doc.md.margin", "images")
+        os.makedirs(pics)
+        for n in ("c-kept.png", "c-gone.png", "c-young.png"):
+            open(os.path.join(pics, n), "wb").close()
+        old = 1_000_000
+        os.utime(os.path.join(pics, "c-kept.png"), (old, old))
+        os.utime(os.path.join(pics, "c-gone.png"), (old, old))
+        json.dump({"version": 1, "comments": [{"id": "c1", "thread": [{"who": "you", "text": "x", "images": [{"path": os.path.join(pics, "c-kept.png")}]}]}]},
+                  open(margin.sidecar(self.doc), "w"))
+        r = self.run_cli("prune", self.doc)
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "1"), r.stderr)
+        self.assertEqual(sorted(os.listdir(pics)), ["c-kept.png", "c-young.png"])
+        open(margin.sidecar(self.doc), "w").write("{broken")
+        self.assertEqual(margin.prune(self.doc, age=0), 0)      # a broken threads file can't say what it names
+        self.assertEqual(len(os.listdir(pics)), 2)
+
     def test_refuses_unreadable_threads_file(self):
         open(margin.sidecar(self.doc), "w").write("{broken")
         r = self.run_cli("comment", self.doc, "the passage", "note")
