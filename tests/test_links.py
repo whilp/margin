@@ -114,15 +114,38 @@ class Command(unittest.TestCase):
     def test_open_prints_json(self):
         root = tempfile.mkdtemp()
         write(os.path.join(root, "a.md"), "# A\n")
-        r = self.margin("open", "a.md", os.path.join(root, "doc.md"), os.path.join(root, "none.json"))
+        r = self.margin("link", "a.md", os.path.join(root, "doc.md"), os.path.join(root, "none.json"))
         self.assertEqual((r.returncode, json.loads(r.stdout)), (0, {"path": os.path.join(root, "a.md")}))
-        r = self.margin("open", "b.md", os.path.join(root, "doc.md"), os.path.join(root, "none.json"))
+        r = self.margin("link", "b.md", os.path.join(root, "doc.md"), os.path.join(root, "none.json"))
         self.assertEqual(r.returncode, 1)
+
+    def test_open_builds_the_tab(self):
+        root = tempfile.mkdtemp()
+        doc = os.path.join(root, "notes.md")
+
+        def tab(*args, env=None):
+            r = subprocess.run([sys.executable, os.path.join(MOD, "margin.py"), "open", "--dry-run", *args], capture_output=True, text=True,
+                               env=dict(os.environ, HERDR_APP="herdr-app", **(env or {})))
+            self.assertEqual(r.returncode, 0, r.stderr)
+            argv = __import__("shlex").split(r.stdout)
+            self.assertEqual(argv[:3], ["herdr-app", "do", "tab.new"])
+            return json.loads(argv[3])
+        self.assertEqual(tab(doc), {"mod": "margin", "props": {"file": doc}})
+        self.assertEqual(tab(doc, "--backend", "codex", "--mode", "plan", "--allow", "make test", "--allow", "ls", "--name", "N", "--", "--x", "y"),
+                         {"mod": "margin", "name": "N", "props": {"file": doc, "backend": "codex", "permission_mode": "plan",
+                                                                 "allow": ["make test", "ls"], "agent_args": ["--x", "y"]}})
+        self.assertFalse(os.path.exists(doc))         # a dry run makes nothing
+        # A URL goes through the link rules (the default rules file sits beside the installed mod; here, none).
+        self.assertEqual(self.margin("open", "https://example.com", "--dry-run").returncode, 1)
+        for bad in (["--backend"], [doc, "--frob"], [doc, "other.md"]):
+            self.assertEqual(self.margin("open", *bad).returncode, 2)
+        self.assertIn("no backend 'nope'", self.margin("open", doc, "--backend", "nope", "--dry-run").stderr)
+        self.assertIn("isn't a Markdown file", self.margin("open", os.path.join(root, "a.txt"), "--dry-run").stderr)
 
     def test_help_is_self_documenting(self):
         r = self.margin()
         self.assertEqual(r.returncode, 0)
-        for name in ("comment", "list", "show", "reply", "resolve", "make", "open", "image", "paste", "attach"):
+        for name in ("comment", "list", "show", "reply", "resolve", "make", "open", "link", "image", "paste", "attach"):
             self.assertIn(f"\n  {name} ", r.stdout)
             one = self.margin("help", name)
             self.assertEqual((one.returncode, one.stdout.splitlines()[0].split()[:2]), (0, ["usage:", "margin.py"]))

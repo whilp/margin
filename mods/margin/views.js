@@ -5,14 +5,14 @@ import { props, run, exec, readTextFile, checking } from "herdr";
 import { MOD } from "./ui.js";
 
 export class Views {
-  // A link clicked in the document. margin.py open decides (links.py): a
+  // A link clicked in the document. margin.py link decides (links.py): a
   // rule may send it to a local file or to a backend (a remote agent
   // fetches it), a Markdown file opens in a new Margin tab, anything else
   // goes to the system. An in-page #anchor does nothing.
   openLink(url, cx) {
     if (!url || url.startsWith("#")) return;
     cx.spawn(async (cx) => {
-      const r = await exec("python3", [this.script, "open", url, this.file ?? ""]).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+      const r = await exec("python3", [this.script, "link", url, this.file ?? ""]).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
       let out = null;
       try { out = JSON.parse(r.stdout || "null"); } catch { /* said below */ }
       if (out?.path) this.openTab(out.path, out.backend, out.args);

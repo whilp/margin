@@ -19,6 +19,8 @@ import json
 import os
 import re
 import shutil
+import shlex
+import subprocess
 import struct
 import sys
 import tempfile
@@ -520,8 +522,7 @@ class Cmd:
 
 
 COMMANDS = {}
-GROUPS = ("Threads (for the agent, and for you)", "Documents and links (the mod runs these; so may you)",
-          "Pictures (the mod runs these)")
+GROUPS = ("Threads (for the agent, and for you)", "Documents", "For the mod (so may you)")
 
 
 def command_line(name, args, group, summary, more="", least=None, most=None):
@@ -563,12 +564,93 @@ def make_cmd(argv):
     return make(argv[0], argv[1:])
 
 
-@command_line("open", "URL [DOC] [RULES]", 1, "where a link clicked in DOC goes (link interceptors)",
+@command_line("open", "DOC|URL [OPTIONS] [-- AGENT_ARG...]", 1,
+              "open a document in a new Margin tab in Herdr",
+              "DOC is a Markdown file (an empty one is made if it isn't there); a URL goes through the link rules "
+              "first (margin.py help link), which may pick the backend and its arguments. Words after -- are the "
+              "agent's own arguments (a remote agent's address). Needs herdr-app on PATH (or HERDR_APP).\n"
+              "  --backend NAME   the agent: claude (default), codex, or a backend_<name>.py you added\n"
+              "  --mode MODE      its permission mode\n"
+              "  --allow CMD      a command it may run without asking (again for more)\n"
+              "  --name TAB       the tab's name\n"
+              "  --dry-run        print the herdr-app command instead of running it", least=1, most=99)
+def open_cmd(argv):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    words, agent_args = (argv[:argv.index("--")], argv[argv.index("--") + 1:]) if "--" in argv else (argv, [])
+    opts, allow, target, i = {}, [], None, 0
+    while i < len(words):
+        w = words[i]
+        if w in ("--backend", "--mode", "--allow", "--name"):
+            if i + 1 >= len(words):
+                raise Usage("open")
+            if w == "--allow":
+                allow.append(words[i + 1])
+            else:
+                opts[w[2:]] = words[i + 1]
+            i += 2
+        elif w == "--dry-run":
+            opts["dry"] = True
+            i += 1
+        elif w.startswith("--") or target is not None:
+            raise Usage("open")
+        else:
+            target, i = w, i + 1
+    if target is None:
+        raise Usage("open")
+    props = {}
+    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) and not target.lower().startswith("file:"):
+        import backend
+        import links
+        to = links.resolve(target, None, None, backend.find_class)
+        if "error" in to or "url" in to:
+            print(f"margin: {to.get('error') or f'no rule opens {target} in Margin'}", file=sys.stderr)
+            return 1
+        path = to["path"]
+        props.update({k: v for k, v in (("backend", to.get("backend")), ("agent_args", to.get("args"))) if v})
+    else:
+        path = os.path.abspath(os.path.expanduser(re.sub(r"(?i)^file://", "", target)))
+        if not path.lower().endswith((".md", ".markdown")):
+            print(f"margin: {target} isn't a Markdown file", file=sys.stderr)
+            return 1
+    if opts.get("backend"):
+        import backend
+        try:
+            backend.find_class(opts["backend"])
+        except LookupError as e:
+            print(f"margin: {e}", file=sys.stderr)
+            return 1
+        props["backend"] = opts["backend"]
+    if opts.get("mode"):
+        props["permission_mode"] = opts["mode"]
+    if allow:
+        props["allow"] = allow
+    if agent_args:
+        props["agent_args"] = agent_args
+    args = {"mod": "margin", "props": {"file": path, **props}, **({"name": opts["name"]} if opts.get("name") else {})}
+    argv_out = [os.environ.get("HERDR_APP") or shutil.which("herdr-app") or "herdr-app", "do", "tab.new", json.dumps(args)]
+    if opts.get("dry"):
+        print(" ".join(shlex.quote(a) for a in argv_out))
+        return 0
+    if path and not os.path.exists(path) and not os.path.exists(path + ".py") and not os.path.exists(path + ".sh"):
+        put(path, b"")
+    try:
+        r = subprocess.run(argv_out, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"margin: can't run herdr-app: {e}", file=sys.stderr)
+        return 1
+    if r.returncode != 0:
+        print(f"margin: herdr-app: {(r.stderr or r.stdout).strip()}", file=sys.stderr)
+        return 1
+    print(f"opened {path}")
+    return 0
+
+
+@command_line("link", "URL [DOC] [RULES]", 2, "where a link clicked in DOC goes (link interceptors)",
               "Tries the rules in RULES (default <app home>/data/margin/links.json; see links.py for the format) "
               "in order; with none that fits, a Markdown file opens in Margin and anything else goes to the system. "
               "Prints {\"path\", \"backend\"?, \"args\"?} (open it in a Margin tab), {\"url\"} (hand it to the "
-              "system) or {\"error\"}.")
-def open_cmd(argv):
+              "system) or {\"error\"}. The mod runs this for every link clicked.")
+def link_cmd(argv):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import backend
     import links
@@ -620,7 +702,9 @@ def help_text(name=None):
     if name:
         c = COMMANDS[name]
         out = [f"usage: {c.usage()}", "", textwrap.fill(c.summary[0].upper() + c.summary[1:] + ".", 78)]
-        return "\n".join(out + (["", textwrap.fill(c.more, 78)] if c.more else []))
+        for para in c.more.split("\n") if c.more else []:
+            out += ([""] if not out[-1].startswith("  ") else []) + [para] if para.startswith("  ") else ["", textwrap.fill(para, 78)]
+        return "\n".join(out)
     width = max(len(f"{c.name} {c.args}") for c in COMMANDS.values()) + 2
     out = ["margin.py: threads beside a Markdown document, for Herdr's Margin view.", "",
            "usage: margin.py COMMAND ARGS...      margin.py help COMMAND for more"]

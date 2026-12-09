@@ -98,11 +98,14 @@ working copy) and runs the new tab:
 ```
 
 The first rule that matches wins; with none, a Markdown file opens in
-Margin and anything else in the browser. `margin.py open URL DOC` shows
+Margin and anything else in the browser. `margin.py link URL DOC` shows
 where a link would go. See `links.py`, and `open_link` in `backend.py`.
 
 The command line. `margin.py` with no arguments lists its commands, and
-`margin.py help COMMAND` (or `COMMAND --help`) explains one.
+`margin.py help COMMAND` (or `COMMAND --help`) explains one. To open a
+document from a terminal: `margin.py open notes.md --backend codex --mode
+plan --name Notes` (or a URL, through the link rules; words after `--` go
+to the agent, and `--dry-run` shows the `herdr-app` command).
 
 With the mouse: select rendered text to comment (it snaps to whole words),
 click a point in an image, click a folded thread to open it, click the # marks left

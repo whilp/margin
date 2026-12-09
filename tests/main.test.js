@@ -349,7 +349,7 @@ A last line here.
     await settle();
     return sent.find(([n]) => n === "tab.new")?.[1]?.props;
   };
-  eq("margin.py open is asked, with the document", [await tabOf("plan.md", { path: "/w/plan.md" }), calls.at(-1).slice(1)], [{ file: "/w/plan.md" }, ["open", "plan.md", file]]);
+  eq("margin.py link is asked, with the document", [await tabOf("plan.md", { path: "/w/plan.md" }), calls.at(-1).slice(1)], [{ file: "/w/plan.md" }, ["link", "plan.md", file]]);
   eq("a plain path keeps this tab's props (its agent)", await tabOf("n.md", { path: "/w/n.md" }, { file, backend: "codex", mode: "plan" }), { file: "/w/n.md", backend: "codex", mode: "plan" });
   eq("a rule's backend: that agent with the rule's args, not this tab's props", await tabOf("https://d/1", { path: "/data/links/http/1.md", backend: "http", args: ["http://a"] }),
     { file: "/data/links/http/1.md", backend: "http", agent_args: ["http://a"] });
