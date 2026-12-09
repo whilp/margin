@@ -148,3 +148,28 @@ class Commands(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AgentSide(unittest.TestCase):
+    """The agent finds documents (margin.py find, the margin tool's find)
+    and is told the lists are Margin's."""
+
+    def test_find(self):
+        import margin
+        root = tempfile.mkdtemp()
+        write(os.path.join(root, "a.md"), "# Alpha\n\ntables here\n")
+        write(os.path.join(root, "notes", "b.md"), "# Beta\n")
+        doc = os.path.join(root, "view.md")
+        write(doc, "# View\n\ntables\n")
+        self.assertEqual(margin.command(doc, ["find", "tables"]), "Alpha · a.md · tables here")
+        self.assertEqual(sorted(margin.command(doc, ["find"]).splitlines()), ["Alpha · a.md", "Beta · notes/b.md"])
+        self.assertEqual(margin.command(doc, ["find", "nothing such"]), "no documents found")
+
+    def test_tool_and_prompt(self):
+        import asks
+        self.assertEqual(asks.tool_argv({"command": "find", "text": "tables"}), ["find", "tables"])
+        self.assertEqual(asks.tool_argv({"command": "find"}), ["find"])
+        self.assertIn("find", asks.TOOL["input_schema"]["properties"]["command"]["enum"])
+        for prompt in (asks.system_prompt("/d/x.md", "/m/margin.py"), asks.system_prompt("/d/x.md")):
+            self.assertIn("never edit them", prompt)
+            self.assertIn("find", prompt)

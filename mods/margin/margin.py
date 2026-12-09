@@ -12,6 +12,8 @@ For the agent (and for you, by hand):
   margin.py show    DOC ID              one thread in full
   margin.py reply   DOC ID TEXT         answer a thread
   margin.py resolve DOC ID [TEXT]       close a thread, optionally with a last word
+  margin.py find    DOC [WORDS]         documents in DOC's folder (and below) holding WORDS,
+                                        or the newest without; a line each: title, path
 
 For views that list documents (the mod runs it; so may you):
 
@@ -391,7 +393,7 @@ def gtk_clipboard_png():
         return None
 
 
-AGENT_VERBS = ("comment", "list", "show", "reply", "resolve")
+AGENT_VERBS = ("comment", "list", "show", "reply", "resolve", "find")
 
 
 class Usage(Exception):
@@ -437,6 +439,15 @@ def command(doc, argv, name=None):
         _, data = load(doc)
         open_ = [c for c in data["comments"] if c.get("status") not in ("resolved", "draft")]
         return "\n".join(fmt(c) for c in open_) if open_ else "no open threads"
+    if cmd == "find" and len(rest) <= 1:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import store
+        here = os.path.dirname(os.path.abspath(doc))
+        found = store.load("local", here).docs(rest[0] if rest and rest[0].strip() else None, 30)
+        lines = [f"{e.get('title') or e['ref']} · {os.path.relpath(e['path'], here) if e.get('path') else e['ref']}"
+                 + (f" · {e['snippet']}" if e.get("snippet") else "") for e in found if isinstance(e, dict) and e.get("ref") is not None
+                 and not (e.get("path") and os.path.abspath(e["path"]) == os.path.abspath(doc))]
+        return "\n".join(lines) if lines else "no documents found"
     if cmd == "show" and len(rest) == 1:
         return fmt(find(load(doc)[1], rest[0]), full=True)
     if cmd == "reply" and len(rest) == 2:

@@ -34,11 +34,15 @@ def system_prompt(doc, script=None):
         comment = f'{run} comment {d} "exact passage" "your note"'
         rest = (f"{run} list {d} shows the open threads; reply {d} <id> \"text\" and resolve {d} <id> [\"last word\"] "
                 "answer or close one.")
+        find = f'{run} find {d} "words"'
+
     else:
         reply = 'your margin tool: {"command": "reply", "thread": "<id>", "text": "your answer"}'
         comment = 'your margin tool: {"command": "comment", "quote": "exact passage", "text": "your note"}'
         rest = ('Its command "list" shows the open threads, "show" one thread; "reply" and "resolve" (a "text" is the last word, '
                 "if any) answer or close one.")
+        find = 'your margin tool: {"command": "find", "text": "words"}'
+
     return "\n".join([
         f"You are paired with a Markdown document the person has open in Herdr's margin view: {doc}",
         "They read it rendered and comment on passages they select. A comment reaches you as:",
@@ -60,6 +64,10 @@ def system_prompt(doc, script=None):
         "They read the document rendered, so name passages by their words, not by line numbers or thread ids.",
         f"To start a thread of your own on a passage: {comment}.",
         rest + " Leave the thread you are answering open: your final message answers it and the person resolves it.",
+        f"To find other documents beside this one (by title or text): {find}.",
+        "Lines between a <!-- margin docs ... --> marker and <!-- /margin --> are a list of documents Margin writes: never edit them, "
+        "Margin rewrites them. To change what a list shows, edit its marker (search=\"words\", root=\"folder\", limit=N, "
+        "template=\"- [{title}]({link}) · {updated}\"). A marker you add or change waits until the person trusts it, so say so.",
     ])
 
 
@@ -69,14 +77,14 @@ def system_prompt(doc, script=None):
 TOOL = {
     "name": "margin",
     "description": "Read and write the threads in the margin of the document the person has open: list the open threads, "
-                   "show one, reply to or resolve one, or start one of your own on an exact passage.",
+                   "show one, reply to or resolve one, or start one of your own on an exact passage; or find documents beside it.",
     "input_schema": {
         "type": "object",
         "properties": {
-            "command": {"type": "string", "enum": ["list", "show", "reply", "resolve", "comment"]},
+            "command": {"type": "string", "enum": ["list", "show", "reply", "resolve", "comment", "find"]},
             "thread": {"type": "string", "description": "the thread's id (show, reply, resolve)"},
             "quote": {"type": "string", "description": "the exact passage to comment on (comment)"},
-            "text": {"type": "string", "description": "what you say (reply, comment; optional for resolve)"},
+            "text": {"type": "string", "description": "what you say (reply, comment; optional for resolve); words to search for (find; none: the newest documents)"},
         },
         "required": ["command"],
     },
@@ -89,7 +97,8 @@ def tool_argv(inp):
     inp = inp if isinstance(inp, dict) else {}
     cmd, tid, text = inp.get("command"), inp.get("thread"), inp.get("text")
     argv = {"list": ["list"], "show": ["show", tid], "reply": ["reply", tid, text],
-            "resolve": ["resolve", tid] + ([text] if text else []), "comment": ["comment", inp.get("quote"), text]}.get(cmd)
+            "resolve": ["resolve", tid] + ([text] if text else []), "comment": ["comment", inp.get("quote"), text],
+            "find": ["find"] + ([text] if text else [])}.get(cmd)
     return argv if argv and all(isinstance(a, str) for a in argv) else None
 
 

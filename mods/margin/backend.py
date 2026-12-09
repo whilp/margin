@@ -239,7 +239,8 @@ def command_title(argv):
     text]), as the pane titles it."""
     verb, rest = (argv or [""])[0], (argv or [])[1:]
     what = {"comment": f"new thread on “{short(rest[0], 50)}”" if rest else "new thread",
-            "reply": "reply", "resolve": "resolve a thread", "list": "list threads", "show": "show a thread"}.get(verb, verb)
+            "reply": "reply", "resolve": "resolve a thread", "list": "list threads", "show": "show a thread",
+            "find": f"find “{short(rest[0], 40)}”" if rest else "find documents"}.get(verb, verb)
     return f"Margin({what})"
 
 
