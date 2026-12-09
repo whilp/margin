@@ -141,8 +141,9 @@ removed when the driver stops cleanly:
   `questions` are as in `backend.py`.
 - `error`: why the agent is down. `at`: when this was written (ms).
 - `rename` (only while one waits): the file name the backend asked the
-  document to take. The mod answers `rename_ready` once it holds nothing
-  unsaved, and from then on starts no edit and writes no thread.
+  document to take. The mod answers `rename_ready` once the person is not
+  editing the document, and from then on starts no edit and writes no
+  thread.
 - `moved` (only after a rename): the document's new path. The agent has
   stopped; the mod reopens the tab on that path, which stops the driver.
 
@@ -162,8 +163,8 @@ still being written):
   turn: the driver ignores a stop for a turn that already ended.
 - `{type: "retry"}`: forget start failures and try the agent again.
 - `{type: "tui"}`: hand the pane to the agent's own screen.
-- `{type: "rename_ready", name}`: the mod holds nothing unsaved for the
-  rename to NAME (state.json's `rename`). Once nothing is running, the
+- `{type: "rename_ready", name}`: the person is not editing the document,
+  so it may be renamed to NAME (state.json's `rename`). Once nothing is running, the
   driver moves the document, its threads file and its pictures
   (`margin.py`'s `move`), then the backend's files (`moved`).
 

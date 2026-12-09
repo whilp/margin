@@ -188,7 +188,11 @@ A last line here.
   v.follow(cx);
   await settle();
   eq("a rename waits while edits are unsaved", [inbox(), Boolean(v.moving)], [[], false]);
-  v.editing = false; v.dirty = false;
+  v.dirty = false;
+  v.follow(cx);
+  await settle();
+  eq("and while the person edits, saved or not", inbox(), []);
+  v.editing = false;
   v.follow(cx); v.follow(cx);
   await settle();
   eq("then the mod says it is ready, once", inbox(), [{ type: "rename_ready", name: "New.md" }]);

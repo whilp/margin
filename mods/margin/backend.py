@@ -155,7 +155,7 @@ Events are dicts with a "kind":
                                       (default: this backend's name); ref or at makes it
                                       idempotent: the same event twice changes nothing
   rename {name}                       the document should be called NAME (a file name in
-                                      its folder). Once nothing is unsaved or running, the
+                                      its folder). Once nobody edits it and nothing runs, the
                                       driver moves it with its threads file and pictures,
                                       calls moved(), and the mod reopens it under NAME
   exit {code, error}                  the agent stopped; comes last

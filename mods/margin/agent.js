@@ -280,7 +280,8 @@ export class Agent {
   }
 
   // The backend renames the document (state.json's rename: a file name).
-  // Once nothing here is unsaved, the driver may move it; then this tab
+  // Once the person is not editing it (a heading typed there may rename it
+  // as they type), the driver may move it; then this tab
   // reopens on the new path (state.json's moved), so the tab, its props and
   // the next driver all name the new file.
   follow(cx) {
@@ -293,7 +294,7 @@ export class Agent {
       return;
     }
     if (!want) { this.moving = false; this.renameSent = null; return; }
-    if (this.renameSent === want || (this.editing && this.dirty) || this.saving) return;
+    if (this.renameSent === want || this.editing || this.saving) return;
     this.moving = true; this.renameSent = want;
     this.tell({ type: "rename_ready", name: want });
   }
