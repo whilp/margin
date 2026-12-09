@@ -3,6 +3,7 @@
 // thread, the orders threads are gone through in, finding text, and the
 // numbers on an image's pins. Pure.
 import { unread } from "./protocol.js";
+import { sentences, headingsAbove, headingLevel } from "./doc.js";
 
 // The block holding source offset POS (the blank line after a block counts
 // as it); past the end, the last block; -1 only when there are none.
@@ -108,6 +109,24 @@ export function ago(at, now) {
   if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m`;
   if (s < 86400) return `${Math.round(s / 3600)}h`;
   return `${Math.round(s / 86400)}d`;
+}
+
+// A few lines of the document around thread C, for the threads view:
+// {block, from, to} source offsets (a short paragraph whole; a long one
+// the sentences holding the passage, with one either side), and heading,
+// the text of the heading above it ("" at the top).
+export function excerptOf(blocks, c, max = 320) {
+  const i = blockAt(blocks, c.start);
+  if (i < 0) return null;
+  const b = blocks[i], h = headingsAbove(blocks, i)[0];
+  const heading = h === undefined ? "" : blocks[h].text.replace(/^#+\s*/, "").trim();
+  let from = b.start, to = b.end;
+  if (b.text.length > max && !b.table) {
+    const ss = sentences(b);
+    const a = ss.findIndex((x) => x.end > c.start), z = ss.findIndex((x) => x.end >= c.end);
+    if (a >= 0) { from = ss[Math.max(0, a - 1)].start; to = ss[Math.min(ss.length - 1, (z < 0 ? ss.length - 1 : z) + 1)].end; }
+  }
+  return { block: i, from, to, heading: headingLevel(b.text) ? "" : heading };
 }
 
 // Where Q is in SRC, ignoring case, searching from FROM forward (DIR 1) or

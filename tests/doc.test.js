@@ -4,7 +4,7 @@ import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineO
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, segToSrc, plainCell, tintRanges, snapWords, hintOverlay, ownWords,
   threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop, linkTarget } from "../mods/margin/view.js";
-import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers, walkOrder, groupOf, stepFrom, nextOrder, lastAt, ago } from "../mods/margin/nav.js";
+import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers, walkOrder, groupOf, stepFrom, nextOrder, lastAt, ago, excerptOf } from "../mods/margin/nav.js";
 import { findSelf, findAgentPane, agentStatus, liveFiles } from "../mods/margin/panes.js";
 
 const results = [];
@@ -40,6 +40,20 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("orders go round", [nextOrder("you"), nextOrder("oldest")], ["doc", "you"]);
   eq("a thread with no messages dates from when it was made", lastAt({ created: 7 }), 7);
   eq("how long ago", [ago(0, 10e3), ago(0, 200e3), ago(0, 7300e3), ago(0, 3 * 86400e3)], ["now", "3m", "2h", "3d"]);
+}
+
+// the threads view's excerpt
+{
+  const long = "One two. " + "Filler words here. ".repeat(20) + "Before it. The passage is here. After it. " + "More filler. ".repeat(10);
+  const src = `# Top\n\n## Part\n\nShort one.\n\n${long}`;
+  const bs = splitBlocks(src);
+  const at = (q) => { const s = src.indexOf(q); return { start: s, end: s + q.length }; };
+  const ex = excerptOf(bs, at("passage"));
+  eq("a long paragraph shows the sentences round the passage", src.slice(ex.from, ex.to), "Before it. The passage is here. After it.");
+  eq("with the heading above it", ex.heading, "Part");
+  const sh = excerptOf(bs, at("Short"));
+  eq("a short paragraph shows whole", src.slice(sh.from, sh.to), "Short one.");
+  eq("on a heading, no heading line", excerptOf(bs, at("Part")).heading, "");
 }
 
 // a pasted image is a paragraph of its own
