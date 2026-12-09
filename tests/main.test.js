@@ -350,6 +350,10 @@ A last line here.
   key(v, cx, "shift-c");
   tree = layout(v, cx);
   eq("⇧c lists the open threads", [v.listing, Boolean(byId(tree, "li-c3")), Boolean(byId(tree, "li-c1")), Boolean(byId(tree, "li-c4"))], [true, true, true, false]);
+  key(v, cx, "tab");
+  eq("doc order: a rule between two threads", [...walk(layout(v, cx))].filter((x) => String(x.idv ?? "").startsWith("lr-")).length, 1);
+  key(v, cx, "tab"); key(v, cx, "tab"); key(v, cx, "tab");
+  tree = layout(v, cx);
   eq("each thread sits under its passage", textOf(byId(tree, "le-c3")).includes("last line"), true);
   eq("the picked thread is a whole card, the rest faded", [byId(tree, "le-c1").calls.some(([p]) => p === "opacity"), byId(tree, "le-" + v.open).calls.some(([p]) => p === "opacity")], [v.open !== "c1", false]);
   const picked = v.open;

@@ -6,7 +6,7 @@
 // Its methods join the Margin class (main.js, mixin in ui.js).
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { columns, MEASURE, LEADING } from "./view.js";
+import { columns, MEASURE, LEADING, rgb, mix, bgOf } from "./view.js";
 import { ORDERS, ORDER_NAMES, GROUPS, nextOrder, walkOrder, stepFrom, groupOf, lastAt, ago, excerptOf } from "./nav.js";
 import { oneLine, imageOf } from "./doc.js";
 import { MONO } from "./ui.js";
@@ -196,13 +196,17 @@ export class Walk {
       .child(div().flex_1())
       .child(div().child(`${list.length} open` + (resolved ? ` · ${resolved} resolved` : "")));
     // Each thread under its excerpt; a group's name above its first one in "waiting on you".
+    const bg = rgb(bgOf(t)), fg = rgb(t.muted), rule = bg && fg ? mix(bg, fg, 0.18) : t.border;
     const kids = [sorts], rowOf = [];
     let group = -1;
     list.forEach((c) => {
       const g = groupOf(c, asking), on = c.id === this.open;
       if (this.order === "you" && g !== group) { group = g; kids.push(div().w_full().max_w(w).pt(kids.length > 1 ? 28 : 8).text_size(13).text_color(t.muted).child(GROUPS[g])); }
+      // A faint rule between two threads; a group's name stands in for one.
+      if (rowOf.length && rowOf.at(-1) === kids.length - 1) kids.push(h_flex().w_full().max_w(w).gap(cols.gap)
+        .child(div().id(`lr-${c.id}`).flex_1().max_w(MEASURE).h(1).bg(rule)).child(div().w(cols.gutter).flex_none()));
       rowOf.push(kids.length);
-      kids.push(h_flex().id(`li-${c.id}`).w_full().max_w(w).gap(cols.gap).py(14)
+      kids.push(h_flex().id(`li-${c.id}`).w_full().max_w(w).gap(cols.gap).py(22)
         .child(v_flex().id(`lx-${c.id}`).flex_1().min_w(0).max_w(MEASURE).gap(10)
           .child(div().id(`le-${c.id}`).cursor_pointer().when(!on, (el) => el.opacity(0.45))
             .on_click((_e, cx) => { if (this.open !== c.id) { this.open = c.id; cx.notify(); } })
@@ -223,6 +227,6 @@ export class Walk {
     const hint = (k, what) => h_flex().gap(6).items_center().child(div().font_family(MONO).text_color(t.foreground).child(k)).child(div().child(what));
     return h_flex().id("list-bar").h(34).flex_none().px(20).gap(22).items_center().text_size(13).text_color(t.dim)
       .child(hint("j k", "move")).child(hint("r", "reply")).child(hint("x", "resolve")).child(hint("⏎", "show in the page"))
-      .child(hint("q", "review from here")).child(hint("tab", "order")).child(hint("esc", "close"));
+      .child(hint("q", "review from here")).child(hint("⇧q", "order")).child(hint("esc", "close"));
   }
 }
