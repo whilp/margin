@@ -224,6 +224,21 @@ A last line here.
   eq("fresh ones land", [v.bh[0], v.measured(0)], [41, true]);
 }
 
+// a document over Herdr's 1 MiB read limit: said, and nothing edits it
+{
+  state.exec = async (cmd, args) => (cmd === "wc" && args[1].endsWith("/doc.md") ? { code: 0, stdout: `2000000 ${args[1]}\n` } : { code: 1, stdout: "" });
+  const { v, cx } = await mount("A line.\n\n".repeat(30000));
+  state.exec = null;
+  const said = /doc\.md is over 1 MiB/.test(v.banner ?? "");
+  v.edit(true, cx);
+  const ok = await v.mutate(() => {}, cx);
+  eq("over 1 MiB: the banner names it; no editor, no thread written", [said, v.editing, ok], [true, false, false]);
+}
+{
+  const { v } = await mount("Short.\n");
+  eq("a short one is never measured", Boolean(v.tooBig), false);
+}
+
 // reopen keeps words being written; a tick asks Herdr for panes once
 {
   const c1 = comment("c1", DOC, "warm", "draft", { thread: [{ who: "you", text: "first", at: 1 }] });

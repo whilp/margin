@@ -1,6 +1,6 @@
 // Margin's view, part: the document, its threads file and folds: loading, watching, and safe read-modify-write.
 // Its methods join the Margin class (main.js, mixin in ui.js).
-import { readTextFile, writeTextFile, watchFolder, checking, run, pickFiles } from "herdr";
+import { readTextFile, writeTextFile, watchFolder, checking, run, pickFiles, exec } from "herdr";
 import { splitBlocks, anchor, remap, tableOf } from "./doc.js";
 import { parse } from "./protocol.js";
 import { carryBy } from "./nav.js";
@@ -22,6 +22,10 @@ export class Files {
         return;
       }
       if (this.banner?.startsWith("Margin can’t read")) this.banner = null;
+      // Herdr reads at most 1 MiB: a bigger file would show cut off.
+      const big = (await Promise.all([[this.file, src], [this.side, raw]].map(async ([p, s]) => (await this.overLimit(p, s)) && p))).filter(Boolean);
+      this.tooBig = big.length > 0;
+      if (this.tooBig) this.banner = `${big.map((p) => p.split("/").pop()).join(" and ")} ${big.length > 1 ? "are" : "is"} over 1 MiB, more than Margin can read; it shows the start and won’t edit or comment.`;
       try { this.folds = new Set(JSON.parse(folds ?? "{}")[this.file] ?? []); } catch { this.folds = new Set(); }
       const first = !this.filledOnce && !checking();
       if (first) this.filledOnce = true;
@@ -31,6 +35,14 @@ export class Files {
       if (first && this.generatorPath) this.makeDoc(cx);
       cx.notify();
     });
+  }
+
+  // PATH (read as TEXT) is bigger than readTextFile's 1 MiB. Only a text
+  // that long or longer can have been cut off, so only then is it measured.
+  async overLimit(path, text) {
+    if (typeof text !== "string" || text.length < 256 * 1024) return false;
+    const r = await exec("wc", ["-c", path]).catch(() => null);
+    return Number(r?.stdout?.trim().split(/\s+/)[0]) > 1024 * 1024;
   }
 
   readThreads(raw) {
@@ -160,6 +172,7 @@ export class Files {
   // the driver or agent writes) if it changed in between. FN may return
   // false to change nothing. True once the change is in the file.
   async mutate(fn, cx) {
+    if (this.tooBig) { this.banner = "This document or its threads file is over 1 MiB, more than Margin can read."; return false; }
     if (this.moving) { this.banner = "The document is being renamed; try again in a moment."; return false; }
     for (let i = 0; i < 8; i++) {
       if (i) await new Promise((r) => cx.timer.after(25 * i, r));
