@@ -88,6 +88,7 @@ export class Panels {
         (cx) => this.sendDrafts(cx))))
       .when(resolved > 0, (el) => el.child(btn("resolved", this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`,
         () => { this.showResolved = !this.showResolved; })))
+      .when(Boolean(this.generatorPath) && !this.editing, (el) => el.child(btn("regen", this.making ? "Running…" : "Refresh", (cx) => this.makeDoc(cx))))
       .child(btn("edit", this.editing ? "Done" : "Edit", (cx) => this.edit(!this.editing, cx)))
       .child(btn("keys", "?", () => { this.help = !this.help; }));
   }

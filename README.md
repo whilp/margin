@@ -80,36 +80,14 @@ tucks it away; `t` shows it.
 | `⇧t` (F2) | hand the conversation to Claude Code's own TUI in that terminal |
 | `?` | this list; `esc` cancels anything |
 
-Document lists. A doc block lists the documents a store holds, as links;
-click one to open it in a new tab. The palette's **Margin: list documents
-here** and **Margin: search documents here** add one after the keyboard's
-block, **Margin: new document list** starts a document with one. In the
-source a block is a marker, the list Margin writes, and an end marker:
-
-```
-<!-- margin docs search="tables" template="- [{title}]({link}) · {updated}" -->
-
-- [Wide tables](notes/tables.md) · 2026-12-08
-
-<!-- /margin -->
-```
-
-`search` (none: list), `store` (default: the tab's `store` prop, `local`),
-`root` (relative to the document, never outside its Git repository),
-`limit` and `template` (`{title} {link} {updated} {author} {snippet} {ref}`)
-are all optional. The list is real text, so threads, the agent and Git see
-it; Margin rewrites it on open and on **Refresh**. A block fills only once
-you trust its marker: one you type in the editor or add from the palette is
-trusted; one the agent wrote, or that came from Git or a store, shows
-**Trust and fill**. A template only puts fields in place, and a document
-names a store only by name: its address comes from the tab (`store_args`).
-See `views.py` and `store.py`.
-
-Or your own script: `<!-- margin run NAME args -->` runs
-`<app home>/data/margin/views/NAME` (executable; arguments as written, no
-shell) in the document's folder, with `MARGIN_DOC` and `MARGIN_STORE` set,
-and shows what it prints as Markdown, links and all. A document only names
-a script: the code is always yours. It runs once you trust the marker.
+Generated documents. `foo.md.py` (or `foo.md.sh`) beside `foo.md` makes
+it: Margin runs the script when `foo.md` opens and on **Refresh** in the
+title bar, and what it prints becomes `foo.md`, whole (in the document's
+folder, with `MARGIN_DOC` and `MARGIN_STORE` set; opening `foo.md.py`
+opens `foo.md`). So a script that prints a list of documents is a view of
+them. The result is a real file: comment and chat on it as on any other.
+Click a link to another Markdown file to open it in a new tab
+(`margin://<store>/<ref>` fetches a store's document first).
 
 With the mouse: select rendered text to comment (it snaps to whole words),
 click a point in an image, click a folded thread to open it, click the # marks left

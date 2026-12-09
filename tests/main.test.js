@@ -303,29 +303,13 @@ A last line here.
   eq("a threads file that isn't JSON is left alone and said so", [ok, fs.get(side), Boolean(v.banner?.includes("valid JSON"))], [false, "{ not json", true]);
 }
 
-// doc blocks: markers drawn as a label, links open tabs, trust before fill
+// links open tabs: a Markdown file like this one, a store's document after a fetch
 {
-  const VIEW = "# Docs\n\n<!-- margin docs -->\n\n- [Plan](plan.md) · 2026-12-08\n- [Far](margin://remote/d%2F7)\n\n<!-- /margin -->\n";
-  const { v, cx, file } = await mount(VIEW);
+  const { v, cx, file } = await mount("# Docs\n\n- [Plan](plan.md)\n");
   const calls = [];
-  state.exec = async (cmd, argv) => {
-    calls.push(argv);
-    if (argv[1] === "fill") return { code: 0, stdout: JSON.stringify({ changed: false, errors: [], untrusted: ["<!-- margin docs -->"] }), stderr: "" };
-    if (argv[1] === "trust") return { code: 0, stdout: "", stderr: "" };
-    if (argv[1] === "docs") return { code: 0, stdout: JSON.stringify({ path: "/data/remote/d7.md" }), stderr: "" };
-    return { code: 1, stdout: "", stderr: "" };
-  };
-  state.checking = false;
-  v.fillDocs(cx);
-  await settle();
-  let tree = layout(v, cx);
-  const shown = textOf(tree);
-  eq("markers are not shown as text; the list is", [shown.includes("<!--"), shown.includes("[Plan](plan.md)")], [false, true]);
-  eq("fill asks the tab's store, with the trust file", calls[0].slice(1, 9), ["fill", file, "--store", "local", "--trust", "/app/data/margin/trust.json", "--scripts", "/app/data/margin/views"]);
-  eq("an untrusted opener offers Trust and fill, not Refresh", [Boolean(byId(tree, "trust-1")), Boolean(byId(tree, "refresh-1"))], [true, false]);
-  byId(tree, "trust-1").on.on_click(null, cx);
-  await settle();
-  eq("trust names the exact opener, then fills again", [calls[1].slice(1), calls[2][1]], [["trust", file, "/app/data/margin/trust.json", "<!-- margin docs -->"], "fill"]);
+  state.exec = async (cmd, argv) => { calls.push(argv); return { code: 0, stdout: JSON.stringify({ path: "/data/remote/d7.md" }), stderr: "" }; };
+  const tree = layout(v, cx);
+  eq("a block's links are Margin's to open", walk(tree).some((x) => x.kind === "markdown" && x.on.on_link_click), true);
   sent.length = 0;
   v.openLink("plan.md", cx);
   eq("a local link opens a Margin tab on that file, like this one", sent.find(([n]) => n === "tab.new")?.[1]?.props, { file: file.replace("doc.md", "plan.md") });
@@ -335,22 +319,30 @@ A last line here.
   await settle();
   eq("a store's link is fetched from that store, then opens with it (not this store's args)",
     [calls.at(-1).slice(1, 7), sent.find(([n]) => n === "tab.new")?.[1]?.props], [["docs", file.replace("/doc.md", ""), "--store", "remote", "fetch", "d/7"], { file: "/data/remote/d7.md", backend: "codex", store: "remote" }]);
-  state.exec = null; state.checking = true;
+  state.exec = null;
 }
 
-// openers typed in the editor are trusted; ones that arrive from outside are not
+// a document its generator makes: run on open, and again on Refresh
 {
-  const { v, cx } = await mount("# A\n");
+  const file = `/w${++n}/foo.md`;
+  fs.clear(); fs.set(`${file}.py`, "print('# Made')\n");
+  state.props = { file: `${file}.py` };       // opening the generator opens what it makes
   const calls = [];
-  state.exec = async (cmd, argv) => { calls.push(argv); return { code: 0, stdout: "{}", stderr: "" }; };
-  v.edit(true, cx);
-  v.editSeen.add("<!-- margin docs search=\"agent\" -->");      // as if the file changed underneath with this opener
-  v.editor.set_value('# A\n\n<!-- margin docs root="notes" -->\n\n<!-- margin docs search="agent" -->\n');
+  state.exec = async (cmd, argv) => { calls.push(argv); fs.set(file, "# Made\n"); return { code: 0, stdout: '{"changed": true}', stderr: "" }; };
   state.checking = false;
-  v.edit(false, cx);
+  const v = new Margin(), cx = makeCx();
+  v.init({}, cx);
+  await settle(); await settle();
+  const tree = layout(v, cx);
+  eq("foo.md.py opens foo.md, made on open", [v.file, v.generatorPath, calls[0]?.slice(1), v.src, Boolean(byId(tree, "regen"))],
+    [file, `${file}.py`, ["make", file, "--store", "local"], "# Made\n", true]);
+  byId(tree, "regen").on.on_click(null, cx);
   await settle();
-  const trust = calls.find((a) => a[1] === "trust");
-  eq("leaving the editor trusts only the opener the person typed", trust?.slice(4), ['<!-- margin docs root="notes" -->']);
+  eq("Refresh runs it again", calls.map((a) => a[1]), ["make", "make"]);
+  state.exec = async () => ({ code: 1, stdout: JSON.stringify({ changed: false, error: "foo.md.py: boom" }), stderr: "" });
+  v.makeDoc(cx);
+  await settle();
+  eq("a failing generator says why and leaves the document", [v.banner, v.src], ["foo.md.py failed: foo.md.py: boom", "# Made\n"]);
   state.exec = null; state.checking = true;
 }
 

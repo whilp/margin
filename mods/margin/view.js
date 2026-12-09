@@ -331,31 +331,7 @@ export function numberKey(q, n) {
   return null;
 }
 
-// ------------------------------------------------------------ doc blocks
-
-// A block that is only a doc block's marker (views.py): {open: attrs} for
-// `<!-- margin docs search="x" -->` ({open: {run, args}} for a script's
-// `<!-- margin run NAME args -->`), {close: true} for `<!-- /margin -->`,
-// else null. Margin draws an opener as a quiet label with Refresh, and an
-// end marker as nothing.
-export function markerOf(text) {
-  const t = (text ?? "").trimEnd();      // an indented marker isn't one (views.py)
-  if (/^<!--\s*\/margin\s*-->$/.test(t)) return { close: true };
-  const run = /^<!--\s*margin\s+run\s+([a-z0-9][a-z0-9_.-]*)([^\n]*?)-->$/.exec(t);
-  if (run) return { open: { run: run[1], args: run[2].trim() } };
-  const m = /^<!--\s*margin\s+docs\b([^\n]*?)-->$/.exec(t);
-  if (!m) return null;
-  const attrs = {};
-  for (const a of m[1].matchAll(/([a-z]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|(\S+))/g)) attrs[a[1]] = a[2] !== undefined ? a[2].replace(/\\(.)/g, "$1") : a[3];
-  return { open: attrs };
-}
-
-// What an opener's label says: the search, or plain "Documents".
-export const markerLabel = (attrs) => (attrs?.run ? `${attrs.run}${attrs.args ? ` ${attrs.args}` : ""}` : attrs?.search ? `Search “${attrs.search}”` : "Documents");
-
-// Every doc block opener line in SRC, trimmed (fences not counted: close
-// enough for telling which ones the person typed).
-export const openersOf = (src) => [...String(src ?? "").matchAll(/^<!--\s*margin\s+(?:docs\b|run\s+[a-z0-9])[^\n]*?-->[ \t]*$/gm)].map((m) => m[0].trim());
+// ------------------------------------------------------------ links
 
 // Where a link in the document goes. A document only a store has:
 // {kind: "ref", store, ref} (margin://<store>/<ref>, which margin.py
@@ -377,12 +353,4 @@ export function linkTarget(url, dir) {
     path = "/" + out.join("/");
   }
   return /\.(md|markdown)$/i.test(path) ? { kind: "file", path } : { kind: "url", url: "file://" + encodeURI(path) };
-}
-
-// SRC with an empty doc block after offset AT (a block's end), set apart
-// by blank lines; margin.py fill writes its list.
-export function insertDocBlock(src, at, attrs = {}) {
-  const words = Object.entries(attrs).filter(([, v]) => v).map(([k, v]) => ` ${k}="${String(v).replace(/["\\]/g, "\\$&")}"`).join("");
-  const before = src.slice(0, at).replace(/\s*$/, ""), after = src.slice(at).replace(/^\s*/, "");
-  return `${before}${before ? "\n\n" : ""}<!-- margin docs${words} -->\n\n<!-- /margin -->\n${after ? "\n" + after : ""}`;
 }

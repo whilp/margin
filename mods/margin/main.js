@@ -27,7 +27,8 @@ import { Views } from "./views.js";
 // keys.js, images.js, panels.js, docview.js and cards.js.
 export default class Margin extends View {
   init(_props, cx) {
-    this.file = props()?.file ?? null;
+    // foo.md.py (or .sh) opened by itself: the document it makes, foo.md.
+    this.file = (props()?.file ?? null)?.replace(/(\.md)\.(py|sh)$/, "$1") ?? null;
     this.src = null;
     this.blocks = [];
     this.data = { version: 1, comments: [] };

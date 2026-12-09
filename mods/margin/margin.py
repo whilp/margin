@@ -12,8 +12,6 @@ For the agent (and for you, by hand):
   margin.py show    DOC ID              one thread in full
   margin.py reply   DOC ID TEXT         answer a thread
   margin.py resolve DOC ID [TEXT]       close a thread, optionally with a last word
-  margin.py find    DOC [WORDS]         documents in DOC's folder (and below) holding WORDS,
-                                        or the newest without; a line each: title, path
 
 For views that list documents (the mod runs it; so may you):
 
@@ -25,13 +23,8 @@ For views that list documents (the mod runs it; so may you):
                                         one of them as a local file; prints {"path"}
                                         ARGs are the store's own (a remote store's address);
                                         a failure prints {"error"} and exits 1
-  margin.py fill DOC [--store NAME] [--trust FILE] [--scripts DIR] [ARG...]
-                                        write each doc block's list into DOC (views.py); with
-                                        FILE, only blocks whose opener it trusts; script blocks
-                                        run from DIR (only); ARGs go to
-                                        the store NAME (default local); prints
-                                        {"changed", "errors", "untrusted": [opener lines]}
-  margin.py trust DOC FILE OPENER...    trust these opener lines of DOC from now on
+  margin.py make DOC [--store NAME]    DOC is made by DOC.py (or DOC.sh) beside it: run it and
+                                        write what it prints as DOC; prints {"changed", "error"?}
 
 For the mod:
 
@@ -394,7 +387,7 @@ def gtk_clipboard_png():
         return None
 
 
-AGENT_VERBS = ("comment", "list", "show", "reply", "resolve", "find")
+AGENT_VERBS = ("comment", "list", "show", "reply", "resolve")
 
 
 class Usage(Exception):
@@ -440,15 +433,6 @@ def command(doc, argv, name=None):
         _, data = load(doc)
         open_ = [c for c in data["comments"] if c.get("status") not in ("resolved", "draft")]
         return "\n".join(fmt(c) for c in open_) if open_ else "no open threads"
-    if cmd == "find" and len(rest) <= 1:
-        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-        import store
-        here = os.path.dirname(os.path.abspath(doc))
-        found = store.load("local", here).docs(rest[0] if rest and rest[0].strip() else None, 30)
-        lines = [f"{e.get('title') or e['ref']} · {os.path.relpath(e['path'], here) if e.get('path') else e['ref']}"
-                 + (f" · {e['snippet']}" if e.get("snippet") else "") for e in found if isinstance(e, dict) and e.get("ref") is not None
-                 and not (e.get("path") and os.path.abspath(e["path"]) == os.path.abspath(doc))]
-        return "\n".join(lines) if lines else "no documents found"
     if cmd == "show" and len(rest) == 1:
         return fmt(find(load(doc)[1], rest[0]), full=True)
     if cmd == "reply" and len(rest) == 2:
@@ -520,66 +504,30 @@ def docs(root, argv):
     return 0
 
 
-def read_trust(path):
-    """The opener keys trusted in PATH (views.opener_key), as a set."""
-    try:
-        with open(path) as f:
-            data = json.load(f)
-        return {k for k in data.get("openers", []) if isinstance(k, str)}
-    except (OSError, ValueError, AttributeError):
-        return set()
-
-
-def fill(doc, argv):
-    """margin.py fill: DOC's doc blocks filled from their stores. The
-    document is replaced only if nobody changed it while the stores were
-    asked. Returns the exit code."""
-    opts = {"--store": "local", "--trust": None, "--scripts": None}
-    while argv[:1] and argv[0] in opts and len(argv) >= 2:
-        opts[argv[0]] = argv[1]
-        argv = argv[2:]
-    name, trust = opts["--store"], opts["--trust"]
+def make(doc, argv):
+    """margin.py make: DOC written from its generator's output. Returns the exit code."""
+    store = argv[1] if argv[:1] == ["--store"] and len(argv) >= 2 else "local"
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import store
     import views
     src = read(doc)
-    if not isinstance(src, str):
-        print(json.dumps({"error": f"no document at {doc}" if src is None else f"{doc} isn't UTF-8 text"}))
+    if isinstance(src, bytes):
+        print(json.dumps({"changed": False, "error": f"{doc} isn't UTF-8 text"}))
         return 1
-    new, errors, untrusted = views.fill(doc, src, store.load, name, argv, read_trust(trust) if trust else None, opts["--scripts"])
-    changed = new != src
-    if changed and not write_if(doc, src, new, text=True):
-        print(json.dumps({"changed": False, "errors": errors + ["the document changed meanwhile; fill again"], "untrusted": untrusted}))
+    try:
+        new = views.make(doc, store)
+    except Exception as e:
+        print(json.dumps({"changed": False, "error": str(e)}))
         return 1
-    print(json.dumps({"changed": changed, "errors": errors, "untrusted": untrusted}, ensure_ascii=False))
+    if new == src:
+        print(json.dumps({"changed": False}))
+        return 0
+    if src is None:
+        put(doc, new.encode())
+    elif not write_if(doc, src, new, text=True):
+        print(json.dumps({"changed": False, "error": "the document changed meanwhile; run it again"}))
+        return 1
+    print(json.dumps({"changed": True}))
     return 0
-
-
-def trust(doc, path, openers):
-    """margin.py trust: OPENERS of DOC are trusted from now on (added to
-    PATH, kept in order, at most TRUST_MAX)."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import views
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    keys = [views.opener_key(doc, o) for o in openers if o.strip()]
-    for _ in range(5):
-        raw = read(path)
-        try:
-            data = json.loads(raw) if isinstance(raw, str) else {}
-            have = [k for k in data.get("openers", []) if isinstance(k, str)]
-        except (ValueError, AttributeError):
-            have = []
-        have = [k for k in have if k not in keys] + keys
-        if raw is None:
-            put(path, json.dumps({"version": 1, "openers": have[-TRUST_MAX:]}).encode())
-            return 0
-        if write_if(path, raw, {"version": 1, "openers": have[-TRUST_MAX:]}):
-            return 0
-    print("margin: the trust file kept changing; try again", file=sys.stderr)
-    return 1
-
-
-TRUST_MAX = 5000
 
 
 def main(argv):
@@ -589,10 +537,8 @@ def main(argv):
     cmd, doc, rest = argv[0], argv[1], argv[2:]
     if cmd == "docs":
         return docs(doc, rest)
-    if cmd == "fill":
-        return fill(doc, rest)
-    if cmd == "trust" and len(rest) >= 2:
-        return trust(doc, rest[0], rest[1:])
+    if cmd == "make":
+        return make(doc, rest)
     if cmd == "image" and len(rest) == 1:
         image(doc, rest[0])
     elif cmd == "paste" and len(rest) == 1:

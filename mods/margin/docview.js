@@ -3,7 +3,6 @@
 import { div, Background } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { imageOf, nearest, headingLevel, cellPrefix } from "./doc.js";
-import { markerOf } from "./view.js";
 import { MEASURE, TOP, LEADING, BLOCK_PAD, blockPadTop, columns, bgOf, tintsOf, focusIndex, stackCards, blockTops, rowTop, TABLE_TEXT, TABLE_ROW,
   TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, segToSrc, tintRanges, hintOverlay } from "./view.js";
 import { SANS, fillPath, herdrZoom } from "./ui.js";
@@ -162,8 +161,6 @@ export class DocView {
     const rows = this.blocks.map((b, i) => {
       if (by[i] >= 0) return null;
       if (!near(i)) return { spacer: this.bh[i] };
-      const marker = markerOf(b.text);
-      if (marker) return this.markerRow(b, i, marker, t);
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
       // A table shows as columns, unless jump labels land on its words (they need Herdr's own table).
