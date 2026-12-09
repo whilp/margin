@@ -19,6 +19,12 @@ Claude is the default agent. The tab's `backend` prop picks another:
 `codex` (Codex's app-server) ships too, and a new agent is one file,
 `mods/margin/backend_<name>.py` (see `backend.py` and `PROTOCOL.md`).
 
+Where documents live is a separate choice: a store, `store_<name>.py` (see
+`store.py`). The default, `local`, is the Markdown files under a folder.
+A store lists, searches and fetches documents with no agent running
+(`margin.py docs ROOT --store NAME list|search Q|fetch REF`), so any store
+goes with any agent.
+
 ## Install
 
 ```sh

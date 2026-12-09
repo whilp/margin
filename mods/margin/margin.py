@@ -15,13 +15,13 @@ For the agent (and for you, by hand):
 
 For views that list documents (the mod runs it; so may you):
 
-  margin.py docs ROOT [--backend NAME] list [ARG...]
-  margin.py docs ROOT [--backend NAME] search QUERY [ARG...]
-                                        the documents the backend's store holds (default:
-                                        the Markdown files under ROOT); prints {"docs": [...]}
-  margin.py docs ROOT [--backend NAME] fetch REF [ARG...]
+  margin.py docs ROOT [--store NAME] list [ARG...]
+  margin.py docs ROOT [--store NAME] search QUERY [ARG...]
+                                        the documents the store holds (store_NAME.py; default
+                                        local, the Markdown files under ROOT); prints {"docs": [...]}
+  margin.py docs ROOT [--store NAME] fetch REF [ARG...]
                                         one of them as a local file; prints {"path"}
-                                        ARGs are the backend's own (a remote store's address);
+                                        ARGs are the store's own (a remote store's address);
                                         a failure prints {"error"} and exits 1
 
 For the mod:
@@ -473,10 +473,10 @@ def command(doc, argv, name=None):
 
 
 def docs(root, argv):
-    """margin.py docs: the backend's list, search or fetch, as JSON.
+    """margin.py docs: the store's list, search or fetch, as JSON.
     Returns the exit code."""
-    name = "claude"
-    if argv[:1] == ["--backend"] and len(argv) >= 2:
+    name = "local"
+    if argv[:1] == ["--store"] and len(argv) >= 2:
         name, argv = argv[1], argv[2:]
     verb, rest = (argv[0] if argv else ""), argv[1:]
     takes = {"list": 0, "search": 1, "fetch": 1}
@@ -484,14 +484,13 @@ def docs(root, argv):
         print(__doc__.strip(), file=sys.stderr)
         return 2
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import backend
+    import store
     try:
-        cls = backend.find_class(name)
-        root = os.path.abspath(root)
+        st = store.load(name, os.path.abspath(root), rest[takes[verb]:])
         if verb == "fetch":
-            out = {"path": cls.fetch(root, rest[1:], rest[0])}
+            out = {"path": st.fetch(rest[0])}
         else:
-            found = cls.docs(root, rest[takes[verb]:], rest[0] if verb == "search" else None)
+            found = st.docs(rest[0] if verb == "search" else None)
             out = {"docs": [e for e in found if isinstance(e, dict) and e.get("ref") is not None]}
     except Exception as e:      # the store's own failure: said, never a traceback for the mod to show
         print(json.dumps({"error": str(e) or type(e).__name__}))
