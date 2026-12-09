@@ -78,7 +78,8 @@ Calls the driver makes:
   margin_done(id, ok, output)   the result of the agent's margin event ID: OUTPUT is
                                 what margin.py would print (ok) or why it failed. A
                                 margin event replayed with the same ID is not run
-                                again: its first result is sent again
+                                again: its first result is sent again (the last 500
+                                are kept per document, through reloads and restarts)
 
 Documents, for views that list them (class methods: they need the backend's
 arguments, never a conversation, so `margin.py docs` runs them with no driver):
