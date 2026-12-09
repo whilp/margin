@@ -5,7 +5,11 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { imageOf, nearest, headingLevel, cellPrefix } from "./doc.js";
 import { MEASURE, TOP, LEADING, BLOCK_PAD, blockPadTop, columns, bgOf, tintsOf, focusIndex, stackCards, blockTops, rowTop, TABLE_TEXT, TABLE_ROW,
   TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, segToSrc, tintRanges, hintOverlay } from "./view.js";
-import { MONO, fillPath, herdrZoom } from "./ui.js";
+import { SANS, fillPath, herdrZoom } from "./ui.js";
+
+// The sizes TextView.markdown draws headings at, by level (2, 1.5, 1.25,
+// 1.125, 1 and 0.875 rem; measured from their cap heights in Herdr 0.1.23).
+const HEADING_SIZE = [0, 32, 24, 20, 18, 16, 14];
 
 export class DocView {
   // Margin draws tables itself (Herdr's Markdown boxes every cell and splits
@@ -237,8 +241,8 @@ export class DocView {
     cx.timer.after(120, (cx) => { if (this.wantHead !== this.hoverHead) { this.hoverHead = this.wantHead; cx.notify(); } });
   }
 
-  // In the left margin of heading I, its own # marks (## for level 2),
-  // ending just before the text: grey when folded, and while open only
+  // In the left margin of heading I, its own # marks (## for level 2) in
+  // the heading's own face and size (Will asked), ending just before the text: grey when folded, and while open only
   // under the mouse or the keyboard. Clicking them folds or opens.
   foldMark(i, t) {
     const shut = this.folds.has(this.foldInfo().keys[i]);
@@ -246,11 +250,12 @@ export class DocView {
     // 72px wide, reaching to 2px short of the text (pr keeps the marks where
     // they were), and the heading's full height plus its padding below.
     const top = blockPadTop(i, true);     // lined up with the heading's own padding (docView)
+    const lv = headingLevel(this.blocks[i].text);
     return h_flex().id(`fold-${i}`).absolute().left(12 - 2 - 72).top(top).w(72).pr(BLOCK_PAD - 1).pb(BLOCK_PAD).h(Math.max(20, (this.bh[i] ?? 40) - top - BLOCK_PAD) + BLOCK_PAD)
-      .items_center().justify_end().cursor_pointer().on_hover((h, cx) => this.hoverHeading(i, h, cx, "mark")).font_family(MONO).text_size(14).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
+      .items_center().justify_end().cursor_pointer().on_hover((h, cx) => this.hoverHeading(i, h, cx, "mark")).font_family(SANS).font_bold().text_size(HEADING_SIZE[lv] ?? 17).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
       .when(!seen, (el) => el.opacity(0))
       .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cursor = i; this.fold(i, "toggle"); cx.notify(); })
-      .child("#".repeat(headingLevel(this.blocks[i].text)));
+      .child("#".repeat(lv));
   }
 
   // The card you work with grows (sent, answered, a request) or changes:
