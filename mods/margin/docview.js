@@ -108,7 +108,6 @@ export class DocView {
   }
 
   docView(t) {
-    this._newest = undefined;
     const cols = columns(this.docW);
     const zoom = herdrZoom();
     const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved");
@@ -196,7 +195,6 @@ export class DocView {
         .child(this.foldMark(i, t)))
       .child(r))
       .when(i === 0, (el) => el.pt(TOP)));
-    this._newest = undefined;
     return div().id("doc").relative().flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.scroll)
       .on_scroll_wheel((_e, cx) => cx.timer.after(0, (cx) => this.checkWindow(cx)))
       .text_size(17).text_color(tintsOf(t).text)

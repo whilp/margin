@@ -35,10 +35,10 @@ export class Cards {
   }
 
   // Settled threads fold to one line (view.js isFolded). The newest answer
-  // is worked out once a frame (docView clears it), not once a card.
+  // is worked out once a frame, not once a card.
   folded(c) {
-    if (this._newest === undefined) this._newest = newestAnswered(this.data.comments);
-    return isFolded(c, { open: this.open, replyTo: this.replyTo, composing: Boolean(this.sel && this.composing) }, this._newest);
+    const newest = this.once("newest", () => newestAnswered(this.data.comments));
+    return isFolded(c, { open: this.open, replyTo: this.replyTo, composing: Boolean(this.sel && this.composing) }, newest);
   }
 
   // The number on a thread's pin, matching the image's pins.
