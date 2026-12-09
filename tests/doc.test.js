@@ -455,10 +455,10 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 // Links (view.js linkTarget)
 {
   const d = "/home/w/docs";
-  eq("linkTarget: Markdown files open here (relative, encoded, file://), stores by ref, the rest to the system",
-    [linkTarget("a.md", d), linkTarget("../x/b%20c.md#part", d), linkTarget("file:///tmp/a.md", d), linkTarget("margin://remote/d%2F1", d),
+  eq("linkTarget: Markdown files open here (relative, encoded, file://), the rest to the system",
+    [linkTarget("a.md", d), linkTarget("../x/b%20c.md#part", d), linkTarget("file:///tmp/a.md", d),
       linkTarget("https://x.com/a.md", d), linkTarget("pic.png", d), linkTarget("#top", d)],
-    [{ kind: "file", path: "/home/w/docs/a.md" }, { kind: "file", path: "/home/w/x/b c.md" }, { kind: "file", path: "/tmp/a.md" }, { kind: "ref", store: "remote", ref: "d/1" },
+    [{ kind: "file", path: "/home/w/docs/a.md" }, { kind: "file", path: "/home/w/x/b c.md" }, { kind: "file", path: "/tmp/a.md" },
       { kind: "url", url: "https://x.com/a.md" }, { kind: "url", url: "file:///home/w/docs/pic.png" }, { kind: "url", url: "#top" }]);
 }
 

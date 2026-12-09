@@ -4,9 +4,7 @@ The driver talks to one agent through a Backend. It never sees the agent's
 wire format, tools, prompt or process: only the calls and events below.
 Another agent (Codex, a remote agent behind a web or gRPC API) is one more
 file, backend_<name>.py, holding a Backend subclass; the tab's `backend`
-prop (driver.py --backend <name>) picks it. Where documents live is not
-the agent's business: a store does that (store.py), so any agent goes with
-any store.
+prop (driver.py --backend <name>) picks it.
 
 The agent starts, replies to and resolves threads of its own. A local
 agent runs `python3 margin.py ...` in its shell (asks.system_prompt(doc,

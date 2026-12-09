@@ -7,8 +7,8 @@ on any other; a link in it to another Markdown file opens that file in a new
 Margin tab. So a script that prints a list of documents is a view of them.
 
 The script is local, the person's own, so it runs without asking. It runs
-in the document's folder with MARGIN_DOC (the document's path) and
-MARGIN_STORE (the tab's store) set, no input, for at most RUN_TIMEOUT.
+in the document's folder with MARGIN_DOC (the document's path) set,
+no input, for at most RUN_TIMEOUT.
 """
 import os
 import subprocess
@@ -26,14 +26,14 @@ def generator(doc):
     return None
 
 
-def make(doc, store="local"):
+def make(doc):
     """What DOC's generator prints, as DOC's new text. Raises why it
     failed; LookupError when DOC has no generator."""
     gen = generator(doc)
     if not gen:
         raise LookupError(f"{os.path.basename(doc)} has no generator")
     argv = dict(GENERATORS)[os.path.splitext(gen)[1]] + [gen]
-    env = dict(os.environ, MARGIN_DOC=os.path.abspath(doc), MARGIN_STORE=store)
+    env = dict(os.environ, MARGIN_DOC=os.path.abspath(doc))
     try:
         r = subprocess.run(argv, cwd=os.path.dirname(gen), env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=RUN_TIMEOUT)
     except subprocess.TimeoutExpired:

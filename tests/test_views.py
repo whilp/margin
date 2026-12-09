@@ -31,11 +31,11 @@ class Generated(unittest.TestCase):
 
     def test_make_writes_what_it_prints(self):
         write(self.doc + ".py", 'import os\nprint("# Made in", os.path.basename(os.getcwd()), os.path.basename(os.environ["MARGIN_DOC"]), '
-                                'os.environ["MARGIN_STORE"], end="")\n')
-        self.assertEqual(self.margin("make", self.doc, "--store", "remote"), (0, {"changed": True}))
+                                'end="")\n')
+        self.assertEqual(self.margin("make", self.doc), (0, {"changed": True}))
         with open(self.doc) as f:
-            self.assertEqual(f.read(), f"# Made in {os.path.basename(self.root)} foo.md remote\n")
-        self.assertEqual(self.margin("make", self.doc, "--store", "remote"), (0, {"changed": False}))
+            self.assertEqual(f.read(), f"# Made in {os.path.basename(self.root)} foo.md\n")
+        self.assertEqual(self.margin("make", self.doc), (0, {"changed": False}))
 
     def test_shell_generator_and_failures(self):
         write(self.doc + ".sh", 'echo "# from sh"\n')

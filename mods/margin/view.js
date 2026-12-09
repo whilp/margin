@@ -333,16 +333,13 @@ export function numberKey(q, n) {
 
 // ------------------------------------------------------------ links
 
-// Where a link in the document goes. A document only a store has:
-// {kind: "ref", store, ref} (margin://<store>/<ref>, which margin.py
-// docs fetches). A local Markdown file: {kind: "file", path}, absolute,
+// Where a link in the document goes. A local Markdown file:
+// {kind: "file", path}, absolute,
 // relative links taken from DIR. Anything else: {kind: "url", url}, for
 // the system to open (another local file as a file:// address).
 export function linkTarget(url, dir) {
   const u = String(url ?? "").trim();
   const dec = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
-  const ref = /^margin:\/\/([a-z][a-z0-9_]*)\/(.+)$/.exec(u);
-  if (ref) return { kind: "ref", store: ref[1], ref: dec(ref[2]) };
   let path = null;
   if (/^file:\/\//i.test(u)) path = dec(u.replace(/^file:\/\/(localhost)?/i, ""));
   else if (!/^[a-z][a-z0-9+.-]*:/i.test(u) && !u.startsWith("#")) path = dec(u.replace(/[?#].*$/, ""));

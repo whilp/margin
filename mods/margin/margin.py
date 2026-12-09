@@ -13,17 +13,9 @@ For the agent (and for you, by hand):
   margin.py reply   DOC ID TEXT         answer a thread
   margin.py resolve DOC ID [TEXT]       close a thread, optionally with a last word
 
-For views that list documents (the mod runs it; so may you):
+For generated documents (the mod runs it; so may you):
 
-  margin.py docs ROOT [--store NAME] list [ARG...]
-  margin.py docs ROOT [--store NAME] search QUERY [ARG...]
-                                        the documents the store holds (store_NAME.py; default
-                                        local, the Markdown files under ROOT); prints {"docs": [...]}
-  margin.py docs ROOT [--store NAME] fetch REF [ARG...]
-                                        one of them as a local file; prints {"path"}
-                                        ARGs are the store's own (a remote store's address);
-                                        a failure prints {"error"} and exits 1
-  margin.py make DOC [--store NAME]    DOC is made by DOC.py (or DOC.sh) beside it: run it and
+  margin.py make DOC                    DOC is made by DOC.py (or DOC.sh) beside it: run it and
                                         write what it prints as DOC; prints {"changed", "error"?}
 
 For the mod:
@@ -477,36 +469,8 @@ def command(doc, argv, name=None):
     raise Usage(cmd)
 
 
-def docs(root, argv):
-    """margin.py docs: the store's list, search or fetch, as JSON.
-    Returns the exit code."""
-    name = "local"
-    if argv[:1] == ["--store"] and len(argv) >= 2:
-        name, argv = argv[1], argv[2:]
-    verb, rest = (argv[0] if argv else ""), argv[1:]
-    takes = {"list": 0, "search": 1, "fetch": 1}
-    if verb not in takes or len(rest) < takes[verb]:
-        print(__doc__.strip(), file=sys.stderr)
-        return 2
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import store
-    try:
-        st = store.load(name, os.path.abspath(root), rest[takes[verb]:])
-        if verb == "fetch":
-            out = {"path": st.fetch(rest[0])}
-        else:
-            found = st.docs(rest[0] if verb == "search" else None)
-            out = {"docs": [e for e in found if isinstance(e, dict) and e.get("ref") is not None]}
-    except Exception as e:      # the store's own failure: said, never a traceback for the mod to show
-        print(json.dumps({"error": str(e) or type(e).__name__}))
-        return 1
-    print(json.dumps(out, ensure_ascii=False))
-    return 0
-
-
 def make(doc, argv):
     """margin.py make: DOC written from its generator's output. Returns the exit code."""
-    store = argv[1] if argv[:1] == ["--store"] and len(argv) >= 2 else "local"
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import views
     src = read(doc)
@@ -514,7 +478,7 @@ def make(doc, argv):
         print(json.dumps({"changed": False, "error": f"{doc} isn't UTF-8 text"}))
         return 1
     try:
-        new = views.make(doc, store)
+        new = views.make(doc)
     except Exception as e:
         print(json.dumps({"changed": False, "error": str(e)}))
         return 1
@@ -535,8 +499,6 @@ def main(argv):
         print(__doc__.strip())
         return 0
     cmd, doc, rest = argv[0], argv[1], argv[2:]
-    if cmd == "docs":
-        return docs(doc, rest)
     if cmd == "make":
         return make(doc, rest)
     if cmd == "image" and len(rest) == 1:

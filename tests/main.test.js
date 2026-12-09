@@ -303,23 +303,18 @@ A last line here.
   eq("a threads file that isn't JSON is left alone and said so", [ok, fs.get(side), Boolean(v.banner?.includes("valid JSON"))], [false, "{ not json", true]);
 }
 
-// links open tabs: a Markdown file like this one, a store's document after a fetch
+// links open tabs: a Markdown file like this one
 {
   const { v, cx, file } = await mount("# Docs\n\n- [Plan](plan.md)\n");
-  const calls = [];
-  state.exec = async (cmd, argv) => { calls.push(argv); return { code: 0, stdout: JSON.stringify({ path: "/data/remote/d7.md" }), stderr: "" }; };
   const tree = layout(v, cx);
   eq("a block's links are Margin's to open", walk(tree).some((x) => x.kind === "markdown" && x.on.on_link_click), true);
   sent.length = 0;
   v.openLink("plan.md", cx);
   eq("a local link opens a Margin tab on that file, like this one", sent.find(([n]) => n === "tab.new")?.[1]?.props, { file: file.replace("doc.md", "plan.md") });
   sent.length = 0;
-  state.props = { file, store_args: ["x"], backend: "codex" };
-  v.openLink("margin://remote/d%2F7", cx);
-  await settle();
-  eq("a store's link is fetched from that store, then opens with it (not this store's args)",
-    [calls.at(-1).slice(1, 7), sent.find(([n]) => n === "tab.new")?.[1]?.props], [["docs", file.replace("/doc.md", ""), "--store", "remote", "fetch", "d/7"], { file: "/data/remote/d7.md", backend: "codex", store: "remote" }]);
-  state.exec = null;
+  state.props = { file, backend: "codex" };
+  v.openLink("notes.md", cx);
+  eq("it keeps this tab's props (its agent)", sent.find(([n]) => n === "tab.new")?.[1]?.props, { file: file.replace("doc.md", "notes.md"), backend: "codex" });
 }
 
 // a document its generator makes: run on open, and again on Refresh
@@ -335,7 +330,7 @@ A last line here.
   await settle(); await settle();
   const tree = layout(v, cx);
   eq("foo.md.py opens foo.md, made on open", [v.file, v.generatorPath, calls[0]?.slice(1), v.src, Boolean(byId(tree, "regen"))],
-    [file, `${file}.py`, ["make", file, "--store", "local"], "# Made\n", true]);
+    [file, `${file}.py`, ["make", file], "# Made\n", true]);
   byId(tree, "regen").on.on_click(null, cx);
   await settle();
   eq("Refresh runs it again", calls.map((a) => a[1]), ["make", "make"]);

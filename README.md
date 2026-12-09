@@ -19,12 +19,6 @@ Claude is the default agent. The tab's `backend` prop picks another:
 `codex` (Codex's app-server) ships too, and a new agent is one file,
 `mods/margin/backend_<name>.py` (see `backend.py` and `PROTOCOL.md`).
 
-Where documents live is a separate choice: a store, `store_<name>.py` (see
-`store.py`). The default, `local`, is the Markdown files under a folder.
-A store lists, searches and fetches documents with no agent running
-(`margin.py docs ROOT --store NAME list|search Q|fetch REF`), so any store
-goes with any agent.
-
 ## Install
 
 ```sh
@@ -83,11 +77,10 @@ tucks it away; `t` shows it.
 Generated documents. `foo.md.py` (or `foo.md.sh`) beside `foo.md` makes
 it: Margin runs the script when `foo.md` opens and on **Refresh** in the
 title bar, and what it prints becomes `foo.md`, whole (in the document's
-folder, with `MARGIN_DOC` and `MARGIN_STORE` set; opening `foo.md.py`
+folder, with `MARGIN_DOC` set; opening `foo.md.py`
 opens `foo.md`). So a script that prints a list of documents is a view of
 them. The result is a real file: comment and chat on it as on any other.
-Click a link to another Markdown file to open it in a new tab
-(`margin://<store>/<ref>` fetches a store's document first).
+Click a link to another Markdown file to open it in a new tab.
 
 With the mouse: select rendered text to comment (it snaps to whole words),
 click a point in an image, click a folded thread to open it, click the # marks left
