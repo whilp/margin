@@ -18,6 +18,7 @@ import { DocView } from "./docview.js";
 import { Cards } from "./cards.js";
 import { Keys, rlAction } from "./keys.js";
 import { Views } from "./views.js";
+import { Walk } from "./walk.js";
 
 // ---------------------------------------------------------------- view
 
@@ -50,6 +51,11 @@ export default class Margin extends View {
     this.findQ = ""; this.finding = false; this.help = false;
     this.typing = new Set();       // text fields holding the keyboard
     this.scroll = ScrollHandle.new();
+    this.order = "you";            // the order ] [, review and the list go through threads in (view.js ORDERS)
+    this.review = false;           // q: one thread at a time, the rest of the page faded
+    this.listing = false;          // ⇧c: every open thread, to pick from
+    this.listAt = 0;               // the list's picked row
+    this.listScroll = ScrollHandle.new();
     this.find = InputState.new({ placeholder: "Find in document" });
     this.find.on("change", (_e, cx) => { this.findQ = this.find.value(); this.findFrom(this.findAnchor ?? 0, 1, cx); });
     this.find.on("submit", (_e, cx) => this.endFind(true, cx));
@@ -130,11 +136,12 @@ export default class Margin extends View {
     if (this.missing) return root.items_center().justify_center().child(div().text_size(14).text_color(t.dim).child(`${this.file} isn’t there any more.`));
     if (this.src === null) return root;
     return root.relative().child(this.bar(t)).when(Boolean(this.banner), (el) => el.child(this.bannerRow(t)))
-      .child(this.editing ? this.editorView(t) : this.docView(t))
+      .child(this.editing ? this.editorView(t) : this.listing ? this.listView(t) : this.docView(t))
+      .when(this.review && !this.editing && !this.listing, (el) => el.child(this.reviewBar(t)))
       .when(this.finding, (el) => el.child(this.findBar(t)))
       .when(Boolean(this.hints), (el) => el.child(this.hintBar(t)))
-      .when(this.help && !this.editing, (el) => el.child(this.helpCard(t)))
+      .when(this.help && !this.editing && !this.listing, (el) => el.child(this.helpCard(t)))
       .when(Boolean(this.driver()) && this.perms().length > 0 && !this.editing && !this.askingThread(), (el) => el.child(this.permCards(t)));
   }
 }
-mixin(Margin, Files, Agent, Actions, Keys, Images, Panels, DocView, Cards, Views);
+mixin(Margin, Files, Agent, Actions, Keys, Images, Panels, DocView, Cards, Views, Walk);

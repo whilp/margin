@@ -1,6 +1,8 @@
 // Getting around the document: which block holds an offset, where the
 // keyboard goes when blocks change, the threads beside a block, the next
-// thread, finding text, and the numbers on an image's pins. Pure.
+// thread, the orders threads are gone through in, finding text, and the
+// numbers on an image's pins. Pure.
+import { unread } from "./protocol.js";
 
 // The block holding source offset POS (the blank line after a block counts
 // as it); past the end, the last block; -1 only when there are none.
@@ -51,6 +53,61 @@ export function nextThread(comments, here, open, dir, all = false) {
   const cur = live.findIndex((c) => c.id === open);
   if (cur >= 0) return live[(cur + dir + live.length) % live.length];
   return dir > 0 ? (live.find((c) => c.start >= here) ?? live[0]) : ([...live].reverse().find((c) => c.start < here) ?? live.at(-1));
+}
+
+// The orders ] and [, review (q) and the list (⇧c) go through threads in,
+// and their names. ⇧q steps to the next one.
+export const ORDERS = ["you", "doc", "newest", "oldest"];
+export const ORDER_NAMES = { you: "Waiting on you", doc: "Doc order", newest: "Newest", oldest: "Oldest" };
+export const nextOrder = (o) => ORDERS[(ORDERS.indexOf(o) + 1) % ORDERS.length];
+
+// When a thread last changed: its last message, else when it was made.
+export const lastAt = (c) => c.thread?.at(-1)?.at ?? c.created ?? 0;
+
+// Which group a thread is in for "Waiting on you", most urgent first:
+// 0 needs you (the agent asks in it, or its turn ended early), 1 unread,
+// 2 answered, 3 with the agent (queued or sent), 4 a draft, 5 resolved.
+// ASKING is the id of the thread the agent asks in, if any.
+export const GROUPS = ["Needs you", "Unread", "Answered", "With the agent", "Drafts", "Resolved"];
+export function groupOf(c, asking) {
+  if (c.status === "resolved") return 5;
+  if (c.status === "draft") return 4;
+  if (c.id === asking || c.status === "interrupted" || c.status === "error") return 0;
+  if (c.status === "queued" || c.status === "sent") return 3;
+  return unread(c) ? 1 : 2;
+}
+
+// The threads to walk, in ORDER. Drafts and resolved threads come only
+// when asked for (DRAFTS, RESOLVED); doc order breaks every tie.
+export function walkOrder(comments, order, { asking = null, drafts = false, resolved = false } = {}) {
+  const keep = comments.filter((c) => (drafts || c.status !== "draft") && (resolved || c.status !== "resolved"));
+  const doc = (p, q) => p.start - q.start;
+  const by = {
+    // The thread the agent asks in leads: its turn waits on you.
+    you: (p, q) => groupOf(p, asking) - groupOf(q, asking) || (q.id === asking) - (p.id === asking) || doc(p, q),
+    doc,
+    newest: (p, q) => lastAt(q) - lastAt(p) || doc(p, q),
+    oldest: (p, q) => lastAt(p) - lastAt(q) || doc(p, q),
+  }[order] ?? doc;
+  return [...keep].sort(by);
+}
+
+// The thread DIR steps from CUR (an id) in LIST, round the ends; with no
+// current thread, the first (or the last, going back).
+export function stepFrom(list, cur, dir) {
+  if (!list.length) return null;
+  const i = list.findIndex((c) => c.id === cur);
+  if (i < 0) return dir > 0 ? list[0] : list.at(-1);
+  return list[(i + dir + list.length) % list.length];
+}
+
+// "3m", "2h", "4d": how long ago AT was, NOW in ms.
+export function ago(at, now) {
+  const s = Math.max(0, Math.round((now - at) / 1000));
+  if (s < 45) return "now";
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m`;
+  if (s < 86400) return `${Math.round(s / 3600)}h`;
+  return `${Math.round(s / 86400)}d`;
 }
 
 // Where Q is in SRC, ignoring case, searching from FROM forward (DIR 1) or
