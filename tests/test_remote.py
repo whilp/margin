@@ -265,6 +265,21 @@ class Events(unittest.TestCase):
         self.assertEqual([d[:2] for d in self.be.done], [("m1", True), ("m1", True)])
         self.assertEqual([m["text"] for m in self.threads()["c1"]["thread"]], ["?", "Fixed."])
 
+    def test_a_replayed_margin_call_runs_once_after_a_restart(self):
+        self.d.on({"kind": "margin", "id": "m1", "input": {"command": "reply", "thread": "c1", "text": "Fixed."}})
+        # A reload (execv) or a restart after a crash: a new driver on the same channel.
+        d2 = Driver(self.doc, os.path.join(self.dir, "chan"), None, self.be, FakeScreen())
+        d2.on({"kind": "margin", "id": "m1", "input": {"command": "reply", "thread": "c1", "text": "Fixed."}})
+        self.assertEqual([d[:2] for d in self.be.done], [("m1", True), ("m1", True)])
+        self.assertEqual([m["text"] for m in self.threads()["c1"]["thread"]], ["?", "Fixed."])
+
+    def test_a_message_time_that_is_not_ms_is_now(self):
+        self.d.on({"kind": "message", "id": "c1", "message": {"who": "agent", "text": "Late", "at": "2026-12-09T10:00:00Z"}})
+        self.d.on({"kind": "message", "id": "c1", "message": {"who": "agent", "text": "Later", "at": None}})
+        th = self.threads()["c1"]["thread"]
+        self.assertEqual([m["text"] for m in th], ["?", "Late", "Later"])
+        self.assertTrue(all(isinstance(m["at"], int) for m in th))
+
     def test_a_quote_with_a_tab_is_found(self):
         open(self.doc, "w").write("col1\tcol2\r\nTwo lines.\n")
         self.d.on({"kind": "margin", "id": "m1", "input": {"command": "comment", "quote": "col1\tcol2", "text": "Tabs?"}})

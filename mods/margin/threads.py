@@ -275,7 +275,10 @@ def add_message(c, m, agent):
     time order, unless it is there already: the same ref, or the same
     who, text and time. Returns whether it was added."""
     who = "you" if m.get("who") == "you" else "agent"
-    msg = {"who": who, "text": str(m.get("text") or ""), "at": m.get("at") or margin.now()}
+    # Times are ms (PROTOCOL.md); any other kind (an ISO string) can't be
+    # put in order with ours, so it is now.
+    at = m.get("at") if isinstance(m.get("at"), (int, float)) and not isinstance(m.get("at"), bool) else None
+    msg = {"who": who, "text": str(m.get("text") or ""), "at": at or margin.now()}
     if who == "agent":
         msg["agent"] = m.get("agent") or agent
     elif m.get("name"):
@@ -284,7 +287,7 @@ def add_message(c, m, agent):
         msg["ref"] = m["ref"]
     th = c.setdefault("thread", [])
     if any((msg.get("ref") and x.get("ref") == msg["ref"]) or
-           (not msg.get("ref") and (x.get("who"), x.get("text"), x.get("at")) == (who, msg["text"], m.get("at"))) for x in th):
+           (not msg.get("ref") and (x.get("who"), x.get("text"), x.get("at")) == (who, msg["text"], at)) for x in th):
         return False
     i = len(th)
     while i and (th[i - 1].get("at") or 0) > msg["at"]:
