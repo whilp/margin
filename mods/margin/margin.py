@@ -13,6 +13,17 @@ For the agent (and for you, by hand):
   margin.py reply   DOC ID TEXT         answer a thread
   margin.py resolve DOC ID [TEXT]       close a thread, optionally with a last word
 
+For views that list documents (the mod runs it; so may you):
+
+  margin.py docs ROOT [--backend NAME] list [ARG...]
+  margin.py docs ROOT [--backend NAME] search QUERY [ARG...]
+                                        the documents the backend's store holds (default:
+                                        the Markdown files under ROOT); prints {"docs": [...]}
+  margin.py docs ROOT [--backend NAME] fetch REF [ARG...]
+                                        one of them as a local file; prints {"path"}
+                                        ARGs are the backend's own (a remote store's address);
+                                        a failure prints {"error"} and exits 1
+
 For the mod:
 
   margin.py image   PATH CACHE_DIR      copy an image where Herdr can show it;
@@ -461,11 +472,41 @@ def command(doc, argv, name=None):
     raise Usage(cmd)
 
 
+def docs(root, argv):
+    """margin.py docs: the backend's list, search or fetch, as JSON.
+    Returns the exit code."""
+    name = "claude"
+    if argv[:1] == ["--backend"] and len(argv) >= 2:
+        name, argv = argv[1], argv[2:]
+    verb, rest = (argv[0] if argv else ""), argv[1:]
+    takes = {"list": 0, "search": 1, "fetch": 1}
+    if verb not in takes or len(rest) < takes[verb]:
+        print(__doc__.strip(), file=sys.stderr)
+        return 2
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import backend
+    try:
+        cls = backend.find_class(name)
+        root = os.path.abspath(root)
+        if verb == "fetch":
+            out = {"path": cls.fetch(root, rest[1:], rest[0])}
+        else:
+            found = cls.docs(root, rest[takes[verb]:], rest[0] if verb == "search" else None)
+            out = {"docs": [e for e in found if isinstance(e, dict) and e.get("ref") is not None]}
+    except Exception as e:      # the store's own failure: said, never a traceback for the mod to show
+        print(json.dumps({"error": str(e) or type(e).__name__}))
+        return 1
+    print(json.dumps(out, ensure_ascii=False))
+    return 0
+
+
 def main(argv):
     if len(argv) < 2 or argv[0] in ("-h", "--help"):
         print(__doc__.strip())
         return 0
     cmd, doc, rest = argv[0], argv[1], argv[2:]
+    if cmd == "docs":
+        return docs(doc, rest)
     if cmd == "image" and len(rest) == 1:
         image(doc, rest[0])
     elif cmd == "paste" and len(rest) == 1:

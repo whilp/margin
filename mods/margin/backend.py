@@ -80,6 +80,24 @@ Calls the driver makes:
                                 margin event replayed with the same ID is not run
                                 again: its first result is sent again
 
+Documents, for views that list them (class methods: they need the backend's
+arguments, never a conversation, so `margin.py docs` runs them with no driver):
+
+  docs(root, args, query=None, limit=50) -> [entry]
+                                the documents it knows: QUERY None lists them, newest
+                                first; a string searches them, best first. An entry is
+                                {ref, title, path?, updated?, author?, snippet?}: REF is
+                                the store's id, which fetch takes; PATH the absolute
+                                path when it is a local file; UPDATED ms since the
+                                epoch; SNIPPET a line that matched. The default: the
+                                Markdown files under ROOT (Backend.docs)
+  fetch(root, args, ref) -> path
+                                the document REF as a local file, its absolute path;
+                                a remote store writes it under data/margin/docs/. The
+                                default: REF is a path under ROOT
+  Both raise LookupError when the store has no such thing, and may raise anything
+  else when the store can't be reached; `margin.py docs` says why.
+
 One Backend subclass per file: load() takes the first it finds. Class
 attributes the driver reads: app, name, program, modes, quiet_modes,
 tui_exit, commands, slash (see Backend below).
@@ -347,6 +365,47 @@ class Backend:
         """The document was renamed from OLD to NEW: nothing of ours to move."""
         pass
 
+    # Documents: local Markdown files by default. A remote store overrides both.
+    @classmethod
+    def docs(cls, root, args=(), query=None, limit=50):
+        """The Markdown files under ROOT, newest first, or those whose
+        title or text holds every word of QUERY (any case), best first:
+        a match in the title before one in the text, then newest."""
+        found = []
+        words = str(query).lower().split() if query is not None else None
+        for rel in markdown_files(root):
+            path = os.path.join(root, rel)
+            try:
+                updated = int(os.stat(path).st_mtime * 1000)
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    text = f.read(DOC_READ_MAX)
+            except OSError:
+                continue
+            entry = {"ref": rel, "title": doc_title(text, rel), "path": os.path.abspath(path), "updated": updated}
+            if words is not None:
+                title, low = entry["title"].lower(), text.lower()
+                if not all(w in low or w in title for w in words):
+                    continue
+                entry["rank"] = 0 if all(w in title for w in words) else 1
+                hit = next((ln.strip() for ln in text.splitlines() if any(w in ln.lower() for w in words) and ln.strip()), "")
+                if hit:
+                    entry["snippet"] = short(hit, 160)
+            found.append(entry)
+        found.sort(key=lambda e: (e.get("rank", 0), -e["updated"], e["ref"]))
+        for e in found:
+            e.pop("rank", None)
+        return found[:max(0, int(limit))]
+
+    @classmethod
+    def fetch(cls, root, args, ref):
+        """REF, a path under ROOT, as an absolute path. LookupError when
+        it names no file there, or a file outside ROOT."""
+        base = os.path.realpath(root)
+        path = os.path.realpath(os.path.join(base, str(ref)))
+        if os.path.commonpath([base, path]) != base or not os.path.isfile(path):
+            raise LookupError(f"no document {ref!r} in {root}")
+        return path
+
 
 class Process(Backend):
     """An agent run as a local child process speaking JSON lines on stdio."""
@@ -513,9 +572,55 @@ def proc_info(pid, what):
         return ""
 
 
-def load(name, **kw):
-    """The Backend subclass in backend_NAME.py, made with KW. LookupError
-    when there is no such backend."""
+DOC_READ_MAX = 1 << 20          # docs() reads at most this much of a file
+DOC_FILES_MAX = 5000            # and looks at most at this many files
+SKIP_DIRS = {"node_modules", "__pycache__", "venv", ".venv"}
+
+
+def markdown_files(root):
+    """The Markdown files under ROOT, as paths relative to it: what git
+    tracks and doesn't ignore when ROOT is in a repository, else a walk
+    that skips hidden files and folders. Margin's own files (.<doc>.*)
+    are hidden, so they never show."""
+    try:
+        r = subprocess.run(["git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md", "*.markdown"],
+                           capture_output=True, timeout=10)
+        if r.returncode == 0:
+            rels = [p for p in r.stdout.decode("utf-8", "replace").split("\0") if p]
+            return [p for p in rels if not any(part.startswith(".") for part in p.split("/"))][:DOC_FILES_MAX]
+    except (OSError, subprocess.SubprocessError):
+        pass
+    out = []
+    for d, dirs, files in os.walk(root):
+        dirs[:] = sorted(x for x in dirs if not x.startswith(".") and x not in SKIP_DIRS)
+        for f in sorted(files):
+            if not f.startswith(".") and f.lower().endswith((".md", ".markdown")):
+                out.append(os.path.relpath(os.path.join(d, f), root))
+                if len(out) >= DOC_FILES_MAX:
+                    return out
+    return out
+
+
+def doc_title(text, rel):
+    """A document's first heading (front matter's title: first), else its file name."""
+    lines = text.splitlines()
+    if lines and lines[0].strip() == "---":
+        for ln in lines[1:]:
+            if ln.strip() == "---":
+                break
+            m = re.match(r"title:\s*(.+)", ln)
+            if m:
+                return m[1].strip().strip("\"'") or os.path.basename(rel)
+    for ln in lines:
+        m = re.match(r"#{1,6}\s+(.+?)\s*#*\s*$", ln)
+        if m:
+            return m[1]
+    return os.path.splitext(os.path.basename(rel))[0]
+
+
+def find_class(name):
+    """The Backend subclass in backend_NAME.py. LookupError when there
+    is no such backend."""
     if not re.fullmatch(r"[a-z][a-z0-9_]*", name or ""):
         raise LookupError(f"no backend {name!r}")
     try:
@@ -526,7 +631,13 @@ def load(name, **kw):
         raise LookupError(f"no backend {name!r}") from None
     for v in vars(mod).values():
         if isinstance(v, type) and issubclass(v, Backend) and v.__module__ == mod.__name__:
-            agent = v(**kw)
-            agent.key = name
-            return agent
+            return v
     raise LookupError(f"backend_{name}.py has no Backend")
+
+
+def load(name, **kw):
+    """The Backend subclass in backend_NAME.py, made with KW. LookupError
+    when there is no such backend."""
+    agent = find_class(name)(**kw)
+    agent.key = name
+    return agent
