@@ -70,6 +70,12 @@ class Resolve(unittest.TestCase):
         self.assertIn("isn't there", self.go("https://github.com/me/notes/blob/main/gone.md")["error"])
         self.assertEqual(self.go("https://example.com/"), {"url": "https://example.com/"})     # no rule fits: as before
 
+    def test_what_a_rule_caught_is_percent_decoded(self):
+        write(os.path.join(self.root, "notes", "#team", "a plan.md"), "# Plan\n")
+        self.rule({"match": r"^/notes/(.+\.md)$", "path": "../notes/{1}", "backend": "codex"})
+        self.assertEqual(self.go("/notes/%23team/a%20plan.md"),
+                         {"path": os.path.join(self.root, "notes", "#team", "a plan.md"), "backend": "codex"})
+
     def test_a_rule_sends_a_link_to_a_backend(self):
         self.rule({"match": r"^https://docs\.example\.com/d/(?P<id>\w+)", "backend": "fake", "args": ["http://agent"]})
         got = self.go("https://docs.example.com/d/abc")

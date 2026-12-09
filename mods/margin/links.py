@@ -14,7 +14,8 @@ regular expression, searched in the link) fits wins:
   match     required. {1}, {2}... (or {name} for a named group) in `path`
             are what it caught
   path      a local file to open instead (~ and relative paths, from the
-            rules file's folder, are expanded); it must exist
+            rules file's folder, are expanded; what a group caught is
+            %-decoded, so %20 is a space); it must exist
   backend   the agent the new tab runs (backend_<name>.py); without `path`,
             that backend opens the link itself (Backend.open_link: a remote
             agent fetches the document into a working copy under
@@ -66,14 +67,15 @@ def read_rules(path):
 
 
 def fill(template, m):
-    """TEMPLATE with {1}, {name}... replaced by what match M caught."""
+    """TEMPLATE with {1}, {name}... replaced by what match M caught, with
+    %XX escapes decoded (a link's %20 or %23 names a file's space or #)."""
     def one(g):
         key = g[1]
         try:
             v = m.group(int(key) if key.isdigit() else key)
         except IndexError:
             return g[0]
-        return v if v is not None else ""
+        return urllib.parse.unquote(v) if v is not None else ""
     return re.sub(r"\{(\w+)\}", one, template)
 
 
