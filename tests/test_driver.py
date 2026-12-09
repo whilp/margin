@@ -1308,5 +1308,83 @@ class Rename(unittest.TestCase):
         self.assertNotIn("rename", self.d.state())
 
 
+
+class MainLoop(unittest.TestCase):
+    """driver.main around the Driver: the lock, a crash, Retry, the re-exec."""
+
+    def setUp(self):
+        import driver
+        self.driver = driver
+        self.dir = tempfile.mkdtemp()
+        self.doc = os.path.join(self.dir, "doc.md")
+        open(self.doc, "w").write("Text.\n")
+        self.chan = os.path.join(self.dir, "chan")
+        os.makedirs(self.chan)
+
+    def test_one_driver_per_document(self):
+        a = self.driver.take_lock(self.chan)
+        self.assertIsNotNone(a)
+        self.assertIsNone(self.driver.take_lock(self.chan))
+        a.close()
+        b = self.driver.take_lock(self.chan)
+        self.assertIsNotNone(b)
+        b.close()
+
+    def test_a_second_driver_closes(self):
+        held = self.driver.take_lock(self.chan)
+        try:
+            with unittest.mock.patch.object(self.driver.backend, "load", lambda *a, **k: FakeBackend()), \
+                    unittest.mock.patch.object(self.driver.time, "sleep", lambda s: None), \
+                    unittest.mock.patch("sys.stdout", io.StringIO()) as out:
+                self.assertEqual(self.driver.main([self.doc, "--channel", self.chan]), 1)
+            self.assertIn("already driving", out.getvalue())
+        finally:
+            held.close()
+
+    def test_a_crash_says_why_then_retry_runs_the_driver_again(self):
+        execs, seen = [], {}
+
+        def crash(d):
+            raise RuntimeError("boom")
+
+        def retry(channel):
+            with open(os.path.join(channel, "state.json")) as f:
+                seen["state"] = json.load(f)
+            seen["held"] = self.driver.take_lock(channel) is None    # still ours while it waits
+            return True
+
+        def execv(path, argv):
+            seen["free"] = self.driver.take_lock(self.chan)          # let go for the new code, in this same process
+            execs.append(argv)
+            raise SystemExit(0)
+
+        with unittest.mock.patch.object(self.driver.backend, "load", lambda *a, **k: FakeBackend()), \
+                unittest.mock.patch.object(self.driver.Driver, "run", crash), \
+                unittest.mock.patch.object(self.driver, "wait_for_retry", retry), \
+                unittest.mock.patch.object(self.driver.os, "execv", execv), \
+                unittest.mock.patch("sys.stdout", io.StringIO()), unittest.mock.patch("sys.stderr", io.StringIO()):
+            with self.assertRaises(SystemExit):
+                self.driver.main([self.doc, "--channel", self.chan])
+        self.assertIn("crashed (RuntimeError: boom)", seen["state"]["error"])
+        self.assertEqual(seen["state"]["state"], "down")
+        self.assertTrue(seen["held"])
+        self.assertIsNotNone(seen["free"])
+        seen["free"].close()
+        self.assertEqual(execs[0][-3:], [self.doc, "--channel", self.chan])
+
+    def test_retry_waits_for_the_margins_word_and_clears_the_inbox(self):
+        box = os.path.join(self.chan, "inbox")
+        os.makedirs(box)
+        open(os.path.join(box, "1-old.json"), "w").write('{"type": "interrupt"}')
+        open(os.path.join(box, "2-retry.json"), "w").write('{"type": "retry"}')
+        code = ("import sys; sys.path.insert(0, %r); import driver; sys.exit(0 if driver.wait_for_retry(%r) else 3)"
+                % (os.path.join(HERE, "..", "mods", "margin"), self.chan))
+        r = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE)
+        try:
+            self.assertEqual(r.wait(10), 0)
+        finally:
+            r.stdin.close()
+        self.assertEqual(os.listdir(box), [])
+
 if __name__ == "__main__":
     unittest.main()
