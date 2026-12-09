@@ -1,8 +1,10 @@
 // Margin's view, part: the document, its threads file and folds: loading, watching, and safe read-modify-write.
 // Its methods join the Margin class (main.js, mixin in ui.js).
-import { readTextFile, writeTextFile, watchFolder, checking } from "herdr";
+import { readTextFile, writeTextFile, watchFolder, checking, run, pickFiles } from "herdr";
 import { splitBlocks, anchor, remap, tableOf } from "./doc.js";
 import { parse } from "./protocol.js";
+import { carryBy } from "./nav.js";
+import { MOD } from "./ui.js";
 
 export class Files {
 
@@ -47,11 +49,8 @@ export class Files {
     // below wrong for a frame (cards jump), and blocks off screen keep
     // their room without being drawn; new blocks are measured.
     this.blocks.forEach((b, i) => { b.hkey = `${i === 0}|${b.text}`; });
-    const was = new Map(old.map((b, i) => [b.text, this.rh[i]]));
-    const rh = {};
-    this.blocks.forEach((b, i) => { const w = was.get(b.text); if (w) rh[i] = w; });
-    this.rh = rh;
-    this.keepHeights(old);
+    [this.rh] = carryBy(old.map((b) => b.text), this.rh, this.blocks.length, (i) => this.blocks[i].text);   // a table's row heights
+    this.keepHeights();
     // An image the document named before it existed gets another look.
     for (const [k, it] of this.images) if (it.missing) this.images.delete(k);
     this.keepCursor(old);
@@ -140,6 +139,16 @@ export class Files {
         if (!await next) await new Promise((r) => cx.timer.after(1500, r));
       }
     });
+  }
+
+  // The empty view's "Open a Markdown file…": a Margin tab on the file picked, in place of this one.
+  async openPicked(cx) {
+    const files = await pickFiles({ prompt: "Open a Markdown document" });
+    if (!files?.length) return;
+    const me = this.self();
+    run("layout.switch", { name: MOD });
+    run("tab.new", { mod: MOD, props: { file: files[0] } });
+    if (me) run("pane.close", { pane: me.pane });
   }
 
   // Read-modify-write on the threads file, retried (with a pause, while

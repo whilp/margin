@@ -6,6 +6,7 @@ import { oneLine, asTyped, quoteParts } from "./doc.js";
 import { tintsOf, ownWords, threadFooter, newestAnswered, isFolded } from "./view.js";
 import { fromAgent, authorOf, canReply, unread } from "./protocol.js";
 import { herdrZoom, LONG_ANSWER, LONG_HEIGHT } from "./ui.js";
+import { pinNumbers } from "./nav.js";
 
 export class Cards {
   composer(t) {
@@ -42,10 +43,10 @@ export class Cards {
 
   // The number on a thread's pin, matching the image's pins.
   pinBadge(c, t) {
-    if (!c.point) return null;
-    const same = this.data.comments.filter((x) => x.point && (this.showResolved || x.status !== "resolved") && x.quote === c.quote);
+    const n = c.point && this.once("pins", () => pinNumbers(this.data.comments, this.showResolved)).get(c.id);
+    if (!n) return null;
     return div().flex_none().size(16).rounded(8).flex().items_center().justify_center().text_size(12).text_color("#0a0a0a")
-      .bg(fromAgent(c.thread.at(-1)) ? t.done : t.accent).child(String(same.indexOf(c) + 1));
+      .bg(fromAgent(c.thread.at(-1)) ? t.done : t.accent).child(String(n));
   }
 
   card(c, t) {

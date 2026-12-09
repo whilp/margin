@@ -4,6 +4,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, Editor, Input } from "gpui-base";
 import { GUTTER, MEASURE, columns, tintsOf, rgb, mix } from "./view.js";
 import { previewLines, drafts } from "./protocol.js";
+import { agentStatus } from "./panes.js";
 import { MONO, ringPath } from "./ui.js";
 import { HELP } from "./keys.js";
 
@@ -38,17 +39,8 @@ export class Panels {
   // One line on the agent, from Herdr's status (the same dot the sidebar
   // shows) and what the driver says it is doing.
   agentState(t) {
-    const cl = this.agentPane(), d = this.driver(), n = this.agentName(), st = cl?.status ?? null;
-    // Just started: the driver hasn't said which pane is its own yet.
-    if (!cl) return this.startedAt && Date.now() - this.startedAt < 20000
-      ? { text: `Starting ${n}…`, color: t.dim, key: "starting" }
-      : { text: `${n} isn’t running`, color: t.dim, key: "off" };
-    if (d?.state === "tui") return { text: `${n}'s own screen is open`, color: t.accent, key: "tui" };
-    if (d?.state === "down") return { text: `${n} can’t start`, color: t.blocked, key: "down" };
-    if (this.perms().length || st === "blocked") return { text: `${n} needs you`, color: t.blocked, key: "blocked" };
-    if (d?.state === "working" || st === "working") return { text: `${n} is working`, color: t.working, key: "working" };
-    if (st === "done") return { text: `${n} is done`, color: t.idle, key: "done" };
-    return { text: `${n} is ready`, color: t.idle, key: "idle" };
+    const s = agentStatus({ pane: this.agentPane(), driver: this.driver(), asking: this.perms().length > 0, name: this.agentName(), startedAt: this.startedAt });
+    return { ...s, color: t[s.tone] };
   }
 
   // How full the agent's context is, as a small donut; hovering says how
@@ -70,7 +62,6 @@ export class Panels {
   }
 
   bar(t) {
-    const cl = this.agentPane(), me = this.self();
     const state = this.agentState(t);
     const resolved = this.data.comments.filter((c) => c.status === "resolved").length;
     // Each control's hit area is 28px tall and at least 28px wide (the "?"

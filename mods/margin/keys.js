@@ -4,6 +4,7 @@ import { readTextFile, writeTextFile, appHome, checking } from "herdr";
 import { sentences, words, imageOf, visibleWords, hintLabels, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, cells,
   rows as tableRowSpans } from "./doc.js";
 import { blockTops, landOn } from "./view.js";
+import { blockAt, threadsAt, nextThread, findText } from "./nav.js";
 import { MOD } from "./ui.js";
 
 // One key, one verb. Movement is j/k and the arrows; selection grows from a
@@ -214,15 +215,8 @@ export class Keys {
     if (i >= 0 && i !== this.cursor) this.go(i);
   }
 
-  // The block holding source offset POS (the blank line after a block counts as it), or -1.
-  // The block holding POS; the last one past the end (-1 only with no blocks).
-  // The first block whose end (+1) is past pos; blocks are in order, so halve.
-  blockAt(pos) {
-    const bs = this.blocks;
-    let lo = 0, hi = bs.length;
-    while (lo < hi) { const m = (lo + hi) >> 1; if (pos < bs[m].end + 1) hi = m; else lo = m + 1; }
-    return lo < bs.length ? lo : bs.length - 1;
-  }
+  // The block holding source offset POS (nav.js).
+  blockAt(pos) { return blockAt(this.blocks, pos); }
 
   // The cursor's whole block, from its first sentence to its last.
   selectBlock() { const b = this.blocks[this.cursor], s = sentences(b); this.setSel(s[0]?.start ?? b.start, s.at(-1)?.end ?? b.end); }
@@ -323,6 +317,45 @@ export class Keys {
     const all = this.allWords();
     if (dir > 0) { const w = all.find((x) => x.end > this.sel.end); if (w) this.setSel(this.sel.start, w.end); }
     else { const w = [...all].reverse().find((x) => x.end < this.sel.end && x.end > this.sel.start); if (w) this.setSel(this.sel.start, w.end); }
+  }
+
+  // The threads beside block I, shown ones only (nav.js).
+  threadsAt(i) { return threadsAt(this.data.comments, this.blocks[i], this.showResolved); }
+
+  // ] and [: the next thread, opened and brought on screen.
+  thread(dir) {
+    const next = nextThread(this.data.comments, this.blocks[this.cursor].start, this.open, dir, this.showResolved);
+    if (!next) return;
+    this.open = next.id; this.hover = next.id;
+    const i = this.blockAt(next.start);
+    this.reveal(i);
+    this.go(i);
+  }
+
+  // The thread keys act on: the open one, else the first beside the
+  // keyboard's block. Once a frame: every card asks.
+  current() { return this.once("current", () => this.data.comments.find((c) => c.id === this.open) ?? this.threadsAt(this.cursor)[0] ?? null); }
+
+  startFind() {
+    this.finding = true; this.findAnchor = this.blocks[this.cursor]?.start ?? 0;
+    // The last query comes back selected: Enter finds it again, typing replaces it.
+    this.find.set_value(this.findQ); this.find.set_selected_range({ start: 0, end: this.findQ.length }); this.find.focus();
+  }
+
+  findFrom(from, dir, cx) {
+    const q = this.findQ;
+    if (q) {
+      const at = findText(this.src ?? "", q, from, dir);
+      this.findMiss = at < 0;
+      if (at >= 0) this.setSel(at, at + q.length);
+    }
+    cx?.notify();
+  }
+
+  endFind(keep, cx) {
+    this.finding = false; this.find.blur(); this.handle.focus();
+    if (!keep) this.sel = null;
+    cx.notify();
   }
 
   growStart(dir) {

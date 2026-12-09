@@ -4,6 +4,8 @@ import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineO
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, segToSrc, plainCell, tintRanges, snapWords, hintOverlay, ownWords,
   threadFooter, newestAnswered, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
+import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers } from "../mods/margin/nav.js";
+import { findSelf, findAgentPane, agentStatus, liveFiles } from "../mods/margin/panes.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -406,6 +408,49 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("questions: Done closes the last", openQuestion(qs, got, done), null);
   eq("number keys: options, then your own words, then Done", [numberKey(qs[0], 2), numberKey(qs[0], 3), numberKey(qs[0], 4), numberKey(qs[1], 3), numberKey(qs[1], 0)],
     [{ pick: "B" }, { type: true }, null, { done: true }, null]);
+}
+
+// getting around (nav.js)
+{
+  const bs = [{ start: 0, end: 5, text: "a" }, { start: 7, end: 12, text: "b" }, { start: 14, end: 20, text: "c" }];
+  eq("blockAt: inside, its end, the gap after, past the end, none", [blockAt(bs, 3), blockAt(bs, 5), blockAt(bs, 12), blockAt(bs, 13), blockAt(bs, 99), blockAt([], 3)], [0, 0, 1, 2, 2, -1]);
+  const t = (xs) => xs.map((text) => ({ text }));
+  eq("keepCursor: a block added above keeps the paragraph", keepCursor(t(["a", "b", "c"]), t(["new", "a", "b", "c"]), 1), 2);
+  eq("keepCursor: the same text twice, the nearer one", keepCursor(t(["x", "a", "y", "a"]), t(["x", "a", "y", "a"]), 3), 3);
+  eq("keepCursor: its block gone, where it would have moved, in range", [keepCursor(t(["a", "b", "c"]), t(["a", "c"]), 1), keepCursor(t(["a", "b", "c"]), t(["x", "a", "y", "c"]), 1), keepCursor(t(["a", "b"]), t(["a"]), 5)], [0, 2, 0]);
+  eq("carryBy: heights follow their keys; unmeasured stay so", carryBy(["a", undefined, "c"], [10, 20, 30], 3, (i) => ["c", "b", "a"][i]), [[30, undefined, 10], ["c", undefined, "a"]]);
+  const cs = [
+    { id: "c1", start: 0, end: 3, status: "answered" }, { id: "c2", start: 8, end: 10, status: "resolved" },
+    { id: "c3", start: 15, end: 16, status: "sent" }, { id: "c4", start: 7, end: 7, status: "answered", detached: true },
+  ];
+  eq("threadsAt: touching the block; resolved only when shown; detached where it started", [threadsAt(cs, bs[1]).map((c) => c.id), threadsAt(cs, bs[1], true).map((c) => c.id)], [["c4"], ["c2", "c4"]]);
+  eq("nextThread: from the open one, round the end", [nextThread(cs, 0, "c3", 1).id, nextThread(cs, 0, "c1", -1).id], ["c1", "c3"]);
+  eq("nextThread: none open, from the keyboard's block", [nextThread(cs, 7, null, 1).id, nextThread(cs, 7, null, -1).id, nextThread([], 0, null, 1)], ["c4", "c1", null]);
+  eq("findText: forward, back, round, any case, missing", [findText("Ab ab AB", "ab", 1, 1), findText("Ab ab AB", "ab", 2, -1), findText("Ab ab AB", "ab", 7, 1), findText("x", "y", 0, 1), findText("x", "", 0, 1)], [3, 0, 0, -1, -1]);
+  const pts = [{ id: "p1", quote: "![](a)", point: {} }, { id: "p2", quote: "![](b)", point: {} }, { id: "p3", quote: "![](a)", point: {}, status: "resolved" }, { id: "p4", quote: "![](a)", point: {} }, { id: "n", quote: "x" }];
+  eq("pinNumbers: by image, in order, resolved only when shown", [[...pinNumbers(pts)], [...pinNumbers(pts, true)]], [[["p1", 1], ["p2", 1], ["p4", 2]], [["p1", 1], ["p2", 1], ["p3", 2], ["p4", 3]]]);
+}
+
+// Herdr's panes (panes.js)
+{
+  const ps = [
+    { pane: "p1", tab: "t1", mod: "margin", name: "/a.md" }, { pane: "p2", tab: "t1", terminal: "T2", status: "working" },
+    { pane: "p3", tab: "t2", mod: "margin", name: "" }, { pane: "p4", tab: "t2", terminal: "T4" }, { pane: "p5", tab: "t1", terminal: "T5" },
+  ];
+  const self = (o) => { const g = findSelf(ps, { mod: "margin", ...o }); return g && [g.hit.pane, g.rename]; };
+  eq("findSelf: known, by name, the focused unnamed one, never another document's", [self({ pane: "p3", file: "/b.md" }), self({ file: "/a.md" }), self({ file: "/b.md", focused: "p3" }), self({ file: "/b.md", focused: "p1" })],
+    [["p3", false], ["p1", false], ["p3", true], null]);
+  eq("findAgentPane: by terminal id, else its own pane, only in its tab", [findAgentPane(ps, ps[0], "T5", "p2")?.pane, findAgentPane(ps, ps[0], null, "p2")?.pane, findAgentPane(ps, ps[0], "T4", null), findAgentPane(ps, null, "T5")],
+    ["p5", "p2", null, null]);
+  const st = (o) => agentStatus({ name: "Claude", now: 1000, ...o }).key;
+  eq("agentStatus: starting, off, own screen, down, needs you, working, done, ready",
+    [st({ startedAt: 500 }), st({ startedAt: -30000 }), st({ pane: {}, driver: { state: "tui" } }), st({ pane: {}, driver: { state: "down" } }), st({ pane: {}, asking: true }),
+      st({ pane: { status: "working" } }), st({ pane: { status: "done" } }), st({ pane: {} })],
+    ["starting", "off", "tui", "down", "blocked", "working", "done", "idle"]);
+  const me = { pane: "p1", tab: "t1" };
+  eq("liveFiles: adds this pane, drops gone ones, null when the same",
+    [liveFiles({ p9: { file: "/x", tab: "t" } }, new Set(["p1"]), me, "/a.md"), liveFiles({ p1: { file: "/a.md", tab: "t1" } }, new Set(["p1"]), me, "/a.md")],
+    [{ p1: { file: "/a.md", tab: "t1" } }, null]);
 }
 
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;

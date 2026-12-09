@@ -4,13 +4,14 @@ import { props, panes, spaces, focused, run, exec, writeTextFile, shared, setSha
 import { imageOf, lineOf } from "./doc.js";
 import { openQuestion, pick, pickTyped, numberKey } from "./view.js";
 import { askOf, unread, markSeen } from "./protocol.js";
+import { findSelf, findAgentPane, liveFiles } from "./panes.js";
 import { MOD } from "./ui.js";
 
 export class Agent {
 
-  // Herdr's panes and what follows from them, asked once a frame: every
-  // card's footer asks self(), agentPane() and driver(). Outside render
-  // (handlers, timers) each call asks Herdr afresh.
+  // Herdr's panes and what follows from them, asked once a frame (and once
+  // a tick): every card's footer asks self(), agentPane() and driver().
+  // Elsewhere (handlers, other timers) each call asks Herdr afresh.
   once(key, f) {
     const m = this._frame;
     if (!m) return f();
@@ -18,36 +19,19 @@ export class Agent {
   }
   panes() { return this.once("panes", panes); }
 
-  self() { return this.once("self", () => this.findSelf()); }
-  findSelf() {
-    const ps = this.panes();
-    const mine = ps.filter((p) => p.mod === MOD);
-    const known = mine.find((p) => p.pane === this.pane);
-    if (known) return known;
-    // Mods aren't told their pane, so each Margin names its pane after its
-    // document and finds it by that name again after a reload. It never
-    // claims a pane named for another document.
-    const named = mine.find((p) => p.name === this.file);
-    const f = focused();
-    const hit = named ?? mine.find((p) => !p.name && p.pane === f?.pane) ?? (mine.length === 1 && !mine[0].name ? mine[0] : null);
-    if (!hit) return null;
-    this.pane = hit.pane;
-    if (hit.name !== this.file) run("pane.rename", { pane: hit.pane, name: this.file });
-    return hit;
+  // This view's pane (panes.js findSelf), named after its document.
+  self() {
+    return this.once("self", () => {
+      const got = findSelf(this.panes(), { mod: MOD, pane: this.pane, file: this.file, focused: focused()?.pane });
+      if (!got) return null;
+      this.pane = got.hit.pane;
+      if (got.rename) run("pane.rename", { pane: got.hit.pane, name: this.file });
+      return got.hit;
+    });
   }
 
-  // The terminal pane below: the driver's own, found by the terminal id it
-  // writes to state.json (Herdr's HC_TERMINAL_ID), or, until it has, the
-  // pane that appeared when this view started it. Never any other agent's
-  // pane, not even another Claude in the same tab.
-  agentPane() { return this.once("agentPane", () => this.findAgentPane()); }
-  findAgentPane() {
-    const me = this.self();
-    if (!me) return null;
-    const ps = this.panes().filter((p) => p.tab === me.tab && p.terminal);
-    const term = this.drv?.terminal;
-    return (term && ps.find((p) => p.terminal === term)) || (this.ownPane && ps.find((p) => p.pane === this.ownPane)) || null;
-  }
+  // The terminal pane below: the driver's own (panes.js findAgentPane).
+  agentPane() { return this.once("agentPane", () => findAgentPane(this.panes(), this.self(), this.drv?.terminal, this.ownPane)); }
 
   // What the driver says it is doing (state.json), while its pane is there.
   driver() { return this.agentPane() && this.drv?.pid ? this.drv : null; }
@@ -204,23 +188,27 @@ export class Agent {
   // {file, tab}}), so another mod (a picker) can go to a document already
   // open instead of opening it twice. Panes that are gone drop out.
   publish(me) {
-    const was = shared("margin.files") ?? {}, live = new Set(panes().map((p) => p.pane));
-    const next = { ...Object.fromEntries(Object.entries(was).filter(([p]) => live.has(p))), [me.pane]: { file: this.file, tab: me.tab } };
-    const same = (a, b) => JSON.stringify(Object.entries(a).sort()) === JSON.stringify(Object.entries(b).sort());
-    if (!same(next, was)) setShared("margin.files", next);
+    const next = liveFiles(shared("margin.files"), new Set(this.panes().map((p) => p.pane)), me, this.file);
+    if (next) setShared("margin.files", next);
   }
 
   // Runs every 600 ms: pairs the pane and keeps the terminal tucked away at
   // first. Sending is the driver's job: it reads the queue from the threads file.
+  // Herdr's panes are asked once a tick, as once a frame.
   tick(cx) {
     if (this.reopening) return;
+    this._frame = {};
+    try { this.tock(cx); } finally { this._frame = null; }
+  }
+
+  tock(cx) {
     if (this.imagesChanged) { this.imagesChanged = false; cx.notify(); }
     const me = this.self();
     if (!me) return;
     this.nameTab(me);
     this.publish(me);
     if (this.before && !this.ownPane) {
-      const fresh = panes().find((p) => p.tab === me.tab && p.terminal && !this.before.has(p.pane));
+      const fresh = this.panes().find((p) => p.tab === me.tab && p.terminal && !this.before.has(p.pane));
       if (fresh) { this.ownPane = fresh.pane; this.before = null; }
       else if (Date.now() - this.startedAt > 10000) this.before = null;
     }
@@ -228,7 +216,7 @@ export class Agent {
     // Whenever the pane has the keyboard and no field of ours wants it, the
     // document takes it (zooming or a reload can drop it on the floor).
     if (me.focused && !this.editing && !this.fieldOpen() && !this.handle.is_focused()) this.handle.focus();
-    const others = panes().filter((p) => p.tab === me.tab && p.pane !== me.pane);
+    const others = this.panes().filter((p) => p.tab === me.tab && p.pane !== me.pane);
     if (!cl && !others.length && !this.autostarted) { this.autostarted = true; this.startAgent(cx); }
     if (cl && this.tuckCheck) {
       this.tuckCheck = false;
@@ -252,9 +240,12 @@ export class Agent {
   // resumes the conversation) and lays out as a new tab does. Edits are
   // saved first. The old driver is stopped and waited for before the swap,
   // so the new one can take the document's lock.
-  reopen(cx) {
+  // MOVED: the document moved (follow), so the view must go, open box or not.
+  reopen(cx, moved = false) {
     const me = this.file && this.self();
     if (!me || this.reopening) return;
+    // Words in an open comment or reply box would be lost with the view: say so instead.
+    if (this.boxHolds() && !moved) { this.banner = "Send or cancel the comment you’re writing, then reopen."; return; }
     if (this.editing && this.dirty) {
       if (this.conflict) { this.banner = "Keep or discard your edits, then reopen."; return; }
       this.save(cx, () => { if (!this.dirty) this.reopen(cx); });
@@ -292,13 +283,19 @@ export class Agent {
       this.oldName = this.name.replace(/\.(md|markdown)$/i, "");   // a tab called after the document takes the new name
       this.file = moved; this.moving = false;
       if (this.editing) { this.editor?.release(); this.editor = null; this.editing = false; }
-      this.reopen(cx);
+      this.reopen(cx, true);
       return;
     }
     if (!want) { this.moving = false; this.renameSent = null; return; }
-    if (this.renameSent === want || this.editing || this.saving) return;
+    if (this.renameSent === want || this.editing || this.saving || this.boxHolds()) return;
     this.moving = true; this.renameSent = want;
     this.tell({ type: "rename_ready", name: want });
+  }
+
+  // An open comment or reply box holds words or pictures the person hasn't sent.
+  boxHolds() {
+    return Boolean((this.composing && (this.draft.value().trim() || this.attach.draft.length))
+      || (this.replyTo && (this.reply.value().trim() || this.attach.reply.length)));
   }
 
   // The tab goes by the document's name, not the agent's (Herdr names an

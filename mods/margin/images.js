@@ -2,10 +2,11 @@
 // Its methods join the Margin class (main.js, mixin in ui.js).
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Textarea } from "gpui-base";
-import { run, exec, appHome, pickFiles } from "herdr";
+import { exec, appHome } from "herdr";
 import { imageOf, ownParagraph, imagePathSpans, cutRanges } from "./doc.js";
 import { GUTTER, MEASURE, columns, tintsOf } from "./view.js";
 import { fromAgent } from "./protocol.js";
+import { pinNumbers } from "./nav.js";
 import { MOD, SH_FILE, herdrZoom } from "./ui.js";
 
 export class Images {
@@ -223,7 +224,8 @@ export class Images {
     const it = this.imageFor(img.src);
     const W = this.docW ? columns(this.docW).text : MEASURE;
     const w = it.w ? Math.min(W, it.w) : W, h = it.w ? Math.round(w * it.h / it.w) : 120;
-    const live = this.data.comments.filter((c) => c.point && (this.showResolved || c.status !== "resolved") && c.start >= b.start && c.start <= b.end);
+    const nums = pinNumbers(this.data.comments, this.showResolved);
+    const live = this.data.comments.filter((c) => nums.has(c.id) && c.start >= b.start && c.start <= b.end);
     const pin = (key, p, n, hot, color) => div().absolute().left(p.x * w - 11).top(p.y * h - 11).size(22).rounded(11)
       .flex().items_center().justify_center().text_size(12).text_color("#0a0a0a").bg(color).border_2().border_color(hot ? "#fafafa" : "#0a0a0a")
       .id(`pin-${key}`).cursor_pointer().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); if (key !== "new") { this.open = key; this.hover = key; cx.notify(); } })
@@ -240,7 +242,7 @@ export class Images {
     return v_flex().id(`bw-${i}`).w_full().py(8).gap(6)
       .on_size_change((size, cx) => this.measure(this.bh, i, size.height / herdrZoom(), cx))
       .child(box.child(body)
-        .children(live.map((c, n) => pin(c.id, c.point, String(n + 1), c.id === this.hover || c.id === this.open, fromAgent(c.thread.at(-1)) ? t.done : t.accent)))
+        .children(live.map((c) => pin(c.id, c.point, String(nums.get(c.id)), c.id === this.hover || c.id === this.open, fromAgent(c.thread.at(-1)) ? t.done : t.accent)))
         .when(Boolean(this.sel?.point && this.sel.start >= b.start && this.sel.start <= b.end), (el) => el.child(pin("new", this.sel.point, "+", true, t.working))))
       .when(Boolean(img.alt), (el) => el.child(div().text_size(14).text_color(t.dim).child(img.alt)));
   }
@@ -251,57 +253,5 @@ export class Images {
     if (!this.sel) this.selectBlock();
     this.composing = true; this.replyTo = null;
     this.draft.focus();
-  }
-
-  threadsAt(i) {
-    const b = this.blocks[i];
-    return this.data.comments.filter((c) => (this.showResolved || c.status !== "resolved") && c.start < b.end + 1 && (c.end > b.start || (c.detached && c.start >= b.start)));
-  }
-
-  thread(dir) {
-    const live = this.data.comments.filter((c) => this.showResolved || c.status !== "resolved").sort((p, q) => p.start - q.start);
-    if (!live.length) return;
-    const here = this.blocks[this.cursor].start, cur = live.findIndex((c) => c.id === this.open);
-    let next;
-    if (cur >= 0) next = live[(cur + dir + live.length) % live.length];
-    else next = dir > 0 ? (live.find((c) => c.start >= here) ?? live[0]) : ([...live].reverse().find((c) => c.start < here) ?? live.at(-1));
-    this.open = next.id; this.hover = next.id;
-    const i = this.blockAt(next.start);
-    this.reveal(i);
-    this.go(i);
-  }
-
-  current() { return this.data.comments.find((c) => c.id === this.open) ?? this.threadsAt(this.cursor)[0] ?? null; }
-
-  startFind() {
-    this.finding = true; this.findAnchor = this.blocks[this.cursor]?.start ?? 0;
-    // The last query comes back selected: Enter finds it again, typing replaces it.
-    this.find.set_value(this.findQ); this.find.set_selected_range({ start: 0, end: this.findQ.length }); this.find.focus();
-  }
-
-  findFrom(from, dir, cx) {
-    const q = this.findQ, src = this.src ?? "";
-    if (!q) { cx?.notify(); return; }
-    const lower = src.toLowerCase(), needle = q.toLowerCase();
-    let at = dir > 0 ? lower.indexOf(needle, from) : lower.lastIndexOf(needle, Math.max(0, from));
-    if (at < 0) at = dir > 0 ? lower.indexOf(needle) : lower.lastIndexOf(needle);
-    this.findMiss = at < 0;
-    if (at >= 0) this.setSel(at, at + q.length);
-    cx?.notify();
-  }
-
-  endFind(keep, cx) {
-    this.finding = false; this.find.blur(); this.handle.focus();
-    if (!keep) { this.sel = null; }
-    cx.notify();
-  }
-
-  async openPicked(cx) {
-    const files = await pickFiles({ prompt: "Open a Markdown document" });
-    if (!files?.length) return;
-    const me = this.self();
-    run("layout.switch", { name: MOD });
-    run("tab.new", { mod: MOD, props: { file: files[0] } });
-    if (me) run("pane.close", { pane: me.pane });
   }
 }

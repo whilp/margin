@@ -213,6 +213,37 @@ A last line here.
   state.panes = []; state.spaces = [];
 }
 
+// reopen keeps words being written; a tick asks Herdr for panes once
+{
+  const c1 = comment("c1", DOC, "warm", "draft", { thread: [{ who: "you", text: "first", at: 1 }] });
+  const { v, cx, file } = await mount(DOC, { version: 1, comments: [c1] });
+  state.panes = [{ pane: "p1", tab: "t1", mod: "margin", name: file }];
+  state.spaces = [{ id: "s1", tabs: [{ id: "t1", index: 0, named: false, name: "doc" }] }];
+  sent.length = 0;
+  key(v, cx, "j"); key(v, cx, "c");
+  v.draft.set_value("half a thought");
+  v.reopen(cx);
+  await settle();
+  eq("reopen with a comment being written: refused, said why", [sent.some(([name]) => name === "tab.new"), /Send or cancel/.test(v.banner ?? "")], [false, true]);
+  key(v, cx, "escape");
+  v.startEdit("c1");
+  eq("editing a draft's message", v.editMsg, { id: "c1", i: 0 });
+  key(v, cx, "escape");
+  eq("esc forgets which message the box edited", v.editMsg, null);
+  let asked = 0;
+  const real = state.panes;
+  Object.defineProperty(state, "panes", { configurable: true, get() { asked++; return real; } });
+  v.drv = null; v.autostarted = true;
+  throwsNot("a tick runs", () => v.tick(cx));
+  eq("and asks Herdr for its panes once", asked, 1);
+  delete state.panes; state.panes = real;
+  v.banner = null;
+  v.reopen(cx);
+  await settle();
+  eq("with the box empty, reopen goes ahead", sent.some(([name]) => name === "tab.new"), true);
+  state.panes = []; state.spaces = [];
+}
+
 // quote-reply: the click on "Reply to selection" clears the selection
 // first (mouse down), and the quote must still reach the reply box; no
 // timer: it goes on a click elsewhere

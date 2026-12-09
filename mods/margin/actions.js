@@ -177,7 +177,7 @@ export class Actions {
     if (this.finding) { this.endFind(false, cx); return true; }
     if (this.help) { this.help = false; cx.notify(); return true; }
     if (this.otherFor) { this.otherFor = null; this.other.set_value(""); this.handle.focus(); cx.notify(); return true; }
-    if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.draft.set_value(""); this.reply.set_value(""); this.attach = { draft: [], reply: [] }; this.handle.focus(); cx.notify(); return true; }
+    if (this.sel || this.replyTo) { this.sel = null; this.composing = false; this.replyTo = null; this.editMsg = null; this.draft.set_value(""); this.reply.set_value(""); this.attach = { draft: [], reply: [] }; this.handle.focus(); cx.notify(); return true; }
     return false;
   }
 

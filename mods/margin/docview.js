@@ -6,6 +6,7 @@ import { imageOf, nearest, headingLevel, cellPrefix } from "./doc.js";
 import { MEASURE, TOP, LEADING, BLOCK_PAD, blockPadTop, columns, bgOf, tintsOf, focusIndex, stackCards, blockTops, rowTop, TABLE_TEXT, TABLE_ROW,
   TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, segToSrc, tintRanges, hintOverlay } from "./view.js";
 import { SANS, fillPath, herdrZoom } from "./ui.js";
+import { carryBy, keepCursor } from "./nav.js";
 
 // The sizes TextView.markdown draws headings at, by level (2, 1.5, 1.25,
 // 1.125, 1 and 0.875 rem; measured from their cap heights in Herdr 0.1.23).
@@ -309,23 +310,10 @@ export class DocView {
 
   // After an edit the blocks shift: carry each height over by its text,
   // so the blocks off screen keep their room without being drawn again.
-  keepHeights(old) {
-    const by = new Map();
-    old.forEach((b, i) => { if (this.bhKey[i] !== undefined) by.set(this.bhKey[i], this.bh[i]); });
-    this.bh = []; this.bhKey = [];
-    this.blocks.forEach((_b, i) => { const k = this.blockKey(i); if (by.has(k)) { this.bh[i] = by.get(k); this.bhKey[i] = k; } });
-  }
+  keepHeights() { [this.bh, this.bhKey] = carryBy(this.bhKey, this.bh, this.blocks.length, (i) => this.blockKey(i)); }
 
-  // The keyboard stays on its paragraph when blocks come or go above it:
-  // the same text nearest where it would have moved to, else the same index.
-  keepCursor(old) {
-    const was = old[this.cursor];
-    if (!was) { this.cursor = Math.min(this.cursor, Math.max(0, this.blocks.length - 1)); return; }
-    const aim = this.cursor + this.blocks.length - old.length;
-    let best = -1;
-    this.blocks.forEach((b, i) => { if (b.text === was.text && (best < 0 || Math.abs(i - aim) < Math.abs(best - aim))) best = i; });
-    this.cursor = best >= 0 ? best : Math.max(0, Math.min(this.blocks.length - 1, aim));
-  }
+  // The keyboard stays on its paragraph when blocks come or go above it (nav.js).
+  keepCursor(old) { this.cursor = keepCursor(old, this.blocks, this.cursor); }
 
   // The part of the doc to draw: a screen above and below the view, plus
   // the keyboard's block and the selection, wherever they are.

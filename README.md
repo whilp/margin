@@ -26,7 +26,7 @@ Claude is the default agent. The tab's `backend` prop picks another:
 ```
 
 It installs everything under the name `margin`, beside any other
-Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js` and its parts, `doc.js`, `view.js`, `protocol.js`,
+Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js` and its parts, `doc.js`, `view.js`, `nav.js`, `panes.js`, `protocol.js`,
 `driver.py`, `threads.py`, `pane.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
 `margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
 `layouts/margin.json` and `margin.svg`, `themes/pierre-dark-colorblind.json`
@@ -255,7 +255,13 @@ in one file; `tests/test_remote.py` runs it against a fake agent.
 - `mods/margin/view.js`: what the view works out before it draws, pure:
   the page's columns and colours, where gutter cards go, table layout,
   tint ranges, jump-label overlays, a thread's footer and folding, and
-  answering a question. Tested in `tests/doc.test.js` with the other two.
+  answering a question.
+- `mods/margin/nav.js`: getting around, pure: the block at an offset,
+  where the keyboard goes when blocks change, the threads beside a block,
+  the next thread, find, and image pin numbers.
+- `mods/margin/panes.js`: Herdr's panes, pure: which pane is this view's,
+  which terminal is its driver's, the title bar's agent status, and the
+  shared list of open documents. All five are tested in `tests/doc.test.js`.
 - `mods/margin/main.js`: the view's class, its init and frame. The rest
   of the class is in parts by concern, joined by `mixin` (`ui.js`):
   `files.js` (the document, threads file, folds), `agent.js` (the agent's
