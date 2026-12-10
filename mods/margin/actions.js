@@ -110,9 +110,10 @@ export class Actions {
     cx.spawn(async (cx) => { await this.mutate((d) => resend(d, id), cx); cx.notify(); });
   }
 
+  // On a draft the box adds to it (submitReply), as r does in the README.
   startReply(id) {
     const c = this.data.comments.find((x) => x.id === id);
-    if (!canReply(c)) return;
+    if (!canReply(c) && c?.status !== "draft") return;
     // Words selected in this thread open the reply quoted, the caret after the quote.
     const quote = this.quoteSel?.id === id ? quoteOf(this.quoteSel.text) : "";
     this.quoteSel = null;

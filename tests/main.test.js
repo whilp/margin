@@ -479,5 +479,20 @@ A last line here.
   eq("after the editor, no box is open and j moves", [v.composing, v.fieldOpen(), v.boxHolds(), v.cursor], [false, false, false, 2]);
 }
 
+// r on a draft opens its reply box, to add to it
+{
+  const c1 = comment("c1", DOC, "warm", "draft", { thread: [{ who: "you", text: "first", at: 1 }] });
+  const { v, cx, side } = await mount(DOC, { version: 1, comments: [c1] });
+  layout(v, cx);
+  v.open = "c1";
+  key(v, cx, "r");
+  eq("r on a draft opens the box adding to it", [v.replyTo, v.editMsg], ["c1", null]);
+  v.reply.set_value("second");
+  v.submitReply(cx);
+  await settle();
+  const c = threadsIn(side).comments[0];
+  eq("what it adds stays a draft", [c.status, c.thread.map((m) => m.text)], ["draft", ["first", "second"]]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);
