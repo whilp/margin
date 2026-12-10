@@ -326,8 +326,9 @@ export class Keys {
   }
 
   // Every word and sentence, worked out once per version of the text (blocks are new on each change).
+  // Words are the ones drawn: w never stops inside a time's tag or a link's target.
   allSentences() { return this.blocks.flatMap((b) => (b.sentences ??= sentences(b))); }
-  allWords() { return this.blocks.flatMap((b) => (b.words ??= words(b))); }
+  allWords() { return this.blocks.flatMap((b) => (b.words ??= visibleWords(b))); }
 
   // h and l: the point on the first word of the next (DIR 1) or previous sentence.
   sentence(dir) {

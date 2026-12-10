@@ -677,6 +677,17 @@ A last line here.
   eq("v takes the sentence the point is in", sel("v"), "The cat sat on the mat.");
 }
 
+// w, b and the growing keys step over what isn't drawn: a time's tag, a link's target
+{
+  const { v, cx } = await mount('Seen <time datetime="2026-12-09T15:00:00Z">Dec 9</time> was [warm](http://x.io) today.\n');
+  layout(v, cx);
+  const sel = (k) => { key(v, cx, k); return selText(v); };
+  eq("w steps from the word before a time to the word after it", [sel("w"), sel("w")], ["Seen", "was"]);
+  eq("and over a link's target", [sel("w"), sel("w")], ["warm", "today"]);
+  eq("b steps back over the time", [sel("b"), sel("b"), sel("b")], ["warm", "was", "Seen"]);
+  eq("shift-l grows over the time whole to the next word", sel("shift-l"), 'Seen <time datetime="2026-12-09T15:00:00Z">Dec 9</time> was');
+}
+
 // a wider selection opens the comment with its quote; a point opens it empty
 {
   const { v, cx, side } = await mount(DOC);
