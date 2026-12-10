@@ -151,6 +151,14 @@ class Decoder(unittest.TestCase):
         self.assertEqual(k.feed("D"), [("key", "alt-left")])
         self.assertEqual(screen.keys("\x1b\x1b"), [("key", "escape"), ("key", "escape")])
 
+    def test_a_lone_esc_o_or_esc_bracket_is_alt(self):
+        self.assertEqual(screen.keys("\x1bO"), [("key", "alt-O")])          # alt-shift-o
+        self.assertEqual(screen.keys("\x1b["), [("key", "alt-[")])
+        k = Keys()
+        self.assertEqual(k.feed("\x1bO"), [])                               # an SS3 key may follow
+        k.since -= 5
+        self.assertEqual(k.flush(), [("key", "alt-O")])
+
     def test_esc_esc_split_from_its_arrow_is_still_alt(self):
         k = Keys()
         self.assertEqual(k.feed("\x1b\x1b"), [])                         # an arrow may follow

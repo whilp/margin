@@ -693,7 +693,8 @@ class Keys:
                 if not final:
                     break                                     # an incomplete sequence: wait for the rest
                 cut = CSI_PART.match(s).end() if s[1:2] == "[" else min(len(s), 3 if s[1:2] == "O" else 1)
-                out.append(("key", "escape" if s[:cut] == ESC else KEYS.get(s[:cut], "unknown")))   # a cut-off sequence
+                piece = s[:cut]                               # a cut-off sequence, or esc and one more key: alt
+                out.append(("key", "escape" if piece == ESC else KEYS.get(piece) or ("alt-" + piece[1] if len(piece) == 2 else "unknown")))
                 s = s[cut:]
                 continue
             ch = s[0]
