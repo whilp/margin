@@ -438,6 +438,12 @@ class ClaudePartial(unittest.TestCase):
         self.assertIn("The person wants me to think.", bare(chat.blocks[0].lines(59, chat)[1]))
         self.assertEqual(bare(chat.blocks[2].lines(59, chat)[0]), "● Write(/tmp/mt/a.txt)")
 
+    def test_live_thinking_keeps_its_newest_words_in_wide_text(self):
+        t = screen.Thinking("考えている " * 20 + "最後の言葉")
+        row = bare(t.render(40, Chat(io.StringIO()))[0])
+        self.assertTrue(row.endswith("最後の言葉"), row)
+        self.assertLessEqual(cells(row), 40)
+
     def test_history_from_session_record(self):
         ev = Claude("/work", "p").replay(os.path.join(HERE, "fixtures", "claude-session.jsonl"))
         kinds = [e["kind"] for e in ev]

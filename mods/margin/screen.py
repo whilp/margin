@@ -78,6 +78,17 @@ def split_cells(s, n):
     return s, ""
 
 
+def last_cells(s, n):
+    """The end of S at most N cells wide (at least one character)."""
+    w, i = 0, len(s)
+    while i > 0:
+        cw = chw(s[i - 1], s[i - 2] if i > 1 else "")
+        if w + cw > n and i < len(s):
+            break
+        w, i = w + cw, i - 1
+    return s[i:]
+
+
 TOK = re.compile(ANSI.pattern + r"|[ \t]+|[^ \t\x1b]+|\x1b")     # an escape, a run of spaces, a word
 
 
@@ -868,7 +879,7 @@ class Thinking(Block):
             head = f"{ACCENT if self.anim(chat) else GREY}✻{RESET} {GREY}{ITALIC}Thinking…{RESET}"
             if words:
                 room = width - cells(head) - 1
-                tail = words if cells(words) <= room else "…" + words[-max(1, room - 1):]
+                tail = words if cells(words) <= room else "…" + last_cells(words, max(1, room - 1))
                 head += f" {GREY}{DIM}{tail}{RESET}"
             return [clip(head, width)]
         took = f" for {int(self.took)}s" if self.took and self.took >= 1 else ""
