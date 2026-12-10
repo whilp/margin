@@ -355,8 +355,6 @@ in one file; `tests/test_remote.py` runs it against a fake agent.
   of the Margin tab you are in.
 - `examples/backend_http.py`: an example remote backend (an agent
   behind HTTP), not installed.
-- `tests/mock_api.py`: a scripted stand-in for the Anthropic API, for
-  trying Margin (and taking screenshots) without a key.
 - `tests/run.sh`: python tests (the driver, both backends, the remote
   example, the screen,
   margin.py, the file contract) and the JS modules in Node (headless Chrome
