@@ -688,6 +688,15 @@ A last line here.
   eq("shift-l grows over the time whole to the next word", sel("shift-l"), 'Seen <time datetime="2026-12-09T15:00:00Z">Dec 9</time> was');
 }
 
+// a quote across a time names it by its own words, not its tag
+{
+  const { v, cx } = await mount('Seen <time datetime="2026-12-09T15:00:00Z">Dec 9</time> was warm.\n');
+  layout(v, cx);
+  key(v, cx, "v");
+  key(v, cx, "c");
+  eq("the comment box quotes the time as written", v.draft.value(), "> Seen Dec 9 was warm.\n\n");
+}
+
 // a wider selection opens the comment with its quote; a point opens it empty
 {
   const { v, cx, side } = await mount(DOC);

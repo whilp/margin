@@ -3,7 +3,7 @@
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, shiftPoint, contextAt, markEnd, askContext, sentenceAround, plainMd, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, plainCell, shownText, tintRanges, snapWords, hintOverlay, ownWords,
-  threadFooter, newestAnswered, timesIn, relTime, timeMarkdown, mdToSrc, srcToMd, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
+  threadFooter, newestAnswered, timesIn, timesAsWritten, relTime, timeMarkdown, mdToSrc, srcToMd, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
 import { blockAt, keepCursor, carryBy, threadsAt, fromHere, findText, pinNumbers, followFolds, walkOrder, groupOf, stepFrom, nextOrder, lastAt, ago, excerptOf } from "../mods/margin/nav.js";
 import { findSelf, findAgentPane, agentStatus, liveFiles } from "../mods/margin/panes.js";
 
@@ -575,6 +575,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("timesIn: an unclosed fence runs to the end", timesIn(`${T}\n~~~\n${T}`).map((x) => x.start), [0]);
   eq("timesIn: a line that starts with a span is no fence", timesIn(`\`\`\`x\`\`\` ${T}`).length, 1);
   eq("timesIn: indented code, and an inline span", [timesIn(`    ${T}`), timesIn(`\t${T}`), timesIn(`a \`${T}\` b`)], [[], [], []]);
+  eq("timesAsWritten: a time as its own words, one in code as it is", timesAsWritten(`a ${T} b \`${T}\``), `a ${T.replace(/<[^>]*>/g, "")} b \`${T}\``);
 }
 
 // tintsOf follows every colour it reads, not only the background and accent

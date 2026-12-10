@@ -255,6 +255,14 @@ export function timeMarkdown(text, times, now) {
   return { md, segs };
 }
 
+// TEXT with each of its <time> tags as its own words ("Dec 9, 15:02"), for
+// a quote: the tag is noise there, and a relative label would go stale.
+export function timesAsWritten(text) {
+  let out = "", last = 0;
+  for (const t of timesIn(text)) { out += text.slice(last, t.start) + t.own; last = t.end; }
+  return out + text.slice(last);
+}
+
 // TEXT as Margin draws it: {md, segs}, as timeMarkdown (a text with no
 // times is itself, one plain stretch). Every text view goes through this,
 // so what it changes in the drawing still maps back to the source.

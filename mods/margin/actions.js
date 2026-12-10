@@ -3,7 +3,7 @@
 import { EditorState } from "gpui-base";
 import { readTextFile, writeTextFile, theme } from "herdr";
 import { ownParagraph, readline, quoteOf, contextAt, markEnd, sentenceAround, plainMd } from "./doc.js";
-import { tintsOf, snapWords } from "./view.js";
+import { tintsOf, snapWords, timesAsWritten } from "./view.js";
 import { fromAgent, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, canReply, resend, setResolved } from "./protocol.js";
 import { KEYS, FOLD_KEYS } from "./keys.js";
 import { REVIEW_KEYS, LIST_KEYS } from "./walk.js";
@@ -28,10 +28,10 @@ export class Actions {
   }
 
   // The quote a selection in the document carries: its words when it is
-  // wider than the one word at its point, else none.
+  // wider than the one word at its point, else none. A time in it reads as written.
   selQuote(sel = this.sel) {
     if (!sel || sel.point || sel.end <= markEnd(this.src, sel.start)) return "";
-    return plainMd(this.src.slice(sel.start, sel.end));
+    return plainMd(timesAsWritten(this.src.slice(sel.start, sel.end)));
   }
 
   // Opens the comment box on this.sel. A wider selection's quote fills the
