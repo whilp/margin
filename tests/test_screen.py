@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
 sys.dont_write_bytecode = True
 import screen  # noqa: E402
+from pane import Pane  # noqa: E402
 from backend_claude import Claude  # noqa: E402
 from screen import ANSI, Chat, Editor, Keys, cells, clip, markdown, wrap  # noqa: E402
 
@@ -454,6 +455,33 @@ class ClaudePartial(unittest.TestCase):
         # It ends with where the conversation stood, so the footer is right before the first turn.
         self.assertEqual(ev[-2:], [{"kind": "ready", "model": "claude-sonnet-5-5"},
                                    {"kind": "usage", "context": 122010, "window": None, "cost": 0.42}])
+
+
+
+class FakePane(Pane):
+    """The pane's keys over a real chat and editor, with no driver behind them."""
+
+    class backend:
+        name = "Agent"
+
+    def __init__(self):
+        self.chat, self.editor = Chat(io.StringIO()), Editor()
+        self.turn, self.queue, self.comp, self.ctrl_c = None, [], None, 0
+        self.init_prompt()
+
+    def view_key(self, k):
+        return False
+
+
+class PaneKeys(unittest.TestCase):
+    def test_clearing_the_draft_can_be_undone(self):
+        for k in ("escape", "ctrl-c"):
+            p = FakePane()
+            p.key("paste", "a long draft")
+            p.key("key", k)
+            self.assertEqual(p.editor.text, "")
+            p.key("key", "ctrl-_")
+            self.assertEqual(p.editor.text, "a long draft", k)
 
 
 if __name__ == "__main__":

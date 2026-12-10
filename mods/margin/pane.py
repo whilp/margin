@@ -209,14 +209,12 @@ class Pane:
             return
         if k not in ("ctrl-c", "ctrl-d"):
             self.ctrl_c = 0
-        if k == "escape":
-            if self.turn:
-                self.stop_turn()
-            else:
-                self.editor.set("")
-        elif k == "ctrl-c" and self.turn:
+        if k in ("escape", "ctrl-c") and self.turn:
             self.stop_turn()
-        elif k == "ctrl-c" and self.editor.text:
+        elif k == "escape" and not self.editor.text:
+            pass
+        elif k in ("escape", "ctrl-c") and self.editor.text:
+            self.editor.snapshot("clear")       # ctrl-_ brings it back
             self.editor.set("")
         elif k in ("ctrl-c", "ctrl-d") and not self.editor.text:
             if time.time() - self.ctrl_c < 2:      # twice, so one stray key never stops the agent
