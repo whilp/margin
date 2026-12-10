@@ -69,7 +69,6 @@ export class DocView {
     // them. Its segments map the column's Markdown back to the file, so
     // selections, comments and tints still land on the cell. A column
     // with no times is kept; one with times is drawn anew (they say "now").
-    const ROW = TABLE_ROW;
     const column = (j) => {
       const cols = (tbl.cols ??= []);
       let col = cols[j];
@@ -77,11 +76,11 @@ export class DocView {
         col = columnMarkdown(tbl, j, cellPrefix, shown);
         if (!col.segs.some((g) => g.time)) cols[j] = col;
       }
-      return box(j, div()).line_height(`${ROW}px`).child(this.textView(`tcol-${i}-${j}`, b, col, t, live, tinted));
+      return box(j, div()).line_height(`${TABLE_ROW}px`).child(this.textView(`tcol-${i}-${j}`, b, col, t, live, tinted));
     };
-    // Row heights for rowTop: the header is measured, body rows are ROW each.
+    // Row heights for rowTop: the header is measured, body rows are TABLE_ROW each.
     const rh = (this.rh[i] ??= []);
-    for (let r = 1; r < all.length; r++) rh[r] = ROW;
+    for (let r = 1; r < all.length; r++) rh[r] = TABLE_ROW;
     const cols = tbl.head.map((_, j) => j);
     let body = v_flex().w(total).flex_none()
       .child(h_flex().id(`tr-${i}-0`).w(total).items_start().border_b(1).border_color(t.border)
@@ -174,7 +173,7 @@ export class DocView {
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(BLOCK_PAD).line_height(LEADING)
         .on_size_change((size, cx) => this.measureBlock(b, i, size.height / zoom, cx)).child(hinted);
-      const text = this.blockText(b, i, t, hotChanged, tintsAt[i]);
+      const text = this.textView(`blk-${i}`, b, this.shown(b, b.text, 0, b), t, hotChanged, tintsAt[i]);
       // A heading sits closer to the text it leads than to the text above it.
       return div().id(`bw-${i}`).w_full().pt(blockPadTop(i, headingLevel(b.text))).pb(BLOCK_PAD).line_height(LEADING)
         .on_size_change((size, cx) => this.measureBlock(b, i, size.height / zoom, cx)).child(text);
@@ -205,13 +204,6 @@ export class DocView {
       .children(docRows)
       .child(row("tail", div().flex_1().max_w(MEASURE).pb(Math.max(160, bottom - y + 40))))
       .child(div().absolute().top(0).left(gutterX).w(cols.gutter).h(Math.max(y, bottom)).children(cards));
-  }
-
-  // Block B's text view. Its <time> tags show as times relative to now
-  // (view.js timeMarkdown); selections and tints map through them to the
-  // source, and a click on one shows its absolute time, or back.
-  blockText(b, i, t, hotChanged, tinted) {
-    return this.textView(`blk-${i}`, b, this.shown(b, b.text, 0, b), t, hotChanged, tinted);
   }
 
   // TEXT (at BASE in block B) as drawn: shownText, its times worked out
@@ -324,7 +316,7 @@ export class DocView {
 
   // A block with jump labels written over the first letters of its words,
   // like the label was painted on; any selection being extended stays lit.
-  // Its times show their labels, as blockText draws them, so nothing shifts.
+  // Its times show their labels, as docView draws them, so nothing shifts.
   hintedBlock(b, t) {
     const h = this.hints, { md, segs } = this.shown(b, b.text, 0, b);
     // The source's [s, e) in the shown text (labels skip time tags, so a word is one stretch).
