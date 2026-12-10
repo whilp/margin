@@ -500,7 +500,7 @@ class Pane:
             left = f"{MINUS}{self.error}{RESET}"
         elif self.chat.scroll:
             left = f"{GREY}reading back · ctrl-end or pgdn to return{RESET}"
-        model = self.safe(self.backend.label, None, self.model)
+        model = self.model_label()
         right = [self.backend.name]   # which agent this pane runs, then its model
         if model:
             right.append(model)
