@@ -76,6 +76,16 @@ class Threads(unittest.TestCase):
                 margin.update(self.doc, lambda d: d["comments"].append({"id": "c1"}))
         self.assertIn("can't write", str(e.exception.code))
 
+    def test_a_file_error_in_any_command_is_a_message_not_a_traceback(self):
+        os.makedirs(os.path.join(self.dir, "folder.md"))
+        for args in (("comment", os.path.join(self.dir, "folder.md"), "a", "b"),
+                     ("paste", self.doc, "c"), ("list", self.doc + "/x")):
+            r = self.run_cli(*args)
+            self.assertNotIn("Traceback", r.stderr, args)
+        r = self.run_cli("comment", os.path.join(self.dir, "folder.md"), "a", "b")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("folder.md", r.stderr)
+
     def test_a_document_that_isnt_utf8_is_refused_plainly(self):
         open(self.doc, "wb").write(b"caf\xe9 passage\n")
         r = self.run_cli("comment", self.doc, "passage", "note")

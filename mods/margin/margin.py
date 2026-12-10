@@ -27,6 +27,10 @@ import tempfile
 import textwrap
 import time
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)        # its siblings (views, links, backend...), even run with python3 -I
+
 
 class MarginError(SystemExit):
     """Why a margin command failed, in words. A SystemExit, so the CLI
@@ -522,7 +526,6 @@ def command(doc, argv, name=None):
 
 def make(doc):
     """margin.py make: DOC written from its generator's output. Returns the exit code."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import views
     src = read(doc)
     if isinstance(src, bytes):
@@ -598,7 +601,6 @@ for _name, _args, _summary, _more in (
               "DOC.py (or DOC.sh) beside DOC makes it (views.py). Runs in DOC's folder with MARGIN_DOC set, for at "
               "most 30 s. Prints {\"changed\": bool} or {\"changed\": false, \"error\": why}.")
 def make_cmd(argv):
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import stats
     with stats.Timer("perf", "generate", doc=os.path.abspath(argv[0])) as t:
         code = make(argv[0])
@@ -617,7 +619,6 @@ def make_cmd(argv):
               "  --name TAB       the tab's name\n"
               "  --dry-run        print the herdr-app command instead of running it", least=1, most=99)
 def open_cmd(argv):
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     words, agent_args = (argv[:argv.index("--")], argv[argv.index("--") + 1:]) if "--" in argv else (argv, [])
     opts, allow, target, i = {}, [], None, 0
     while i < len(words):
@@ -702,7 +703,6 @@ def open_cmd(argv):
 def backends_cmd(argv):
     if argv not in ([], ["--json"]):
         raise Usage("backends")
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import backend
     rows = []
     for name in backend.names():
@@ -736,7 +736,6 @@ def backends_cmd(argv):
               "Prints {\"path\", \"backend\"?, \"args\"?} (open it in a Margin tab), {\"url\"} (hand it to the "
               "system) or {\"error\"}. The mod runs this for every link clicked.")
 def link_cmd(argv):
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import links
     import stats
     with stats.Timer("perf", "link", doc=os.path.abspath(argv[1]) if len(argv) > 1 and argv[1] else None) as t:
@@ -748,11 +747,7 @@ def link_cmd(argv):
 
 @command_line("image", "PATH CACHE_DIR", 2, "copy an image where Herdr can show it", "Prints {\"file\", \"w\", \"h\"}.")
 def image_cmd(argv):
-    try:
-        image(argv[0], argv[1])
-    except OSError as e:          # gone, or not a file: the mod shows it missing
-        print(f"margin: can't show {argv[0]}: {e.strerror or e}", file=sys.stderr)
-        return 1
+    image(argv[0], argv[1])         # gone, or not a file: main says so, and the mod shows it missing
     return 0
 
 
@@ -819,7 +814,6 @@ def alive_pid(pid):
               "--trace on keeps every JSON line between Margin and a backend's process in the log too (running "
               "tabs follow within seconds); --trace off stops it.", least=0, most=4)
 def debug_cmd(argv):
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import log
     doc, n, trace, args = None, 30, None, list(argv)
     while args:
@@ -884,7 +878,6 @@ def debug_cmd(argv):
               "{kind, action, source?, doc?, ms?, detail?, at?}; it is read in, then removed. The mod runs this. "
               "Prints how many were read.", least=0, most=1000)
 def event_cmd(argv):
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import stats
     print(stats.ingest(argv or None))
     return 0
@@ -897,7 +890,6 @@ def event_cmd(argv):
               "computer, in <app home>/data/margin/stats.db, with what was typed. --off stops recording (and "
               "keeps what is there); --on starts it again.", least=0, most=3)
 def stats_cmd(argv):
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import stats
     days, as_json = 30, False
     for a in argv:
@@ -957,6 +949,9 @@ def main(argv):
     except Usage:
         print(f"usage: {c.usage()}", file=sys.stderr)
         return 2
+    except OSError as e:          # a file gone, a folder not writable: said, never a traceback
+        print(f"margin: {c.name}: " + (f"{e.filename}: " if e.filename else "") + str(e.strerror or e), file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
