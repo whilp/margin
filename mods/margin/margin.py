@@ -525,28 +525,23 @@ def command(doc, argv, name=None):
 
 
 def make(doc):
-    """margin.py make: DOC written from its generator's output. Returns the exit code."""
+    """margin.py make: DOC written from its generator's output. Returns
+    what it prints: {"changed": bool}, with "error" when it failed."""
     import views
     src = read(doc)
     if isinstance(src, bytes):
-        print(json.dumps({"changed": False, "error": f"{doc} isn't UTF-8 text"}))
-        return 1
+        return {"changed": False, "error": f"{doc} isn't UTF-8 text"}
     try:
         new = views.make(doc)
     except Exception as e:
-        print(json.dumps({"changed": False, "error": str(e)}))
-        return 1
+        return {"changed": False, "error": str(e)}
     if new == src:
-        print(json.dumps({"changed": False}))
-        return 0
-    if not put(doc, new, expect=src):     # a new document only if none appeared meanwhile
-        if read(doc) == new:            # another run (another tab) wrote the same
-            print(json.dumps({"changed": False}))
-            return 0
-        print(json.dumps({"changed": False, "error": "the document changed meanwhile; run it again"}))
-        return 1
-    print(json.dumps({"changed": True}))
-    return 0
+        return {"changed": False}
+    if put(doc, new, expect=src):     # a new document only if none appeared meanwhile
+        return {"changed": True}
+    if read(doc) == new:            # another run (another tab) wrote the same
+        return {"changed": False}
+    return {"changed": False, "error": "the document changed meanwhile; run it again"}
 
 
 class Cmd:
@@ -603,8 +598,9 @@ for _name, _args, _summary, _more in (
 def make_cmd(argv):
     import stats
     with stats.Timer("perf", "generate", doc=os.path.abspath(argv[0])) as t:
-        code = make(argv[0])
-        t.detail["code"] = code
+        out = make(argv[0])
+        t.detail["code"] = code = 1 if "error" in out else 0
+    print(json.dumps(out))
     return code
 
 

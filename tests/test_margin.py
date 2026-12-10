@@ -181,7 +181,6 @@ class AgentReplies(unittest.TestCase):
 class Make(unittest.TestCase):
     def test_a_document_written_meanwhile_is_not_overwritten(self):
         # No document when make began; one appears while its generator runs.
-        import contextlib, io
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "margin"))
         import views
         doc = os.path.join(tempfile.mkdtemp(), "v.md")
@@ -189,10 +188,9 @@ class Make(unittest.TestCase):
         def gen(d):
             open(doc, "w").write("someone's\n")
             return "generated\n"
-        buf = io.StringIO()
-        with unittest.mock.patch.object(views, "make", gen), contextlib.redirect_stdout(buf):
-            self.assertEqual(margin.make(doc), 1)
-        self.assertEqual((open(doc).read(), json.loads(buf.getvalue())["changed"]), ("someone's\n", False))
+        with unittest.mock.patch.object(views, "make", gen):
+            out = margin.make(doc)
+        self.assertEqual((open(doc).read(), out["changed"], "error" in out), ("someone's\n", False, True))
 
 
 class Move(unittest.TestCase):
