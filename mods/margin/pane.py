@@ -9,6 +9,7 @@ import time
 
 from backend import Backend
 from screen import ACCENT, BOLD, DIM, GREY, MINUS, RESET, SPIN, WARN, Banner, cells, clip, diff, elapsed, wrap
+import stats
 
 HELP = """\
 Margin sends each comment here as a message and puts the answer in the margin.
@@ -106,6 +107,8 @@ class Pane:
         if p.get("questions") and decision != "deny" and not (answers and all(q["question"] in answers for q in p["questions"])):
             return False
         shown = p is self.perm_focus()
+        self.stat("ui", f"permission {decision}", source=where, tool=p.get("tool"), title=p.get("title"),
+                  answers=answers, message=message)
         del self.perms[p["id"]]
         self.call(self.backend.answer, p, decision, message=message, answers=answers)
         said = {"allow": "Allowed", "always": "Allowed for the rest of this session", "deny": "Denied"}[decision]
@@ -152,10 +155,15 @@ class Pane:
         empty ⏎ or a message tries again."""
         return bool(self.error) and not self.safe(self.backend.alive, False)
 
+    def stat(self, kind, action, **kw):
+        """One usage event for this tab (stats.py: stats.db)."""
+        stats.record(kind, action, doc=getattr(self, "doc", None), backend=getattr(self, "backend_key", None), **kw)
+
     def submit(self, text):
         cmd = text.strip()
         if not cmd:
             return
+        self.stat("ui", cmd.split()[0] if cmd.startswith("/") else "message", source="pane", text=cmd)
         if cmd in ("/exit", "/quit"):
             self.quit = True
         elif cmd == "/help":

@@ -19,6 +19,7 @@ import { Cards } from "./cards.js";
 import { Keys, rlAction } from "./keys.js";
 import { Views } from "./views.js";
 import { Walk } from "./walk.js";
+import { clicked, track, timing, clock, flush } from "./stats.js";
 
 // ---------------------------------------------------------------- view
 
@@ -28,6 +29,7 @@ import { Walk } from "./walk.js";
 export default class Margin extends View {
   init(_props, cx) {
     // foo.md.py (or .sh) opened by itself: the document it makes, foo.md.
+    this.opened = clock();         // for the time to the first frame with the document
     this.file = props()?.file?.replace(/(\.md|\.markdown)\.(py|sh)$/i, "$1") ?? null;
     this.src = null;
     this.blocks = [];
@@ -108,13 +110,25 @@ export default class Margin extends View {
     // The doc draws only the blocks near the view: when scrolling (wheel,
     // scrollbar, a jump) nears the edge of what was drawn, draw again.
     cx.timer.every(100, (cx) => this.checkWindow(cx));
+    cx.timer.every(5000, () => flush(this.script));
     cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); this.command(c, cx); cx.notify(); } });
   }
 
 
+  // How long a frame takes to build: each slow one (16 ms or more), one in
+  // 50 of the rest, and the first with the document ("open", from init).
   render(cx) {
     this._frame = {};
-    try { return this.frame(cx); } finally { this._frame = null; }
+    const t0 = clock();
+    try { return this.frame(cx); } finally {
+      this._frame = null;
+      const ms = clock() - t0;
+      if (this.opened !== null && this.src !== null) {
+        timing(this, "open", clock() - this.opened, { blocks: this.blocks.length, chars: this.src.length, frame_ms: ms });
+        this.opened = null;
+      } else if (ms >= 16) timing(this, "slow frame", ms, { blocks: this.blocks.length, editing: this.editing || undefined });
+      else if (Math.random() < 0.02) timing(this, "frame", ms);
+    }
   }
 
   frame(cx) {
@@ -126,12 +140,12 @@ export default class Margin extends View {
         if (this.quoteSel) { this.quoteSel = null; cx.notify(); }      // a click elsewhere drops a quote-reply's selection
         if (!this.editing && !this.sel && !this.replyTo) this.handle.focus();
       })
-      .on_drop((e, cx) => { if (this.src !== null && e.paths?.length) this.drop(e.paths, cx); });
+      .on_drop((e, cx) => { if (this.src !== null && e.paths?.length) { track(this, "drop", "mouse", { paths: e.paths }); this.drop(e.paths, cx); } });
     for (const k of READLINE_KEYS) root = root.on_action(rlAction(k), (_e, cx) => { if (this.readlineKey(k, true)) cx.notify(); });
     if (!this.file) return root.items_center().justify_center().gap(10)
       .child(div().text_size(17).text_color(t.muted).child("Margin"))
       .child(div().id("pick").px(14).py(7).rounded(7).border_1().border_color(t.input).text_size(14).cursor_pointer()
-        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => cx.spawn(async (cx) => this.openPicked(cx))).child("Open a Markdown file…"));
+        .hover((s) => s.bg(t.hover)).on_click(clicked(this, "open-file", (_e, cx) => cx.spawn(async (cx) => this.openPicked(cx)))).child("Open a Markdown file…"));
     if (this.missing) return root.items_center().justify_center().child(div().text_size(14).text_color(t.dim).child(`${this.file} isn’t there any more.`));
     if (this.src === null) return root;
     return root.relative().child(this.bar(t)).when(Boolean(this.banner), (el) => el.child(this.bannerRow(t)))

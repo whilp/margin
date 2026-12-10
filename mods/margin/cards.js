@@ -6,6 +6,7 @@ import { oneLine, asTyped, quoteParts } from "./doc.js";
 import { tintsOf, ownWords, threadFooter, newestAnswered, isFolded, hintOverlay } from "./view.js";
 import { fromAgent, authorOf, canReply, unread } from "./protocol.js";
 import { herdrZoom, link as linkOf, LONG_ANSWER, LONG_HEIGHT } from "./ui.js";
+import { clicked, track } from "./stats.js";
 
 // A small grey label (a message's author), and a message folded to one line after it.
 const label = (t, s) => div().flex_none().text_size(12).text_color(t.dim).child(s);
@@ -74,7 +75,7 @@ export class Cards {
         .when(c.status === "resolved", (el) => el.opacity(0.6))
         .on_hover(hovered)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
+        .on_click((_e, cx) => { track(this, "toggleThread", "mouse"); this.open = c.id; cx.notify(); })
         .when(Boolean(badge), (el) => el.child(badge))
         .when(unread(c), (el) => el.child(div().flex_none().size(6).rounded(3).bg(t.accent)))
         .children(oneRow(t, last, 140, hot ? tintsOf(t).text : t.muted))
@@ -87,13 +88,13 @@ export class Cards {
     const active = c.id === this.hover || replying || asks || this.open === c.id || (this.kb && this.current()?.id === c.id);
     const ink = c.status === "resolved" ? t.dim : active ? tintsOf(t).text : t.muted;
     const footer = asks ? null : this.footer(c, t);
-    const link = (...a) => linkOf(t, ...a);
+    const link = (id, label, on, color) => linkOf(t, id, label, clicked(this, id, on), color);
     // The quote links keep their mouse down from the root, which would drop the quote.
     const keeps = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     // Earlier turns shrink to one line so the latest exchange is what you
     // read; click one to read it whole.
     const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(13)
-      .on_click((_e, cx) => { this.expanded.add(c.id); cx.notify(); })
+      .on_click((_e, cx) => { track(this, "expand turn", "mouse"); this.expanded.add(c.id); cx.notify(); })
       .children(oneRow(t, m, 160, t.muted));
     // A long answer shows its first lines and "Show more", so one card
     // doesn't push the other threads far down the gutter.

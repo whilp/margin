@@ -598,7 +598,12 @@ for _name, _args, _summary, _more in (
               "DOC.py (or DOC.sh) beside DOC makes it (views.py). Runs in DOC's folder with MARGIN_DOC set, for at "
               "most 30 s. Prints {\"changed\": bool} or {\"changed\": false, \"error\": why}.")
 def make_cmd(argv):
-    return make(argv[0])
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import stats
+    with stats.Timer("perf", "generate", doc=os.path.abspath(argv[0])) as t:
+        code = make(argv[0])
+        t.detail["code"] = code
+    return code
 
 
 @command_line("open", "DOC|URL [OPTIONS] [-- AGENT_ARG...]", 1,
@@ -733,7 +738,10 @@ def backends_cmd(argv):
 def link_cmd(argv):
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import links
-    out = links.resolve(argv[0], argv[1] if len(argv) > 1 and argv[1] else None, argv[2] if len(argv) > 2 else None)
+    import stats
+    with stats.Timer("perf", "link", doc=os.path.abspath(argv[1]) if len(argv) > 1 and argv[1] else None) as t:
+        out = links.resolve(argv[0], argv[1] if len(argv) > 1 and argv[1] else None, argv[2] if len(argv) > 2 else None)
+        t.detail.update(url=argv[0], to="error" if "error" in out else "url" if "url" in out else out.get("backend") or "margin")
     print(json.dumps(out, ensure_ascii=False))
     return 1 if "error" in out else 0
 
@@ -867,6 +875,43 @@ def debug_cmd(argv):
         if r["detail"] and r["level"] == "error":
             for line in r["detail"].rstrip().splitlines()[-15:]:
                 print(f"      {line}")
+    return 0
+
+
+@command_line("event", "[FILE...]", 2, "read the mod's usage events into stats.db",
+              "Each FILE (default: every one in <app home>/data/margin/events/) holds one JSON event a line, "
+              "{kind, action, source?, doc?, ms?, detail?, at?}; it is read in, then removed. The mod runs this. "
+              "Prints how many were read.", least=0, most=1000)
+def event_cmd(argv):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import stats
+    print(stats.ingest(argv or None))
+    return 0
+
+
+@command_line("stats", "[--on|--off] [--json] [DAYS]", 1, "how Margin is used, and how fast it is",
+              "Keyboard against mouse for each action, how long things take (opening a document, a frame, a "
+              "generator, a link), the agents' turns and starts, the documents used most: over the last DAYS "
+              "(default 30), as Markdown (a generated document can print it) or --json. The data stays on this "
+              "computer, in <app home>/data/margin/stats.db, with what was typed. --off stops recording (and "
+              "keeps what is there); --on starts it again.", least=0, most=3)
+def stats_cmd(argv):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import stats
+    days, as_json = 30, False
+    for a in argv:
+        if a in ("--on", "--off"):
+            stats.set_enabled(a == "--on")
+            print(f"Margin stats {a[2:]}")
+            return 0
+        elif a == "--json":
+            as_json = True
+        elif a.isdigit():
+            days = int(a)
+        else:
+            raise Usage("stats")
+    stats.ingest()
+    print(json.dumps(stats.report(days), ensure_ascii=False) if as_json else stats.report_markdown(days))
     return 0
 
 

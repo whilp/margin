@@ -11,6 +11,7 @@ import { ORDERS, ORDER_NAMES, GROUPS, nextOrder, walkOrder, stepFrom, groupOf, l
 import { oneLine, imageOf } from "./doc.js";
 import { MONO } from "./ui.js";
 import { KEYS } from "./keys.js";
+import { clicked, track } from "./stats.js";
 
 // Keys while reviewing; the rest are the document's (r replies, 1–9 answer).
 export const REVIEW_KEYS = {
@@ -118,7 +119,7 @@ export class Walk {
     return h_flex().id("review-bar").h(34).flex_none().px(20).gap(22).items_center().text_size(13).text_color(t.dim)
       .child(div().text_color(t.foreground).child(!n ? "Review · nothing left" : i ? `Review · ${i} of ${n}` : `Review · ${n} open`))
       .child(div().id("review-order").cursor_pointer().hover((s) => s.text_color(t.foreground))
-        .on_click((_e, cx) => { this.cycleOrder(); cx.notify(); }).child(ORDER_NAMES[this.order].toLowerCase()))
+        .on_click(clicked(this, "walk", (_e, cx) => { this.cycleOrder(); cx.notify(); })).child(ORDER_NAMES[this.order].toLowerCase()))
       .child(div().flex_1())
       .child(hint("] [", "next, previous")).child(hint("x", "resolve, next")).child(hint("r", "reply"))
       .child(hint("⇧q", "order")).child(hint("⇧c", "list")).child(hint("esc", "done"));
@@ -198,7 +199,7 @@ export class Walk {
     const cols = columns(this.docW), w = MEASURE + cols.gutter + cols.gap;
     const sorts = h_flex().w_full().max_w(w).gap(22).pb(12).text_size(13).text_color(t.dim)
       .children(ORDERS.map((o) => div().id(`order-${o}`).cursor_pointer().when(o === this.order, (el) => el.text_color(t.foreground))
-        .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { this.order = o; this.snapWalk(); this.listScrollTo(); cx.notify(); }).child(ORDER_NAMES[o])))
+        .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => { track(this, "set order", "mouse", { order: ORDER_NAMES[o] }); this.order = o; this.snapWalk(); this.listScrollTo(); cx.notify(); }).child(ORDER_NAMES[o])))
       .child(div().flex_1())
       .child(div().child(`${list.length} open` + (resolved ? ` · ${resolved} resolved` : "")));
     // Threads next to each other in the walk, on the same block (and, waiting
@@ -223,7 +224,7 @@ export class Walk {
       kids.push(h_flex().id(`li-${key}`).w_full().max_w(w).gap(cols.gap).py(22)
         .child(v_flex().id(`lx-${key}`).flex_1().min_w(0).max_w(MEASURE).gap(10)
           .child(div().id(`le-${key}`).cursor_pointer().when(!on, (el) => el.opacity(0.45))
-            .on_click((_e, cx) => { if (this.open !== pick.id) { this.open = pick.id; cx.notify(); } })
+            .on_click((_e, cx) => { track(this, "toggleThread", "mouse", { in: "threads view" }); if (this.open !== pick.id) { this.open = pick.id; cx.notify(); } })
             .child(this.excerpt(cs, t, ago(Math.max(...cs.map(lastAt)), now)) ?? div()))
           .children(cs.map((c) => div().id(`lc-${c.id}`).child(this.card(c, t)))))
         .child(div().w(cols.gutter).flex_none()));

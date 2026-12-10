@@ -7,6 +7,7 @@ import { tintsOf, snapWords } from "./view.js";
 import { fromAgent, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, canReply, resend, setResolved } from "./protocol.js";
 import { KEYS, FOLD_KEYS } from "./keys.js";
 import { REVIEW_KEYS, LIST_KEYS } from "./walk.js";
+import { track, verbOf } from "./stats.js";
 
 export class Actions {
 
@@ -53,6 +54,7 @@ export class Actions {
     const { text, images } = this.boxContent("draft");
     if ((!text && !images.length) || !this.sel) return;
     const sel = this.sel, at = { at: sel.start, ...contextAt(this.src, sel.start), point: sel.point };
+    track(this, "comment", this.kb ? "key" : "mouse", { text, at: at.at, before: at.before, after: at.after, now, images: images.length || undefined, point: sel.point ? true : undefined });
     this.closeComposer();
     this.handle.focus();
     let id = null;
@@ -98,6 +100,7 @@ export class Actions {
     const { text, images } = this.boxContent("reply"), id = this.replyTo;
     if ((!text && !images.length) || !id) return;
     const at = this.editingAt(id), draft = this.data.comments.find((x) => x.id === id)?.status === "draft";
+    track(this, "reply", this.kb ? "key" : "mouse", { text, thread: id, draft, edit: at !== null, now, images: images.length || undefined });
     this.closeReply();
     this.handle.focus();
     // Not saved: the words come back, unless another box opened meanwhile.
@@ -188,6 +191,7 @@ export class Actions {
   // Drafts go to the agent: one (ID) or all, oldest first. All of them go
   // as one turn (a batch); the agent answers each in its own thread.
   sendDrafts(cx, id = null) {
+    track(this, "sendDrafts", this.kb ? "key" : "mouse", { count: id ? 1 : drafts(this.data).length });
     this.change((d) => { sendDrafts(d, (c, a) => this.message(c, a.text, false, a.images), id ? [id] : null); }, cx);
   }
 
@@ -286,6 +290,7 @@ export class Actions {
   }
 
   command(c, cx) {
+    track(this, c, "command");
     // An older keys.json binds ctrl-e to edit; in text, ctrl-e is the line's end.
     if (c === "edit" && this.readlineKey("ctrl-e")) cx.notify();
     else if (c === "edit") this.edit(!this.editing, cx);
@@ -307,8 +312,8 @@ export class Actions {
     if (k === "escape") { if (this.cancel(cx)) return cx.stop_propagation(); if (this.editing) { this.edit(false, cx); cx.stop_propagation(); } return; }
     if (this.readlineKey(k)) { cx.stop_propagation(); return cx.notify(); }
     this.killing = null;
-    if (k === "ctrl-e" || k === "cmd-e") { this.edit(!this.editing, cx); return cx.stop_propagation(); }
-    if (k === "ctrl-s" || k === "cmd-s") { this.save(cx); return cx.stop_propagation(); }
+    if (k === "ctrl-e" || k === "cmd-e") { track(this, "edit", "key", { key: k }); this.edit(!this.editing, cx); return cx.stop_propagation(); }
+    if (k === "ctrl-s" || k === "cmd-s") { track(this, "save", "key", { key: k }); this.save(cx); return cx.stop_propagation(); }
     if (k === "ctrl-enter" || k === "cmd-enter") {
       if (this.composing && this.sel) { this.submitComment(cx, true); return cx.stop_propagation(); }
       if (!this.fieldOpen() && !this.editing && drafts(this.data).length) { this.sendDrafts(cx); return cx.stop_propagation(); }
@@ -317,13 +322,14 @@ export class Actions {
     if (this.sel?.point && this.nudge(k)) { this.kb = true; cx.stop_propagation(); return cx.notify(); }
     if (this.zPending) {
       this.zPending = false;
-      if (FOLD_KEYS[k]) { this.kb = true; FOLD_KEYS[k](this); }
+      if (FOLD_KEYS[k]) { this.kb = true; track(this, verbOf(FOLD_KEYS[k]), "key", { key: `z ${k}` }); FOLD_KEYS[k](this); }
       cx.stop_propagation(); return cx.notify();
     }
-    if (this.listing) { const a = LIST_KEYS[k]; if (a) { this.kb = true; a(this, cx); } cx.stop_propagation(); return cx.notify(); }
+    if (this.listing) { const a = LIST_KEYS[k]; if (a) { this.kb = true; track(this, verbOf(a), "key", { key: k, in: "threads view" }); a(this, cx); } cx.stop_propagation(); return cx.notify(); }
     const act = (this.review && REVIEW_KEYS[k]) || KEYS[k];
     if (!act) return;
     this.kb = true;
+    track(this, verbOf(act), "key", { key: k, ...(this.review && REVIEW_KEYS[k] ? { in: "review" } : {}) });
     act(this, cx);
     cx.stop_propagation();
     cx.notify();

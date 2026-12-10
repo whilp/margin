@@ -7,6 +7,7 @@ import { MEASURE, TOP, LEADING, BLOCK_PAD, blockPadTop, columns, bgOf, tintsOf, 
   TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, tintRanges, hintOverlay, timesIn, shownText, mdToSrc, srcToMd } from "./view.js";
 import { SANS, fillPath, herdrZoom } from "./ui.js";
 import { carryBy, keepCursor } from "./nav.js";
+import { track } from "./stats.js";
 
 // The sizes TextView.markdown draws headings at, by level (2, 1.5, 1.25,
 // 1.125, 1 and 0.875 rem; measured from their cap heights in Herdr 0.1.23).
@@ -145,7 +146,7 @@ export class DocView {
     for (const c of live) { const h = by[at.get(c.id)]; if (h >= 0) inFold.set(h, (inFold.get(h) ?? 0) + 1); }
     for (const [h, n] of inFold) {
       items.push({ key: `fold-${h}`, at: this.blocks[h].start, block: h, dy: h ? 32 : 4, el: () => div().id(`foldn-${h}`).py(3).text_size(14).text_color(t.muted).cursor_pointer()
-        .hover((s) => s.text_color(t.foreground)).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.fold(h, "open"); cx.notify(); }).child(String(n)) });
+        .hover((s) => s.text_color(t.foreground)).on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); track(this, "fold", "mouse", { how: "open" }); this.fold(h, "open"); cx.notify(); }).child(String(n)) });
     }
     if (this.sel && this.composing) items.push({ key: "composer", at: this.sel.start, block: this.blockAt(this.sel.start), el: () => this.composer(t), first: true });
     items.sort((p, q) => p.block - q.block || (q.first ? 1 : 0) - (p.first ? 1 : 0) || p.at - q.at);
@@ -195,7 +196,7 @@ export class DocView {
       .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface))
       .when(Boolean(span) && (i < span[0] || i > span[1]), (el) => el.opacity(0.3))
       // A click puts the keyboard's block where you clicked, so ⌘V, a drop or e acts there.
-      .on_mouse_down("left", (_e, cx) => { if (this.cursor !== i || this.kb) { this.cursor = i; this.kb = false; cx.notify(); } })
+      .on_mouse_down("left", (_e, cx) => { if (this.cursor !== i || this.kb) { track(this, "move", "mouse"); this.cursor = i; this.kb = false; cx.notify(); } })
       .when(Boolean(keys[i]), (el) => el.on_hover((h, cx) => this.hoverHeading(i, h, cx))
         .child(this.foldMark(i, t)))
       .child(r))
@@ -235,6 +236,7 @@ export class DocView {
   // the block) shows its absolute time, or back; the rest go to openLink.
   clickLink(b, url, cx) {
     const m = /^margin-time:(\d+)$/.exec(url ?? "");
+    track(this, m ? "show time" : "open link", "mouse", m ? undefined : { url });
     if (!m) return this.openLink(url, cx);
     const k = b.start + Number(m[1]), abs = (this.timeAbs ??= new Set());
     if (!abs.delete(k)) abs.add(k);
@@ -290,7 +292,7 @@ export class DocView {
     return h_flex().id(`fold-${i}`).absolute().left(12 - 2 - 72).top(top).w(72).pr(BLOCK_PAD - 1).pb(BLOCK_PAD).h(Math.max(20, (this.bh[i] ?? 40) - top - BLOCK_PAD) + BLOCK_PAD)
       .items_center().justify_end().cursor_pointer().on_hover((h, cx) => this.hoverHeading(i, h, cx, "mark")).font_family(SANS).font_bold().text_size(HEADING_SIZE[lv] ?? 17).text_color(shut ? t.muted : t.dim).hover((s) => s.text_color(t.foreground))
       .when(!seen, (el) => el.opacity(0))
-      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); this.cursor = i; this.fold(i, "toggle"); cx.notify(); })
+      .on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); track(this, "fold", "mouse", { how: "toggle" }); this.cursor = i; this.fold(i, "toggle"); cx.notify(); })
       .child("#".repeat(lv));
   }
 

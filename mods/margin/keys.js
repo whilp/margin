@@ -6,6 +6,7 @@ import { sentences, words, markEnd, imageOf, visibleWords, hintLabels, headingLe
 import { blockTops, landOn } from "./view.js";
 import { blockAt, threadsAt, findText } from "./nav.js";
 import { MOD } from "./ui.js";
+import { named, track } from "./stats.js";
 
 // The first unit of ALL (in text order) that OK takes going in DIR, and
 // whether unit X lies wholly past SEL in DIR.
@@ -41,7 +42,7 @@ export const KEYS = keyTable({
   "n": (v) => v.findFrom((v.sel?.start ?? 0) + 1, 1), "shift-n": (v) => v.findFrom((v.sel?.start ?? 1) - 1, -1),
   "]": (v) => v.thread(1), "[": (v) => v.thread(-1),
   "q": (v) => v.startReview(), "shift-q": (v) => v.cycleOrder(), "shift-c": (v) => v.openList(),
-  "o": (v) => { const c = v.current(); if (c) v.open = v.open === c.id ? null : c.id; },
+  "o": named("toggleThread", (v) => { const c = v.current(); if (c) v.open = v.open === c.id ? null : c.id; }),
   "r": (v) => { const c = v.quoteSel ? { id: v.quoteSel.id } : v.current(); if (c) v.startReply(c.id); },
   "x": (v, cx) => { const c = v.current(); if (c && c.status !== "draft") v.resolve(c.id, c.status !== "resolved", cx); },
   "e": (v, cx) => v.edit(true, cx),
@@ -51,8 +52,8 @@ export const KEYS = keyTable({
   ..."123456789".split("").reduce((o, n) => ({ ...o, [n]: (v) => v.answerKey(Number(n)) }), {}),
   "y": (v) => v.permitKey("allow"), "a": (v) => v.permitKey("always"), "d": (v) => v.permitKey("deny"),
   "shift-r": (v, cx) => { const c = v.current(); if (c) v.resend(c.id, cx); },
-  "? shift-/": (v) => { v.help = !v.help; },
-  "z": (v) => { v.zPending = true; },
+  "? shift-/": named("help", (v) => { v.help = !v.help; }),
+  "z": named("fold prefix", (v) => { v.zPending = true; }),
 });
 
 // z and a second key fold sections by heading, as in vim.
@@ -380,6 +381,7 @@ export class Keys {
   }
 
   endFind(keep, cx) {
+    if (keep) track(this, "find", this.kb ? "key" : "mouse", { query: this.findQ, found: !this.findMiss });
     this.finding = false; this.find.blur(); this.handle.focus();
     if (!keep) this.sel = null;
     cx.notify();

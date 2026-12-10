@@ -182,3 +182,9 @@ have is ignored), the pane's input history, context window sizes by model
 calls run; the mod never reads it. A driver reads in the files an older
 Margin kept here (`mode.<backend>`, `history`, `windows.json`,
 `margined.json`) and removes them.
+
+Usage stats are in `data/margin/stats.db` (`stats.py`). The mod can't open
+SQLite: it writes its events to `data/margin/events/<name>.jsonl`, one JSON
+object a line (`{at, doc, kind, action, source?, ms?, detail?}`: kind `ui`
+for something done, `perf` for how long something took), and runs
+`margin.py event FILE`, which reads the file in and removes it.

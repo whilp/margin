@@ -6,6 +6,7 @@
 import { fs, state, sent } from "herdr";
 import { textOf, byId, walk } from "./stubs/el.js";
 import Margin from "../mods/margin/main.js";
+import * as stats from "../mods/margin/stats.js";
 
 const results = [];
 const eq = (name, got, want) => {
@@ -748,6 +749,38 @@ A last line here.
   await settle();
   eq("the editor keeps your text", [v.editor.value(), v.missing], ["mine", false]);
   eq("and says the file is gone", /gone/.test(v.banner ?? ""), true);
+}
+
+// Usage stats: a key and a click on the same action count as one action, by key and by mouse
+{
+  eq("verbOf: the last view method a key calls, with its word", [stats.verbOf((v) => v.go(0, "top")), stats.verbOf((v) => { const c = v.current(); if (c) v.resolve(c.id); }),
+    stats.verbOf((v) => v.startHints("select")), stats.verbOf(stats.named("help", () => {}))], ["go", "resolve", "startHints select", "help"]);
+  eq("actionOf drops the parts that name one thing", [stats.actionOf("chx-c3-1"), stats.actionOf("send-drafts"), stats.actionOf("perm-p1-allow")], ["chx", "send-drafts", "perm-allow"]);
+  eq("controlAction names a control as its key does", [stats.controlAction("res-c1"), stats.controlAction("r-send-c1"), stats.controlAction("regen")], ["resolve", null, "makeDoc"]);
+  stats.reset();
+  const { v, cx, file } = await mount("# T\n\nOne two three.\n\nFour five.\n", { version: 1, comments: [comment("c1", "One two three.", "two", "answered"), comment("c2", "Four five.", "five", "answered")] });
+  layout(v, cx);
+  v.open = "c1";
+  key(v, cx, "x");
+  await settle();
+  v.open = "c2";
+  const tree = layout(v, cx);
+  byId(tree, "res-c2").on.on_click(null, cx);
+  v.command("terminal", cx);
+  const ui = stats.pending().filter((e) => e.kind === "ui");
+  eq("x and Resolve: resolve, by key then by mouse", ui.slice(0, 2).map((e) => [e.action, e.source, e.doc]), [["resolve", "key", file], ["resolve", "mouse", file]]);
+  eq("the key pressed goes with it", ui[0].detail.key, "x");
+  eq("a command: Herdr's palette or bindings", ui.at(-1), { ...ui.at(-1), action: "terminal", source: "command" });
+  eq("the first frame with the document is timed", stats.pending().some((e) => e.kind === "perf" && e.action === "open" && e.ms >= 0), true);
+  v.startFind(); v.find.set_value("two"); v.findQ = "two"; v.endFind(true, cx);
+  eq("a find keeps what was looked for", stats.pending().filter((e) => e.action === "find").map((e) => e.detail.query), ["two"]);
+  const ran = [];
+  state.exec = async (...a) => { ran.push(a); return { code: 0, stdout: "", stderr: "" }; };
+  await stats.send("/app/mods/margin/margin.py");
+  state.exec = null;
+  const written = [...fs.keys()].filter((k) => k.startsWith("/app/data/margin/events/"));
+  eq("send writes the events to a file and margin.py event reads it", [written.length, ran.at(-1)?.[1]?.[1], ran.at(-1)?.[1]?.[2]], [1, "event", written[0]]);
+  eq("and they wait no more", [stats.pending().length, fs.get(written[0]).trim().split("\n").every((l) => JSON.parse(l).kind)], [0, true]);
 }
 
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;

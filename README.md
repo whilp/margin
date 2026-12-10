@@ -290,6 +290,19 @@ here (Opus 5.5), until Claude names its own.
   also internal: per document, the `/mode` chosen, the pane's input
   history, context window sizes and the margin tool calls run; and what
   each `margin-<name>` program said it is. It follows a rename.
+- **Usage stats**, `data/margin/stats.db` (SQLite, `stats.py`), stay on
+  this computer: nothing sends them anywhere. Each action is kept with how
+  it came (a key, the mouse, a Herdr command, or the pane), and the same
+  action counts as one whichever way it came: `x` and Resolve are both
+  `resolve`. Also kept: what you typed (a comment's words and its quote, a
+  reply, a find, a pane command), how long things take (opening a document,
+  slow frames, a generated document, an agent's turn and its first words,
+  an agent's start), and the permission answers. `margin.py stats` prints
+  the report as Markdown (`--json` for the data, `DAYS` for another span
+  than 30); a generated document can show it
+  (`python3 <app home>/mods/margin/margin.py stats` in a `.md.py`).
+  `margin.py stats --off` stops them; `--on` starts them again. Old rows go
+  after 180 days.
 
 ### Other agents
 

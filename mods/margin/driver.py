@@ -179,9 +179,12 @@ class Driver(Pane):
         if self.failing():
             self.error = self.error or f"{self.backend.name} keeps stopping."
             return False
+        t0 = time.monotonic()
         try:
             self.backend.start(self.session)
+            self.stat("agent", "start", ms=(time.monotonic() - t0) * 1000, resumed=bool(self.started))
         except Exception as e:      # a remote backend may raise its own errors
+            self.stat("agent", "start_failed", ms=(time.monotonic() - t0) * 1000, error=f"{type(e).__name__}: {e}")
             self.failures = [now] * 3
             self.error = self.safe(self.backend.start_error, f"{self.backend.name} can't start: {e}.", e)
             self.log.error(f"{self.backend.name} can't start: {e!r}")
@@ -306,10 +309,12 @@ class Driver(Pane):
         elif k == "text_delta":
             if t:
                 t["out"] += max(1, len(ev["text"]) // 4)
+                t.setdefault("first", time.time())
             self.chat.delta(ev["text"])
         elif k == "text":
             if t:
                 t["texts"].append(ev["text"])
+                t.setdefault("first", time.time())
             self.chat.agent(ev["text"])
         elif k == "thinking_delta":
             self.chat.thinking_delta(ev["text"])
@@ -319,6 +324,8 @@ class Driver(Pane):
             quote = ev.get("quote") or (ev.get("comment") and self.record.quote(ev["comment"]))
             self.chat.you(ev["text"], ev.get("head"), quote)
         elif k == "tool":
+            if t:
+                t.setdefault("first", time.time())
             edit = ev.get("edit")
             if t and raw_edit and not ev.get("outside"):    # outside: not this turn's change
                 t["tools"][ev["id"]] = raw_edit
@@ -381,6 +388,7 @@ class Driver(Pane):
         elif k == "turn_end":
             self.finish(ev)
         elif k == "exit":
+            self.stat("agent", "exit", code=ev.get("code"), error=ev.get("error"), ran_s=round(time.time() - self.started, 1))
             young = time.time() - self.started < 8
             if young or self.turn:
                 self.failures.append(time.time())
@@ -406,6 +414,7 @@ class Driver(Pane):
         if argv is None:
             ok, out = False, "margin: not a margin command; see the tool's description"
         else:
+            t0 = time.monotonic()
             try:
                 ok, out = True, margin.command(self.doc, argv, self.backend.name)
             except margin.Usage:
@@ -417,6 +426,8 @@ class Driver(Pane):
             except Exception as e:          # the agent always gets a result, or it waits forever
                 ok, out = False, f"margin: {e!r}"
         self.chat.tool_done(ev["id"], ok, clean(out))
+        if argv:
+            self.stat("perf", "margin tool", ms=(time.monotonic() - t0) * 1000, command=argv[0], ok=ok)
         self.margined[key] = [ok, out]
         while len(self.margined) > 500:
             self.margined.pop(next(iter(self.margined)))
@@ -462,6 +473,11 @@ class Driver(Pane):
         elif ev["reason"] == "error":
             self.chat.outcome(ev.get("error") or "Something went wrong.", MINUS)
         took = time.time() - ended["started"] if ended else 0      # never the running turn's time for an older one's end
+        if ended:
+            self.stat("turn", "turn", ms=took * 1000, reason=ev["reason"], out_tokens=ended.get("out") or 0,
+                      edits=ended.get("count") or 0, comments=len(ended.get("comments") or []), own=ended["id"] is None,
+                      first_ms=round((ended["first"] - ended["started"]) * 1000) if ended.get("first") else None,
+                      model=self.model, error=ev.get("error"))
         if took > 60:
             self.chat.worked(took)
         if mine and mine["comment"]:
@@ -496,6 +512,7 @@ class Driver(Pane):
         if t.get("stopping") and t["id"] and not t.get("begun") and time.time() - t["started"] > 3:
             self.finish({"kind": "turn_end", "reason": "interrupted", "text": "", "turns": [t["id"]]})
             return
+        self.stat("ui", "interrupt")
         if self.safe(self.backend.alive, False) and self.call(self.backend.interrupt):
             t["activity"], t["stopping"] = "Interrupting", True
 

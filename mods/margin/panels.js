@@ -8,6 +8,7 @@ import { previewLines, drafts } from "./protocol.js";
 import { agentStatus } from "./panes.js";
 import { MONO, ringPath } from "./ui.js";
 import { HELP } from "./keys.js";
+import { clicked } from "./stats.js";
 
 export class Panels {
   findBar(t) {
@@ -69,7 +70,7 @@ export class Panels {
     // was 23 by 22), with 2px between: the padding takes the room the gap had,
     // so the words sit where they did and only the hover wash is larger.
     const btn = (id, label, on) => h_flex().id(id).h(28).min_w(28).px(10).justify_center().items_center().rounded(5).cursor_pointer().text_color(t.dim)
-      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click(clicked(this, id, (_e, cx) => { on(cx); cx.notify(); })).child(label);
     const ctx = this.contextTip(), nDrafts = drafts(this.data).length;
     return h_flex().h(34).flex_none().px(18).gap(2).items_center().text_size(13)
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.name + (this.dirty ? " ·" : "")))
@@ -77,7 +78,7 @@ export class Panels {
       // token count shows on hovering any of it, not only the 13px ring.
       .child(h_flex().id("agent-state").h(28).gap(7).items_center().px(10).rounded(5).cursor_pointer()
         .when(Boolean(ctx), (el) => el.tooltip(ctx))
-        .hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.toggleTerminal(cx))
+        .hover((s) => s.bg(t.hover)).on_click(clicked(this, "agent-state", (_e, cx) => this.toggleTerminal(cx)))
         .child(div().size(7).rounded(4).bg(state.color).when(state.key === "working", (el) => el.loop("opacity", { from: 0.35, to: 1, period: 1100 })))
         // At rest the dot names the agent (and its model) in grey, so a tab says which backend it
         // runs; when the agent works or needs you, the words say so instead.
@@ -139,7 +140,7 @@ export class Panels {
       // Quiet buttons: words, with a soft fill only on the one to press (or the one picked).
       .when(strong, (el) => el.bg(t.raised)).text_color(strong ? tintsOf(t).text : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { on(); cx.notify(); })
+      .on_click(clicked(this, id, (_e, cx) => { on(); cx.notify(); }))
       .child(div().child(label)).when(Boolean(key) && i === 0, (el) => el.child(div().text_size(12).text_color(t.dim).font_family(MONO).child(key)));
     const got = this.picks[p.id] ?? {}, open = this.openQuestion(p);
     const question = (q, qi) => v_flex().gap(6)
@@ -185,10 +186,10 @@ export class Panels {
     return h_flex().flex_none().mx(20).mb(6).px(12).py(7).gap(10).rounded(6).bg(t.raised).text_size(14).items_center()
       .child(div().flex_1().text_color(t.blocked).child(this.banner))
       .when(this.editing && Boolean(this.conflict), (el) => el
-        .child(div().id("discard").cursor_pointer().text_color(t.accent).on_click((_e, cx) => this.discardEdits(cx)).child("Take theirs"))
-        .child(div().id("keep").cursor_pointer().text_color(t.accent).on_click((_e, cx) => { this.base = this.src; this.conflict = false; this.banner = null; this.editor?.focus(); this.save(cx); }).child("Keep mine")))
-      .when(!this.editing, (el) => el.child(div().id("reopen").cursor_pointer().text_color(t.foreground).on_click((_e, cx) => this.reopen(cx)).child("Reopen")))
-      .child(div().id("dismiss").cursor_pointer().text_color(t.dim).on_click((_e, cx) => { this.banner = null; cx.notify(); }).child("×"));
+        .child(div().id("discard").cursor_pointer().text_color(t.accent).on_click(clicked(this, "discard", (_e, cx) => this.discardEdits(cx))).child("Take theirs"))
+        .child(div().id("keep").cursor_pointer().text_color(t.accent).on_click(clicked(this, "keep", (_e, cx) => { this.base = this.src; this.conflict = false; this.banner = null; this.editor?.focus(); this.save(cx); })).child("Keep mine")))
+      .when(!this.editing, (el) => el.child(div().id("reopen").cursor_pointer().text_color(t.foreground).on_click(clicked(this, "reopen", (_e, cx) => this.reopen(cx))).child("Reopen")))
+      .child(div().id("dismiss").cursor_pointer().text_color(t.dim).on_click(clicked(this, "dismiss", (_e, cx) => { this.banner = null; cx.notify(); })).child("×"));
   }
 
   editorView(t) {

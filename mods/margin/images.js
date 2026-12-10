@@ -8,6 +8,7 @@ import { GUTTER, MEASURE, columns, tintsOf } from "./view.js";
 import { fromAgent } from "./protocol.js";
 import { pinNumbers } from "./nav.js";
 import { MOD, SH_FILE, herdrZoom, link } from "./ui.js";
+import { clicked, track } from "./stats.js";
 
 export class Images {
 
@@ -176,8 +177,8 @@ export class Images {
         .on_click((_e, cx) => { this.chipOpen = null; cx.notify(); })
         .child(this.picture(it)))
       .child(h_flex().gap(12).text_size(12)
-        .child(link(t, `pvo-${key}`, "Open", () => { exec("open", [im.src ?? it.abs ?? im.path]).catch(() => {}); }))
-        .child(link(t, `pvc-${key}`, "Close", () => { this.chipOpen = null; })));
+        .child(link(t, `pvo-${key}`, "Open", clicked(this, "pvo", () => { exec("open", [im.src ?? it.abs ?? im.path]).catch(() => {}); })))
+        .child(link(t, `pvc-${key}`, "Close", clicked(this, "pvc", () => { this.chipOpen = null; }))));
   }
 
   // Pictures as chips in a row (KEY names the row); a click on one shows its
@@ -188,9 +189,9 @@ export class Images {
       .child(h_flex().flex_wrap().gap(6).children(list.map((im, i) => {
         const on = i === open;
         return h_flex().id(`ch-${key}-${i}`).cursor_pointer()
-          .on_click((_e, cx) => { this.chipOpen = on ? null : `${key}:${i}`; cx.notify(); })
+          .on_click((_e, cx) => { track(this, "show image", "mouse"); this.chipOpen = on ? null : `${key}:${i}`; cx.notify(); })
           .child(this.chipFace(im, t, 26, on)
-            .when(Boolean(remove), (el) => el.child(link(t, `chx-${key}-${i}`, "×", (cx) => { cx.stop_propagation(); remove(i); if (on) this.chipOpen = null; }).px(2).text_size(13))));
+            .when(Boolean(remove), (el) => el.child(link(t, `chx-${key}-${i}`, "×", clicked(this, "chx", (cx) => { cx.stop_propagation(); remove(i); if (on) this.chipOpen = null; })).px(2).text_size(13))));
       })))
       .when(open >= 0, (el) => el.child(this.preview(`${key}-${open}`, list[open], t)));
   }
@@ -241,12 +242,13 @@ export class Images {
     const live = this.data.comments.filter((c) => nums.has(c.id) && c.at >= b.start && c.at <= b.end);
     const pin = (key, p, n, hot, color) => div().absolute().left(p.x * w - 11).top(p.y * h - 11).size(22).rounded(11)
       .flex().items_center().justify_center().text_size(12).text_color("#0a0a0a").bg(color).border_2().border_color(hot ? "#fafafa" : "#0a0a0a")
-      .id(`pin-${key}`).cursor_pointer().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); if (key !== "new") { this.open = key; this.hover = key; cx.notify(); } })
+      .id(`pin-${key}`).cursor_pointer().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); if (key !== "new") { track(this, "toggleThread", "mouse", { from: "pin" }); this.open = key; this.hover = key; cx.notify(); } })
       .child(n);
     const box = div().id(`img-${i}`).relative().w(w).h(h).rounded(6).overflow_hidden().cursor_crosshair()
       .bg(t.surface).on_mouse_down("left", (e, cx) => {
         const p = e.local_position; if (!p) return;
         cx.stop_propagation();
+        track(this, "point comment", "mouse");
         this.pointAt(i, p.x / w, p.y / h); this.compose(); cx.notify();
       });
     const body = it.remote ? div().p(12).text_size(13).text_color(t.dim).child(`Remote image: ${img.src}`)
