@@ -1,10 +1,9 @@
 // Margin's view, part: the document, its threads file and folds: loading, watching, and safe read-modify-write.
 // Its methods join the Margin class (main.js, mixin in ui.js).
 import { readTextFile, writeTextFile, watchFolder, checking, run, pickFiles, exec, props } from "herdr";
-import { splitBlocks, anchor, remap, tableOf } from "./doc.js";
+import { splitBlocks, anchor, remap, tableOf, headingKeys } from "./doc.js";
 import { parse } from "./protocol.js";
 import { carryBy, followFolds } from "./nav.js";
-import { headingKeys } from "./doc.js";
 import { MOD } from "./ui.js";
 
 export class Files {

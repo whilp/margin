@@ -51,12 +51,13 @@ export class Cards {
 
   card(c, t) {
     const badge = this.pinBadge(c, t);
+    const hovered = (h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } };
     if (this.folded(c)) {
       const last = c.thread[c.thread.length - 1];
       const hot = c.id === this.hover;
       return h_flex().id(`card-${c.id}`).py(3).gap(8).items_center().cursor_pointer()
         .when(c.status === "resolved", (el) => el.opacity(0.6))
-        .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
+        .on_hover(hovered)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
         .when(Boolean(badge), (el) => el.child(badge))
@@ -84,17 +85,18 @@ export class Cards {
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(ownWords(m).replace(/[*_`#>]/g, ""), 160)));
     // A long answer shows its first lines and "Show more", so one card
     // doesn't push the other threads far down the gutter.
-    const long = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER && !this.more.has(`${c.id}-${i}`);
+    const isLong = (m) => fromAgent(m) && m.text.length > LONG_ANSWER;
+    const long = (m, i) => isLong(m) && !this.more.has(`${c.id}-${i}`);
     // The card's new height is known before the frame (the answer's whole
     // height is measured even while folded), so the cards below move in the
     // same frame instead of one frame later, and the view stays put.
-    const more = (m, i) => fromAgent(m) && m.text.length > LONG_ANSWER ? link(`more-${c.id}-${i}`, long(m, i) ? "Show more" : "Show less", () => {
+    const more = (m, i) => link(`more-${c.id}-${i}`, long(m, i) ? "Show more" : "Show less", () => {
       const k = `${c.id}-${i}`, grow = Math.max(0, (this.full[k] ?? LONG_HEIGHT) - LONG_HEIGHT), open = !this.more.has(k);
       if (open) this.more.add(k); else this.more.delete(k);
       if (this.ch[c.id] !== undefined) this.ch[c.id] += open ? grow : -grow;
       // Show less from far down the answer: back to its passage, not an empty gutter.
       if (!open && (this.cardTop[c.id] ?? 0) < Math.abs(this.scroll.offset().y)) this.scroll.scroll_to_item(this.blockAt(c.start));
-      this.stay = { id: c.id, until: Date.now() + 500 }; }, t.muted) : null;
+      this.stay = { id: c.id, until: Date.now() + 500 }; }, t.muted);
     // Your answer to the agent's question: one quiet line in the thread.
     const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(13)
       .child(div().flex_none().text_size(12).text_color(t.dim).child("You picked"))
@@ -117,14 +119,14 @@ export class Cards {
           : div().id(`full-${c.id}-${i}`).flex_none().on_size_change((size, _cx) => { this.full[`${c.id}-${i}`] = size.height / herdrZoom(); })
             .child(selectable(`msg-${c.id}-${i}`, m.text))))
       .when(Boolean(m.images?.length), (el) => el.child(div().pt(4).child(this.chips(`${c.id}-${i}`, m.images, t))))
-      .when(Boolean(more(m, i)), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
+      .when(isLong(m), (el) => el.child(div().pt(2).text_size(13).child(more(m, i))))
       .when(Boolean(m.edits), (el) => el.child(div().id(`chg-${c.id}-${i}`).pt(3).text_size(12).text_color(t.dim)
         .when(Boolean(c.follow), (d) => d.cursor_pointer().hover((s) => s.text_color(t.foreground))
           .on_hover((h, cx) => { const next = h ? c.id : this.hoverChanged === c.id ? null : this.hoverChanged; if (next !== this.hoverChanged) { this.hoverChanged = next; cx.notify(); } }))
         .child(m.edits === 1 ? "Changed 1 passage" : `Changed ${m.edits} passages`)));
     return v_flex().id(`card-${c.id}`).py(3)
       .when(c.status === "resolved", (el) => el.opacity(0.6))
-      .on_hover((h, cx) => { const next = h ? c.id : this.hover === c.id ? null : this.hover; if (next !== this.hover) { this.hover = next; cx.notify(); } })
+      .on_hover(hovered)
       // No stop on mouse down here: it would keep a drag from selecting words in a message.
       .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().text_size(12).text_color(t.dim).child(badge).child("Point on the image")))
       .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(13).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))

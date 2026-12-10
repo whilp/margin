@@ -69,7 +69,7 @@ export class Panels {
     // so the words sit where they did and only the hover wash is larger.
     const btn = (id, label, on) => h_flex().id(id).h(28).min_w(28).px(10).justify_center().items_center().rounded(5).cursor_pointer().text_color(t.dim)
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
-    const ctx = this.contextTip();
+    const ctx = this.contextTip(), nDrafts = drafts(this.data).length;
     return h_flex().h(34).flex_none().px(18).gap(2).items_center().text_size(13)
       .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(this.name + (this.dirty ? " ·" : "")))
       // The whole indicator (dot, words, donut) is one target; the donut's
@@ -84,8 +84,7 @@ export class Panels {
           ? div().text_color(t.dim).child([this.agentName(), this.drv?.model, this.drv?.effort].filter(Boolean).join(" · "))
           : div().text_color(state.key === "blocked" || state.key === "down" ? t.blocked : t.muted).child(state.text))
         .child(this.contextRing(t) ?? div()))
-      .when(drafts(this.data).length > 0, (el) => el.child(btn("send-drafts", (() => { const n = drafts(this.data).length; return n === 1 ? "Send 1 draft" : `Send ${n} drafts`; })(),
-        (cx) => this.sendDrafts(cx))))
+      .when(nDrafts > 0, (el) => el.child(btn("send-drafts", nDrafts === 1 ? "Send 1 draft" : `Send ${nDrafts} drafts`, (cx) => this.sendDrafts(cx))))
       .when(resolved > 0, (el) => el.child(btn("resolved", this.showResolved ? `Hide ${resolved} resolved` : `${resolved} resolved`,
         () => { this.showResolved = !this.showResolved; })))
       .when(Boolean(this.generatorPath) && !this.editing, (el) => el.child(btn("regen", this.making ? "Running…" : "Refresh", (cx) => this.makeDoc(cx))))

@@ -516,5 +516,17 @@ A last line here.
   state.exec = null;
 }
 
+// a long answer folds behind Show more; a click shows it whole
+{
+  const long = "Words go on. ".repeat(200);
+  const c1 = comment("c1", DOC, "warm", "answered", { thread: [{ who: "you", text: "more?", at: 1 }, { who: "agent", agent: "Claude", text: long, at: 2 }] });
+  const { v, cx } = await mount(DOC, { version: 1, comments: [c1] });
+  v.open = "c1";
+  let tree = layout(v, cx);
+  eq("a long answer offers Show more", textOf(tree).includes("Show more"), true);
+  byId(tree, "more-c1-1").on.on_click(null, cx);
+  eq("and then Show less", textOf(layout(v, cx)).includes("Show less"), true);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);

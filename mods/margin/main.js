@@ -9,7 +9,6 @@ import { READLINE_KEYS } from "./doc.js";
 import { bgOf } from "./view.js";
 import { sidecarOf, channelOf } from "./protocol.js";
 import { MOD, SANS, herdrZoom, mixin } from "./ui.js";
-import { rlAction } from "./keys.js";
 import { Files } from "./files.js";
 import { Agent } from "./agent.js";
 import { Actions } from "./actions.js";
@@ -17,18 +16,18 @@ import { Images } from "./images.js";
 import { Panels } from "./panels.js";
 import { DocView } from "./docview.js";
 import { Cards } from "./cards.js";
-import { Keys } from "./keys.js";
+import { Keys, rlAction } from "./keys.js";
 import { Views } from "./views.js";
 
 // ---------------------------------------------------------------- view
 
 // The view: one class, written in several files by concern; init and the
 // frame are here, the rest joins it from files.js, agent.js, actions.js,
-// keys.js, images.js, panels.js, docview.js and cards.js.
+// keys.js, images.js, panels.js, docview.js, cards.js and views.js.
 export default class Margin extends View {
   init(_props, cx) {
     // foo.md.py (or .sh) opened by itself: the document it makes, foo.md.
-    this.file = (props()?.file ?? null)?.replace(/(\.md|\.markdown)\.(py|sh)$/i, "$1") ?? null;
+    this.file = props()?.file?.replace(/(\.md|\.markdown)\.(py|sh)$/i, "$1") ?? null;
     this.src = null;
     this.blocks = [];
     this.data = { version: 1, comments: [] };
