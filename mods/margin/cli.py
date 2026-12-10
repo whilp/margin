@@ -90,10 +90,6 @@ def programs(path=True):
     return found
 
 
-def program(name):
-    return programs().get(name)
-
-
 ANSWER_MAX = 16 * 1024 * 1024   # bytes of one answer
 
 
@@ -162,7 +158,7 @@ def backend_class(name, path=None):
     """Backend NAME as a class (a CLI subclass bound to its program, PATH
     if given), or None when there is no margin-NAME. RuntimeError when it
     is there but won't say what it is."""
-    path = path or program(name)
+    path = path or programs().get(name)
     if not path:
         return None
     d = describe(path)

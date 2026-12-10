@@ -447,14 +447,14 @@ class Process(Backend):
 
     proc = None
 
-    def spawn(self, argv, stderr=True):
+    def spawn(self, argv):
         """Runs ARGV in its own process group, its pipes non-blocking,
         after ending any process it ran before: never two agents."""
         self.stop()
         self.buf = {"out": b"", "err": b""}
         self.stderr = []         # the last lines it wrote that were not events
         self.proc = subprocess.Popen(argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=subprocess.PIPE if stderr else subprocess.DEVNULL, start_new_session=True,
+                                     stderr=subprocess.PIPE, start_new_session=True,
                                      env=self.env())
         for f in self.fds():
             os.set_blocking(f.fileno(), False)
