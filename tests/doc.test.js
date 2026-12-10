@@ -500,5 +500,11 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 }
 
 
+// a table cell is measured as drawn: a link's label loses its marks too, an escape shows its character
+{
+  eq("plainCell: marks inside a link's label, escapes", ["[*2m ago*](margin-time:8)", "[**b**](u) c", "At \\*later\\*", "a \\| b"].map(plainCell),
+    ["2m ago", "b c", "At *later*", "a | b"]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 if (typeof document !== "undefined") document.body.textContent = out; else console.log(out);

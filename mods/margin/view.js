@@ -135,9 +135,10 @@ export const TABLE_TEXT = 15, CHAR_W = 8.8, CELL_PAD = 10;
 // A body row: a line of table text plus its padding.
 export const TABLE_ROW = Math.round(TABLE_TEXT * 1.4) + 10;
 
-// A cell's text as the hidden copy measures it: emphasis marks and link
-// targets left out, as the Markdown draws them.
-export const plainCell = (x) => x.replace(/[*_`]|\[([^\]]*)\]\([^)]*\)/g, (m, l) => l ?? "");
+// A cell's text as the hidden copy measures it: link targets and emphasis
+// marks left out (a time's label is an italic link) and escapes shown as
+// their character, as the Markdown draws them.
+export const plainCell = (x) => x.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\\([^\w\s])|[*_`]/g, (m, e) => e ?? "");
 
 // Each column's alignment: as the delimiter row says, else right for a
 // column of numbers. Kept on the table (it lives as long as its text).
