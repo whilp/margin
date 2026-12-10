@@ -69,7 +69,6 @@ class Driver(Pane):
         self.name = os.path.basename(self.doc)
         self.doc_real = os.path.realpath(self.doc)
         os.makedirs(os.path.join(channel, "inbox"), exist_ok=True)
-        store.adopt(self.doc, channel)    # what an older Margin kept in files here, into margin.db
         self.chat = chat or Chat()
         self.keys = Keys()
         self.editor = Editor(store.History(self.doc))
@@ -922,7 +921,7 @@ def main(argv):
     a = ap.parse_args(argv)
     doc = os.path.abspath(a.doc)
     os.makedirs(a.channel, exist_ok=True)
-    store.adopt(doc, a.channel)                  # mode.<backend> files from an older Margin, before the mode is read
+    store.adopt(doc, a.channel)                  # what an older Margin kept in files here, before the mode is read
     mode = store.mode(doc, a.backend) or a.mode or os.environ.get("MARGIN_PERMISSION_MODE") or None
     try:
         agent = backend.load(a.backend, cwd=os.path.dirname(doc), doc=doc, script=a.script, mode=mode, allow=a.allow, args=a.args)
