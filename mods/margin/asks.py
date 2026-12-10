@@ -70,7 +70,8 @@ def system_prompt(doc, script=None):
 def generated(doc):
     """The prompt's lines for a document its generator makes (foo.md.py or
     foo.md.sh beside it, views.py), else none."""
-    gen = next((doc + ext for ext in (".py", ".sh") if os.path.isfile(doc + ext)), None)
+    import views          # here: views imports backend, which imports this module
+    gen = views.generator(doc)
     if not gen:
         return []
     return [f"This document is made by {gen}: Margin runs it when the document opens and writes what it prints as the whole document. "
