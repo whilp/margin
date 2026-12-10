@@ -2,7 +2,7 @@
 """Margin's driver: runs in the terminal pane below the document and drives
 a coding agent headlessly for it.
 
-  driver.py DOC --channel DIR [--session ID] [--script MARGIN_PY] [--mode MODE]
+  driver.py DOC --channel DIR [--script MARGIN_PY] [--mode MODE]
             [--allow CMD]... [--backend claude] [-- AGENT ARGS]
 
 It owns one agent process for the document's conversation, shows that
@@ -906,7 +906,6 @@ def main(argv):
     ap = argparse.ArgumentParser(prog="driver.py")
     ap.add_argument("doc")
     ap.add_argument("--channel", required=True)
-    ap.add_argument("--session", default=None, help="the conversation; default: the backend's from the threads file")
     ap.add_argument("--script", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "margin.py"))
     ap.add_argument("--mode", default=None, help="the agent's permission mode; /mode in the pane overrides it")
     ap.add_argument("--allow", action="append", default=[], help="a command the agent may run without asking")
@@ -930,7 +929,7 @@ def main(argv):
         print(f"Another Margin terminal is already driving {os.path.basename(doc)}; this one closes.")
         time.sleep(3)
         return 1
-    d = Driver(doc, a.channel, a.session, agent)
+    d = Driver(doc, a.channel, None, agent)     # the backend's conversation from the threads file
 
     def bye(*_):
         raise Stop()
