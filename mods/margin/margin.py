@@ -73,9 +73,9 @@ def parse(raw):
 
 
 def load(doc):
-    raw = read(sidecar(doc))
+    """DOC's threads; MarginError when the threads file isn't one."""
     try:
-        return raw, parse(raw)
+        return parse(read(sidecar(doc)))
     except ValueError:
         raise MarginError(f"margin: {sidecar(doc)} is not a valid threads file; fix or remove it first")
 
@@ -465,11 +465,11 @@ def command(doc, argv, name=None):
     if not all(isinstance(a, str) for a in rest):
         raise Usage(cmd)
     if cmd == "list" and not rest:
-        _, data = load(doc)
+        data = load(doc)
         open_ = [c for c in data["comments"] if c.get("status") not in ("resolved", "draft")]
         return "\n".join(fmt(c) for c in open_) if open_ else "no open threads"
     if cmd == "show" and len(rest) == 1:
-        return fmt(find(load(doc)[1], rest[0]), full=True)
+        return fmt(find(load(doc), rest[0]), full=True)
     if cmd == "reply" and len(rest) == 2:
         def reply(data):
             c = find(data, rest[0])
