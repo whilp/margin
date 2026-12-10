@@ -12,7 +12,8 @@ The keys are in the [README](../README.md#use), and `?` lists them in the app.
 
 Margin shows the Markdown rendered, close to plain text. The right gutter is
 for threads. The title bar shows the file name, the agent and its model, and
-Edit. A `<time>` tag shows as time from now ("6h ago", "in 2d").
+Edit. A `<time>` tag shows as time from now, between quiet half brackets
+(⸤6h ago⸥, ⸤in 2d⸥).
 
 ![A document just opened](gallery/open.png)
 
