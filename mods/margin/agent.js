@@ -248,7 +248,7 @@ export class Agent {
     if (this.boxHolds() && !moved) { this.banner = "Send or cancel the comment you’re writing, then reopen."; return; }
     if (this.editing && this.dirty) {
       if (this.conflict) { this.banner = "Keep or discard your edits, then reopen."; return; }
-      this.save(cx, () => { if (!this.dirty) this.reopen(cx); });
+      this.save(cx, (cx) => { if (!this.dirty) this.reopen(cx); });
       return;
     }
     this.reopening = true;
@@ -282,7 +282,7 @@ export class Agent {
       if (!this.self()) return;          // found by the old name: before the name changes
       this.oldName = this.name.replace(/\.(md|markdown)$/i, "");   // a tab called after the document takes the new name
       this.file = moved; this.moving = false;
-      if (this.editing) { this.editor?.release(); this.editor = null; this.editing = false; }
+      if (this.editing) this.closeEditor(cx);
       this.reopen(cx, true);
       return;
     }

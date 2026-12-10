@@ -196,15 +196,28 @@ export class Actions {
       this.editor.focus();
       if (this.generatorPath) this.banner = `${this.name} is made by ${this.generatorPath.split("/").pop()}: what you change here goes on its next run. Change that file to keep it.`;
     } else {
-      this.save(cx, () => { this.editor?.release(); this.editor = null; this.editing = false; this.handle.focus(); });
+      this.save(cx, (cx) => { this.closeEditor(cx); this.handle.focus(); });
     }
     cx.notify();
   }
 
+  // Leaves the editor. Its state is freed only once the doc view has
+  // drawn in its place: a state freed while the last frame still holds the
+  // editor can't be drawn, and the pane shows blank for a moment.
+  closeEditor(cx) {
+    const ed = this.editor;
+    this.editor = null; this.editing = false;
+    if (!ed) return;
+    ed.blur();
+    cx.timer.after(500, () => ed.release());
+    cx.notify();
+  }
+
+  // THEN gets the cx that is live when it runs (the save may finish later).
   save(cx, then) {
-    if (!this.editor) { then?.(); return; }
+    if (!this.editor) { then?.(cx); return; }
     const text = this.editor.value(), was = this.base;
-    if (text === was) { this.dirty = false; then?.(); cx.notify(); return; }
+    if (text === was) { this.dirty = false; then?.(cx); cx.notify(); return; }
     if (this.saving) { cx.timer.after(150, (cx) => this.save(cx, then)); return; }
     this.saving = true;
     cx.spawn(async (cx) => {
@@ -214,7 +227,7 @@ export class Actions {
         this.dirty = this.editor ? this.editor.value() !== text : false;
         this.setSource(text, cx);
         this.banner = null;
-        then?.();
+        then?.(cx);
       } catch {
         this.conflict = true;
         this.banner = "The file changed on disk while you were editing.";
