@@ -963,7 +963,7 @@ class Tool(Block):
             out.append(f"  {GREY}└  done{RESET}")
             return out
         more = len(body) - 1
-        out.append(f"  {GREY}└  {clip(body[0].strip(), w - 12)}" + (f" (+{more} lines · ctrl-o)" if folded and more else "") + RESET)
+        out.append(f"  {GREY}└  {clip(body[0].strip(), w - 12)}" + (f"{GREY} (+{more} lines · ctrl-o)" if folded and more else "") + RESET)
         if not folded:
             shown = body[1:200]
             out += [f"     {GREY}{clip(l.expandtabs(4), w)}{RESET}" for l in shown]

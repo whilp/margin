@@ -347,6 +347,14 @@ class Frames(unittest.TestCase):
             c.mouse_event((button, 0, 0, True))
             self.assertEqual(c.scroll, 0)
 
+    def test_a_folded_tools_summary_stays_grey_when_cut(self):
+        c = self.chat(40, 8)
+        t = c.tool("t", "Bash(ls)")
+        c.tool_done("t", True, "x" * 100 + "\nmore")
+        row = t.lines(39, c)[1]
+        tail = row[row.rindex(screen.RESET, 0, row.index("(+1 lines")):]
+        self.assertIn(screen.GREY, tail)
+
     def test_window_matches_a_full_layout_after_changes(self):
         c = self.chat(40, 10)
         c.you("hello")
