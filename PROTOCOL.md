@@ -20,8 +20,7 @@ unreadable file is never overwritten.
 
 Top level: `version` (1), `sessions` (each backend's conversation id, by
 backend name, so it resumes after restarts: `{"claude": "<uuid>", "codex":
-"codex:<thread>"}`; the driver writes it, and reads an older file's
-top-level `session` as Claude's), `comments` (oldest first).
+"codex:<thread>"}`; the driver writes it), `comments` (oldest first).
 
 A comment:
 

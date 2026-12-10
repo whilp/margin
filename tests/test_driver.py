@@ -496,7 +496,7 @@ class Loading(unittest.TestCase):
         d = tempfile.mkdtemp()
         doc = os.path.join(d, "doc.md")
         open(doc, "w").write("x\n")
-        json.dump({"version": 1, "session": "old-claude", "comments": []}, open(margin.sidecar(doc), "w"))
+        json.dump({"version": 1, "sessions": {"claude": "old-claude"}, "comments": []}, open(margin.sidecar(doc), "w"))
         claude = backend.load("claude", cwd=d)
         self.assertEqual(Driver(doc, os.path.join(d, "ch"), None, claude, FakeScreen()).session, "old-claude")
         codex = backend.load("codex", cwd=d)
@@ -651,7 +651,7 @@ class Mapping(unittest.TestCase):
         self.doc = os.path.join(self.dir, "doc.md")
         open(self.doc, "w").write("The cat sat on teh mat.\n")
         self.side = margin.sidecar(self.doc)
-        self.write({"version": 1, "session": "s1", "comments": [
+        self.write({"version": 1, "sessions": {"claude": "s1"}, "comments": [
             self.comment("c1", "queued", ask={"kind": "comment", "doc": "doc.md", "id": "c1", "line": 1, "quote": "teh mat", "text": "fix"}),
             self.comment("c2", "queued", ask={"kind": "comment", "doc": "doc.md", "id": "c2", "line": 1, "quote": "cat", "text": "why a cat?"})]})
         self.be = FakeBackend()
@@ -1246,11 +1246,11 @@ class Mapping(unittest.TestCase):
         self.d.record.change(lambda d: d.update(sessions=None) or True)
         self.assertIsNone(self.d.record.session("fake"))
         self.d.on({"kind": "ready", "session": "s2", "model": "m"})
-        self.assertEqual(json.load(open(self.side))["sessions"], {"claude": "s1", "fake": "s2"})
+        self.assertEqual(json.load(open(self.side))["sessions"], {"fake": "s2"})
 
     def test_new_session_id_is_kept(self):
         self.d.on({"kind": "ready", "session": "s2", "model": "m"})
-        self.assertEqual(json.load(open(self.side))["sessions"], {"claude": "s1", "fake": "s2"})   # the old top-level one was Claude's
+        self.assertEqual(json.load(open(self.side))["sessions"], {"claude": "s1", "fake": "s2"})
 
     def test_shutdown_leaves_no_state(self):
         self.d.terminal = "t9"

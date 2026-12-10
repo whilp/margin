@@ -145,8 +145,7 @@ class Threads:
 
     def session(self, key):
         """The conversation id backend KEY keeps for this document. Each
-        backend has its own: ids mean nothing to another agent. (The
-        top-level session of older files was Claude's.)"""
+        backend has its own: ids mean nothing to another agent."""
         return saved_session(self.read() or {}, key)
 
     def session_or_new(self, key, make):
@@ -169,11 +168,9 @@ class Threads:
 
     def keep_session(self, key, session):
         def go(d):
-            if saved_session(d, key) == session and "session" not in d:
+            if saved_session(d, key) == session:
                 return False
             sessions_of(d)[key] = session
-            if "session" in d:            # an older file's: Claude's
-                sessions_of(d).setdefault("claude", d.pop("session"))
             return True
         self.change(go, retry=True)
 
@@ -196,10 +193,9 @@ class Threads:
 
 
 def saved_session(d, key):
-    """Backend KEY's conversation in the threads D (the top-level session
-    of older files was Claude's)."""
+    """Backend KEY's conversation in the threads D."""
     sessions = d.get("sessions")
-    return (sessions if isinstance(sessions, dict) else {}).get(key) or (d.get("session") if key == "claude" else None)
+    return (sessions if isinstance(sessions, dict) else {}).get(key)
 
 
 SYNC = ("thread", "message", "resolve", "reopen")
