@@ -70,7 +70,7 @@ class Driver(Pane):
         self.chat = chat or Chat()
         self.keys = Keys()
         self.editor = Editor(os.path.join(channel, "history"))
-        # The turn running: {id, comment, comments, about, texts, tools, edits, pairs, count, started, activity, out, begun?, stopping?}.
+        # The turn running: {id, comment, comments, about, texts, tools, before?, pairs, count, started, activity, out, begun?, stopping?}.
         # One at a time: ours from the moment its message is sent until a
         # turn_end names it, or the agent's own (id None) while nothing of ours is.
         self.turn = None
@@ -470,11 +470,8 @@ class Driver(Pane):
             self.note(f"No mode {mode!r}. Choose one of: {', '.join(modes)}.")
         elif self.safe(self.backend.set_mode, False, mode):
             self.mode = mode
-            try:                  # the next start uses it too
-                with open(mode_file(self.channel, self.backend_key), "w") as f:
-                    f.write(mode)
-            except OSError:
-                pass
+            with contextlib.suppress(OSError):      # the next start uses it too
+                margin.put(mode_file(self.channel, self.backend_key), mode)
             self.note(f"Mode: {mode}.")
         else:
             self.note(f"Couldn't change the mode to {mode}.")
