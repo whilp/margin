@@ -400,7 +400,8 @@ class Editor:
         self.hpos = len(self.history)
 
     def set(self, text, pos=None):
-        self.text, self.pos = text, len(text) if pos is None else pos
+        """A new draft: typing after it is a new undo step."""
+        self.text, self.pos, self.last = text, len(text) if pos is None else pos, None
 
     def snapshot(self, kind):
         """Remembers the draft before an edit; a run of typing is one undo."""

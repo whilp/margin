@@ -201,6 +201,15 @@ class Broken(unittest.TestCase):
 
 
 class EditorKeys(unittest.TestCase):
+    def test_undo_after_a_draft_put_back_returns_to_it(self):
+        e = Editor()
+        e.insert("a")
+        e.insert("b")
+        e.set("queued")                # a queued message back to edit, or the draft after a request's words
+        e.insert("!")
+        e.key("ctrl-_")
+        self.assertEqual(e.text, "queued")
+
     def test_kill_yank_undo(self):
         e = Editor()
         e.insert("hello world")
