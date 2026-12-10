@@ -211,13 +211,9 @@ def apply_sync(d, ev, agent, doc):
             return f"A thread from {agent} has no ref, so it can't be kept in step; it was left out"
         if c is None:
             quote = ev.get("quote") or ""
-            src = margin.read(doc)
-            at = margin.anchor(src, quote) if isinstance(src, str) else None
-            if not at:
+            c = margin.new_thread(d, margin.read(doc), quote, ref=ev["ref"])
+            if not c:
                 return f"A thread from {agent} is on a passage that isn't in the document: “{quote[:60]}”"
-            c = {"id": margin.next_id(d), "ref": ev.get("ref"), "quote": quote, "start": at[0], "end": at[1],
-                 "status": "answered", "created": margin.now(), "thread": []}
-            d["comments"].append(c)
             for m in ev.get("messages") or []:
                 add_message(c, m, agent)
             if ev.get("status") == "resolved":
@@ -240,13 +236,12 @@ def apply_to(c, ev, k, agent):
         changed = add_message(c, ev["message"], agent) if ev.get("message") else False
         if c.get("status") == "resolved":
             return changed
-        margin.resolve_comment(c)
-        c.pop("ask", None)
+        margin.set_resolved(c, True)
         return True
     if k == "reopen":
         if c.get("status") != "resolved":
             return False
-        c["status"] = c.pop("was", None) or "answered"
+        margin.set_resolved(c, False)
         return True
     return f"Margin doesn't know {agent}'s {k!r} event"
 

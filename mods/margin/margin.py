@@ -410,13 +410,31 @@ def anchor(src, quote):
     return u16(src[:at]), u16(src[:at]) + u16(quote)
 
 
-def resolve_comment(c):
-    """Comment C resolved, as the mod resolves it (protocol.js setResolved):
-    an interrupted or failed status is kept in was, so a reopen brings back
-    its Resend, and so is sent, so the turn's end still lands there."""
-    if c.get("status") in ("interrupted", "error", "sent"):
-        c["was"] = c["status"]
-    c["status"] = "resolved"
+def set_resolved(c, on):
+    """Comment C resolved (ON) or reopened, as the mod does it (protocol.js
+    setResolved): an interrupted or failed status is kept in was, so a
+    reopen brings back its Resend, and so is sent, so the turn's end still
+    lands there; a reopen brings back was, else answered."""
+    if on:
+        if c.get("status") in ("interrupted", "error", "sent"):
+            c["was"] = c["status"]
+        c["status"] = "resolved"
+        c.pop("ask", None)
+    elif c.get("status") == "resolved":
+        c["status"] = c.pop("was", None) or "answered"
+
+
+def new_thread(data, src, quote, **fields):
+    """A thread the agent starts on the first exact match of QUOTE in SRC
+    (the document's text), with FIELDS, added to DATA. None when SRC
+    doesn't hold QUOTE."""
+    at = anchor(src, quote) if isinstance(src, str) else None
+    if not at:
+        return None
+    c = dict({"id": next_id(data), "quote": quote, "start": at[0], "end": at[1], "status": "answered",
+              "created": now(), "thread": []}, **fields)
+    data["comments"].append(c)
+    return c
 
 
 def next_id(data):
@@ -458,7 +476,7 @@ def command(doc, argv, name=None):
                 return False
             if len(rest) == 2:
                 c.setdefault("thread", []).append(said(rest[1], name))
-            resolve_comment(c)
+            set_resolved(c, True)
             return c["id"]
         done = update(doc, resolve)
         return (f"resolved {done}" if done else f"{rest[0]} stays open: your final message answers it and the person "
@@ -470,15 +488,12 @@ def command(doc, argv, name=None):
             raise MarginError(f"margin: no document at {doc}")
         if isinstance(src, bytes):
             raise MarginError(f"margin: {doc} isn't UTF-8 text, so it can't hold threads")
-        at = anchor(src, quote)
-        if not at:
-            raise MarginError("margin: quote not found in the document; copy it exactly")
 
         def comment(data):
-            cid = next_id(data)
-            data["comments"].append({"id": cid, "quote": quote, "start": at[0], "end": at[1], "status": "answered",
-                                     "created": now(), "thread": [said(text, name)]})
-            return cid
+            c = new_thread(data, src, quote, thread=[said(text, name)])
+            if not c:
+                raise MarginError("margin: quote not found in the document; copy it exactly")
+            return c["id"]
         return f"commented {update(doc, comment)}"
     raise Usage(cmd)
 

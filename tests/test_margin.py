@@ -160,8 +160,10 @@ class AgentReplies(unittest.TestCase):
     def test_resolving_a_sent_thread_keeps_it_in_flight(self):
         # As protocol.js setResolved: a remote agent's resolve mid-turn keeps was, so the turn's end (or recovery) still lands.
         c = {"id": "c1", "status": "sent"}
-        margin.resolve_comment(c)
+        margin.set_resolved(c, True)
         self.assertEqual((c["status"], c["was"]), ("resolved", "sent"))
+        margin.set_resolved(c, False)
+        self.assertEqual(c, {"id": "c1", "status": "sent"})
 
 class Move(unittest.TestCase):
     """margin.move renames a document with what Margin keeps beside it."""
