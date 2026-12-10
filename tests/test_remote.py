@@ -181,6 +181,34 @@ class Remote(unittest.TestCase):
             self.d.on(ev)
         self.assertEqual((self.threads(), self.be.thread is not None), (before, True))
 
+    def test_a_poller_left_running_by_a_fast_restart_changes_nothing(self):
+        # stop() waits only so long for its poller: one stuck in a request outlives it.
+        for stale in ({"events": [{"type": "said", "text": "stale"}], "next": 99}, OSError("connection reset")):
+            gate, polls = threading.Event(), []
+
+            def call(method, path, body=None):
+                if method == "POST":
+                    return {"session": "s", "model": "m"}
+                polls.append(threading.current_thread())
+                if polls[0] is not threading.current_thread():
+                    time.sleep(0.05)
+                    return {"events": [], "next": 0}
+                gate.wait(5)                   # the first poller: stuck until let go
+                if isinstance(stale, Exception):
+                    raise stale
+                return stale
+            self.be.call = call
+            self.be.start("s")
+            while not polls:
+                time.sleep(0.01)
+            stuck, self.be.thread = self.be.thread, None     # as if stop()'s join gave up on it
+            self.be.start("s")
+            gate.set()
+            stuck.join(5)
+            self.assertEqual([e["kind"] for e in self.be.read()], ["ready", "ready"], stale)
+            self.assertEqual((self.be.after, self.be.alive()), (0, True), stale)
+            self.be.stop()
+
     def test_the_same_sync_twice_changes_nothing(self):
         self.run_turn()
         before = self.threads()

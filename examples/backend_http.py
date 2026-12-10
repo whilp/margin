@@ -52,6 +52,8 @@ class HTTP(Backend):
         self.wake, self.waker = os.pipe()
         os.set_blocking(self.wake, False)
         self.running = False
+        self.halt = threading.Event()   # the running poller's own stop flag: one that outlives stop() stays stopped
+        self.halt.set()
         self.after = 0             # the agent's event cursor: kept across a reconnect, so nothing replays
 
     def call(self, method, path, body=None):
@@ -91,25 +93,33 @@ class HTTP(Backend):
         if got["session"] != self.session:
             self.after = 0         # a new conversation: its events from the start; the same one: only what's new
         self.session = got["session"]
-        self.running = True
-        self.thread = threading.Thread(target=self.poll, daemon=True)
-        self.thread.start()
+        self.running, self.halt = True, threading.Event()
+        self.thread = threading.Thread(target=self.poll, args=(self.halt, self.session), daemon=True)
         self.push([{"kind": "ready", "session": self.session, "model": got.get("model")}])
+        self.thread.start()
 
-    def poll(self):
+    def poll(self, halt, session):
         """The I/O thread: waits on the agent's events, keeps them as
-        Margin's, and wakes the driver through the pipe."""
-        while self.running:
+        Margin's, and wakes the driver through the pipe. Once HALT is set
+        (stop(), even one that gave up waiting for it) what it gets is
+        dropped: a poller of a later start() owns the events then."""
+        while not halt.is_set():
             try:
-                got = self.call("GET", f"/sessions/{self.session}/events?after={self.after}")
+                got = self.call("GET", f"/sessions/{session}/events?after={self.after}")
                 evs = [e for ev in got.get("events", []) for e in translate(ev)]
             except Exception as e:     # lost, or an answer we can't read: either way the agent is gone
-                if self.running:
+                evs, got = [{"kind": "exit", "code": 1, "error": f"Lost the agent at {self.url}: {e}"}], None
+            with self.lock:
+                if halt.is_set():
+                    return
+                if got is None:
+                    halt.set()
                     self.running = False
-                    self.push([{"kind": "exit", "code": 1, "error": f"Lost the agent at {self.url}: {e}"}])
-                return
-            self.after = got.get("next", self.after)
-            self.push(evs)
+                else:
+                    self.after = got.get("next", self.after)
+                self.events += evs
+            if evs:
+                os.write(self.waker, b".")
 
     def push(self, evs):
         if evs:
@@ -147,7 +157,9 @@ class HTTP(Backend):
         return self.running
 
     def stop(self):
-        self.running = False
+        with self.lock:
+            self.halt.set()
+            self.running = False
         if self.thread:
             self.thread.join(6)    # longer than one request's timeout
         self.thread = None
