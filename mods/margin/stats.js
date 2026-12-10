@@ -57,7 +57,7 @@ export const actionOf = (id) => String(id).split("-").filter((p) => !/\d/.test(p
 // "res" (Resolve) counts with x; null for a control whose action is
 // tracked where it lands (Reply and Send now: submitReply tracks "reply").
 const CONTROLS = {
-  "res": "resolve", "reply": "startReply", "edit": "startEdit", "send-drafts": "sendDrafts", "regen": "makeDoc", "keys": "help",
+  "res": "resolve", "reply": "startReply", "edit": "startEdit", "send-drafts": null, "regen": "makeDoc", "keys": "help",
   "walk": "cycleOrder", "agent-state": "toggleTerminal", "resolved": "toggleResolved", "fold": "close thread", "more": "show more",
   "r-keep": null, "r-now": null, "r-send": null, "r-cancel": "cancel", "r-quote": "insertQuote", "act": "card action",
   "pvo": "open image", "pvc": "close image", "chx": "remove image", "discard": "take theirs", "keep": "keep mine",

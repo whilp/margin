@@ -792,7 +792,7 @@ A last line here.
   eq("verbOf: the last view method a key calls, with its word", [stats.verbOf((v) => v.go(0, "top")), stats.verbOf((v) => { const c = v.current(); if (c) v.resolve(c.id); }),
     stats.verbOf((v) => v.startHints("select")), stats.verbOf(stats.named("help", () => {}))], ["go", "resolve", "startHints select", "help"]);
   eq("actionOf drops the parts that name one thing", [stats.actionOf("chx-c3-1"), stats.actionOf("send-drafts"), stats.actionOf("perm-p1-allow")], ["chx", "send-drafts", "perm-allow"]);
-  eq("controlAction names a control as its key does", [stats.controlAction("res-c1"), stats.controlAction("r-send-c1"), stats.controlAction("regen")], ["resolve", null, "makeDoc"]);
+  eq("controlAction names a control as its key does", [stats.controlAction("res-c1"), stats.controlAction("r-send-c1"), stats.controlAction("regen"), stats.controlAction("send-drafts")], ["resolve", null, "makeDoc", null]);
   stats.reset();
   const { v, cx, file } = await mount("# T\n\nOne two three.\n\nFour five.\n", { version: 1, comments: [comment("c1", "One two three.", "two", "answered"), comment("c2", "Four five.", "five", "answered")] });
   layout(v, cx);
