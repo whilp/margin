@@ -179,7 +179,6 @@ class CLI(Process):
     links = ()
 
     def start(self, session):
-        self.stop()
         self.spawn([self.exe, "run", *self.args])
         shell = "shell" in self.features and self.script
         msg = {"call": "start", "session": session, "doc": self.doc, "cwd": self.cwd, "mode": self.mode, "allow": self.allow,

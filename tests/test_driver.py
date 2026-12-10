@@ -473,6 +473,22 @@ class Loading(unittest.TestCase):
             return [{"kind": "exit", "code": 1, "error": "no"}]
         out = self.real("import sys, time; print('{}', flush=True); print('x', file=sys.stderr, flush=True); sys.stdin.read()", parse)
         self.assertEqual(out[-1]["kind"], "exit")
+    def test_spawning_again_ends_the_last_process(self):
+        # Never two agents: a start (Claude's and Codex's spawn without a
+        # stop of their own) ends the process before it, pipes and all.
+        class P(backend.Process):
+            def start(self, session):
+                self.spawn([sys.executable, "-c", "import sys; sys.stdin.read()"])
+        p = P("/tmp")
+        p.start(None)
+        first = p.proc
+        p.start(None)
+        try:
+            self.assertIsNotNone(first.poll())
+            self.assertTrue(first.stdout.closed)
+        finally:
+            p.stop()
+
     def test_a_mode_the_backend_lacks_is_dropped(self):
         self.assertEqual(Claude("/w", mode="untrusted").mode, None)     # a Codex mode
         self.assertEqual(Claude("/w", mode="acceptEdits").mode, "acceptEdits")
