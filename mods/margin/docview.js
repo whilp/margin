@@ -33,18 +33,17 @@ export class DocView {
     const key = (r, j) => `${r === 0 ? "h" : "b"}|${shown(all[r][j]).md}`;
     const cw = (r, j) => (this.tw[key(r, j)] ?? plainCell(shown(all[r][j]).md).length * CHAR_W) + 2;
     // Once every cell is measured the copy goes (it cost a layout every frame), and the widths are kept.
-    // A time's label changes ("59m ago", "1h ago", or its full time after a click), so a table with
-    // times checks again each frame: a new label is measured, a known one is looked up.
-    const timed = (tbl.timed ??= all.some((row) => row.some((c) => timesIn(c.text).length)));
+    // A time's label changes ("59m ago", "1h ago"), so a table with times checks again
+    // each frame: a new label is measured, a known one is looked up.
+    const timed = (tbl.timed ??= all.some((row) => row.some((c) => (c.times ??= timesIn(c.text)).length)));
     const every = () => all.every((row, r) => row.every((_, j) => this.tw[key(r, j)] !== undefined));
     const measured = timed ? every() : (tbl.measured ||= every());
     const w = (measured && !timed && tbl.w) || columnWidths(tbl, cw);
     if (measured) tbl.w = w;
-    const pieces = (c) => [plainCell(shown(c).md) || " "];
     const probe = measured ? null : v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).children(all.flatMap((row, r) => row.map((c, j) =>
       h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1).font_weight(600))
         .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
-        .children(pieces(c)))));
+        .child(plainCell(shown(c).md) || " "))));
     // With no card beside it, a table may run on across the gutter.
     const g = columns(this.docW), avail = wide ? g.content : this.docW ? g.text : MEASURE;
     const sum = (a) => a.reduce((x, y) => x + y, 0), total = sum(w);

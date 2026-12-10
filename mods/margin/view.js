@@ -140,8 +140,8 @@ export const TABLE_TEXT = 15, CHAR_W = 8.8, CELL_PAD = 10;
 export const TABLE_ROW = Math.round(TABLE_TEXT * 1.4) + 10;
 
 // A cell's text as the hidden copy measures it: link targets and emphasis
-// marks left out (a time's marks are links) and escapes shown as
-// their character, as the Markdown draws them.
+// marks left out and escapes shown as their character, as the Markdown
+// draws them.
 export const plainCell = (x) => x.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\\([^\w\s])|[*_`]/g, (m, e) => e ?? "");
 
 // Each column's alignment: as the delimiter row says, else right for a
@@ -181,9 +181,9 @@ export function columnMarkdown(tbl, j, prefix, show = (c) => shownText(c.text)) 
 
 // ------------------------------------------------------------ timestamps
 
-// <time datetime="2026-12-09T15:02:00Z">Dec 9, 15:02</time> shows as "2m
-// ago" (other Markdown views show its own text). The label is worked out when the block is drawn;
-// nothing redraws it on a timer.
+// <time datetime="2026-12-09T15:02:00Z">Dec 9, 15:02</time> shows as
+// "⸤2m ago⸥" (other Markdown views show its own text). The label is worked
+// out when the block is drawn; nothing redraws it on a timer.
 
 // The <time> tags in TEXT (offsets in it) outside code: {start, end, at,
 // day, own}, AT the time in ms (NaN when datetime doesn't parse; it shows

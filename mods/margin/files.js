@@ -132,7 +132,7 @@ export class Files {
         next = arm();
         if (paths === null) { await new Promise((r) => cx.timer.after(2000, r)); paths = [this.file, this.side]; }
         // An image the document shows, changed in place: copied again (margin.py names the copy by its time).
-        if (paths?.some((p) => this.images.has(p) || [...this.images.keys()].some((k) => p.endsWith(k)))) this.refreshImages(paths, cx);
+        if (paths) this.refreshImages(paths, cx);
         // The watch reports real paths: on macOS /tmp/x comes back as
         // /private/tmp/x. A path that ends with ours is ours.
         if (!paths?.some((p) => [this.file, this.side, this.dir].some((f) => p === f || p.endsWith(f)))) continue;
