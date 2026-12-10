@@ -21,6 +21,7 @@ from helpers import alive  # noqa: E402
 import links  # noqa: E402
 import log  # noqa: E402
 import margin  # noqa: E402
+import store  # noqa: E402
 from driver import Driver  # noqa: E402
 from test_driver import FakeScreen  # noqa: E402
 
@@ -59,8 +60,7 @@ class Programs(unittest.TestCase):
         self.assertIn("echo", backend.names())
         cls = backend.find_class("echo")
         self.assertEqual((cls.name, cls.links, cls.features, cls.modes), ("Echo", ("^echo:",), ("open-link",), ()))
-        with open(os.path.join(self.data, "backends.json")) as f:
-            self.assertIn("margin-echo", next(iter(json.load(f))))
+        self.assertEqual(store.described(os.path.join(self.bin, "margin-echo"))["describe"]["name"], "Echo")
         # The answer is kept: a second look runs nothing, until the program changes.
         log = os.path.join(self.data, "asked")
         self.program("counted", f"""echo x >> {log}\necho '{{"name": "Counted"}}'\n""")

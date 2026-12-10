@@ -60,17 +60,15 @@ import json
 import os
 from asks import TOOL, system_prompt, wording
 from backend import NAME, Process, run_checked
+import log
+import store
 
 PROTOCOL = 1
 
 
 def data_dir():
-    """<app home>/data/margin, where margin.py is installed in <app
-    home>/mods/margin/; MARGIN_DATA picks another."""
-    if os.environ.get("MARGIN_DATA"):
-        return os.environ["MARGIN_DATA"]
-    home = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    return os.path.join(home, "data", "margin")
+    """<app home>/data/margin (log.data_dir; MARGIN_DATA picks another)."""
+    return log.data_dir()
 
 
 def programs(path=True):
@@ -105,21 +103,15 @@ def call(path, *args, secs=20, cwd=None, env=None):
 
 
 def describe(path):
-    """What program PATH says it is (`describe`), kept in data/backends.json
-    until the program's file changes. A failure is kept too, so a program
+    """What program PATH says it is (`describe`), kept in margin.db
+    (store.described) until the program's file changes. A failure is kept too, so a program
     that won't answer isn't asked again (and waited for) until it changes."""
     try:
         st = os.stat(path)
     except OSError as e:
         raise RuntimeError(f"can't run {path}: {e.strerror or e}") from None
     stamp = [st.st_mtime_ns, st.st_size]
-    cache = os.path.join(data_dir(), "backends.json")
-    try:
-        with open(cache) as f:
-            kept = json.load(f)
-    except (OSError, ValueError):
-        kept = {}
-    hit = kept.get(path) if isinstance(kept, dict) else None
+    hit = store.described(path)
     if isinstance(hit, dict) and hit.get("stamp") == stamp:
         if isinstance(hit.get("describe"), dict):
             return hit["describe"]
@@ -134,16 +126,7 @@ def describe(path):
         error = None
     except RuntimeError as e:
         error = e
-    kept = kept if isinstance(kept, dict) else {}
-    kept[path] = {"stamp": stamp, "error": str(error)} if error else {"stamp": stamp, "describe": got}
-    try:
-        os.makedirs(os.path.dirname(cache), exist_ok=True)
-        tmp = cache + f".{os.getpid()}"
-        with open(tmp, "w") as f:
-            json.dump(kept, f, indent=1)
-        os.replace(tmp, cache)
-    except OSError:
-        pass                      # a read-only home: ask again next time
+    store.set_described(path, stamp, None if error else got, str(error) if error else None)   # unwritable: asked again next time
     if error:
         raise error
     return got

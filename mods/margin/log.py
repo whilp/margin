@@ -45,9 +45,10 @@ def path():
 _conn, _lock = {}, threading.Lock()
 
 
-def db():
-    """This process's connection to log.db (one per path), or None."""
-    p = path()
+def connect(p, schema):
+    """This process's connection to the SQLite file P (one per path), its
+    tables made with SCHEMA; None when it can't be opened. Shared with
+    store.py (margin.db). Callers hold _lock while they use it."""
     with _lock:
         c = _conn.get(p)
         if c is None:
@@ -55,11 +56,16 @@ def db():
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 c = sqlite3.connect(p, timeout=2, check_same_thread=False, isolation_level=None)
                 c.execute("pragma journal_mode=wal")
-                c.executescript(SCHEMA)
+                c.executescript(schema)
             except (sqlite3.Error, OSError):
                 return None
             _conn[p] = c
         return c
+
+
+def db():
+    """This process's connection to log.db, or None."""
+    return connect(path(), SCHEMA)
 
 
 def setting(key, default=None):

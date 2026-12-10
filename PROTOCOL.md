@@ -164,7 +164,11 @@ still being written):
   driver moves the document, its threads file and its pictures
   (`margin.py`'s `move`), then the backend's files (`moved`).
 
-Other files there: `lock` (one driver per document), `mode.<backend>` (the
-mode set with `/mode`; a mode the backend doesn't have is ignored), `history` (the pane's input history), `windows.json`
-(context window sizes by model, so a resumed conversation shows how full it
-is at once).
+Another file there: `lock` (one driver per document). The driver's own
+state is not in the channel: `data/margin/margin.db` (SQLite, `store.py`)
+keeps, per document, the mode set with `/mode` (a mode the backend doesn't
+have is ignored), the pane's input history, context window sizes by model
+(so a resumed conversation shows how full it is at once) and the margin tool
+calls run; the mod never reads it. A driver reads in the files an older
+Margin kept here (`mode.<backend>`, `history`, `windows.json`,
+`margined.json`) and removes them.

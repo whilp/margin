@@ -359,22 +359,41 @@ def _unescape(line):
     return re.sub(r"\\([n\\])", lambda m: "\n" if m.group(1) == "n" else "\\", line)
 
 
+class FileHistory:
+    """History in a file, one line per message (\\n for a newline)."""
+
+    def __init__(self, path):
+        self.path = path
+
+    def load(self):
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                return [_unescape(l.rstrip("\n")) for l in f]
+        except OSError:
+            return []
+
+    def add(self, text):
+        try:
+            with open(self.path, "a", encoding="utf-8") as f:
+                f.write(text.replace("\\", "\\\\").replace("\n", "\\n") + "\n")
+        except OSError:
+            pass
+
+
 class Editor:
     """A readline-style multi-line input: ⏎ sends; ctrl-j, alt-⏎, ⇧⏎ or a
     trailing backslash make a newline; ↑ ↓ move between lines and then
     through history; emacs keys with a kill ring (ctrl-y) and undo (ctrl-_)."""
 
-    def __init__(self, history_file=None):
+    def __init__(self, history=None):
+        """HISTORY keeps what was sent: an object with load() -> [text]
+        and add(text) (the driver's: store.History), or a file's path."""
         self.text, self.pos = "", 0
         self.history, self.hpos, self.saved = [], 0, ""
-        self.hfile = history_file
+        self.hstore = FileHistory(history) if isinstance(history, str) else history
         self.killed, self.undos, self.last = "", [], None
-        if history_file:
-            try:
-                with open(history_file, encoding="utf-8") as f:
-                    self.history = [_unescape(l.rstrip("\n")) for l in f][-500:]
-            except OSError:
-                pass
+        if self.hstore:
+            self.history = self.hstore.load()[-500:]
         self.hpos = len(self.history)
 
     def set(self, text, pos=None):
@@ -398,12 +417,8 @@ class Editor:
     def remember(self, text):
         if text.strip() and (not self.history or self.history[-1] != text):
             self.history.append(text)
-            if self.hfile:
-                try:
-                    with open(self.hfile, "a", encoding="utf-8") as f:
-                        f.write(text.replace("\\", "\\\\").replace("\n", "\\n") + "\n")
-                except OSError:
-                    pass
+            if self.hstore:
+                self.hstore.add(text)
         self.hpos = len(self.history)
 
     def take(self):

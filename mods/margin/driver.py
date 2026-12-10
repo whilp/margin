@@ -43,6 +43,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import backend  # noqa: E402
 import log  # noqa: E402
 import margin  # noqa: E402
+import store  # noqa: E402
 from asks import short, tool_argv  # noqa: E402
 from backend import command_title  # noqa: E402
 from pane import Pane, current_question  # noqa: E402
@@ -68,9 +69,10 @@ class Driver(Pane):
         self.name = os.path.basename(self.doc)
         self.doc_real = os.path.realpath(self.doc)
         os.makedirs(os.path.join(channel, "inbox"), exist_ok=True)
+        store.adopt(self.doc, channel)    # what an older Margin kept in files here, into margin.db
         self.chat = chat or Chat()
         self.keys = Keys()
-        self.editor = Editor(os.path.join(channel, "history"))
+        self.editor = Editor(store.History(self.doc))
         # The turn running: {id, comment, comments, about, texts, tools, before?, pairs, count, started, activity, out, begun?, stopping?}.
         # One at a time: ours from the moment its message is sent until a
         # turn_end names it, or the agent's own (id None) while nothing of ours is.
@@ -394,7 +396,7 @@ class Driver(Pane):
         """The agent's margin tool call (asks.TOOL), for an agent that has
         no shell here: run as margin.py would, on this document, as this
         agent; shown like a tool; the result goes back to the backend."""
-        key = str(ev["id"])               # as JSON keeps it (margined.json)
+        key = str(ev["id"])               # as margin.db keeps it
         if key in self.margined:          # replayed (a backend that reconnected): its result again, not a second run
             self.call(self.backend.margin_done, ev["id"], *self.margined[key])
             return
@@ -418,30 +420,25 @@ class Driver(Pane):
         self.margined[key] = [ok, out]
         while len(self.margined) > 500:
             self.margined.pop(next(iter(self.margined)))
-        # Kept on disk too: a reload (execv) or a restart after a crash
+        # Kept in margin.db too: a reload (execv) or a restart after a crash
         # must not run a call again that a reconnecting backend replays.
-        with contextlib.suppress(OSError):       # a full disk is no reason to stop
-            margin.put(os.path.join(self.channel, "margined.json"), self.margined)
+        store.add_margined(self.doc, key, ok, out)
         self.call(self.backend.margin_done, ev["id"], ok, out)
 
     def load_margined(self):
         """The margin calls an earlier driver for this document ran (margin())."""
-        got = read_json(os.path.join(self.channel, "margined.json")) or {}
-        return {k: v for k, v in got.items() if isinstance(v, list) and len(v) == 2}
+        return store.margined(self.doc)
 
     def windows(self):
         """Context window sizes seen before, by model, so a resumed
         conversation shows how full it is before its first turn."""
-        return read_json(os.path.join(self.channel, "windows.json")) or {}
+        return store.windows(self.doc)
 
     def remember_window(self):
         if not self.model:
             return
-        w = self.windows()
-        if w.get(self.model) != self.window:
-            w[self.model] = self.window
-            with contextlib.suppress(OSError):
-                margin.put(os.path.join(self.channel, "windows.json"), w)
+        if self.windows().get(self.model) != self.window:
+            store.set_window(self.doc, self.model, self.window)
 
     def finish(self, ev):
         """A turn ended. It answers the comments whose turn ids it names; a
@@ -484,8 +481,7 @@ class Driver(Pane):
             self.note(f"No mode {mode!r}. Choose one of: {', '.join(modes)}.")
         elif self.safe(self.backend.set_mode, False, mode):
             self.mode = mode
-            with contextlib.suppress(OSError):      # the next start uses it too
-                margin.put(mode_file(self.channel, self.backend_key), mode)
+            store.set_mode(self.doc, self.backend_key, mode)     # the next start uses it too
             self.note(f"Mode: {mode}.")
         else:
             self.note(f"Couldn't change the mode to {mode}.")
@@ -801,6 +797,7 @@ class Driver(Pane):
         except (margin.MarginError, OSError) as e:
             self.note(f"Margin couldn't rename {self.name} to {name}: {plain(str(e))}", MINUS)
             return
+        store.moved(self.doc, new)
         try:
             self.backend.moved(self.doc, new)
         except Exception as e:
@@ -901,19 +898,6 @@ def restore_tty(old):
             pass          # the terminal is gone (the pane closed)
 
 
-def mode_file(channel, key):
-    """Where /mode is kept: one file per backend, since modes differ."""
-    return os.path.join(channel, f"mode.{key}")
-
-
-def saved_mode(channel, key):
-    try:
-        with open(mode_file(channel, key)) as f:
-            return f.read().strip() or None
-    except OSError:
-        return None
-
-
 def main(argv):
     ap = argparse.ArgumentParser(prog="driver.py")
     ap.add_argument("doc")
@@ -926,7 +910,8 @@ def main(argv):
     a = ap.parse_args(argv)
     doc = os.path.abspath(a.doc)
     os.makedirs(a.channel, exist_ok=True)
-    mode = saved_mode(a.channel, a.backend) or a.mode or os.environ.get("MARGIN_PERMISSION_MODE") or None
+    store.adopt(doc, a.channel)                  # mode.<backend> files from an older Margin, before the mode is read
+    mode = store.mode(doc, a.backend) or a.mode or os.environ.get("MARGIN_PERMISSION_MODE") or None
     try:
         agent = backend.load(a.backend, cwd=os.path.dirname(doc), doc=doc, script=a.script, mode=mode, allow=a.allow, args=a.args)
     except LookupError as e:

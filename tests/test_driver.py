@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
 sys.dont_write_bytecode = True
 import margin  # noqa: E402
+import store  # noqa: E402
 import screen  # noqa: E402
 import backend  # noqa: E402
 from backend_claude import EFFORT, Claude  # noqa: E402
@@ -1165,7 +1166,7 @@ class Mapping(unittest.TestCase):
     def test_mode(self):
         self.d.submit("/mode auto")
         self.assertEqual((self.be.mode, self.d.mode), ("auto", "auto"))
-        self.assertEqual(open(os.path.join(self.dir, "chan", "mode.fake")).read(), "auto")
+        self.assertEqual(store.mode(self.d.doc, "fake"), "auto")          # the next start uses it
         self.d.submit("/mode nope")
         self.assertEqual(self.be.mode, "auto")
 

@@ -212,7 +212,7 @@ for edits and commands), `acceptEdits` (edits without asking), `auto`
 (Claude's classifier decides), `plan`. Margin picks it in this order:
 
 1. `/mode <mode>` typed in the pane: changes the running session at once and
-   is kept for this document (`mode.<backend>` in its channel folder).
+   is kept for this document (in `margin.db`, per backend).
 2. The tab's `permission_mode` prop
    (`{"mod":"margin","props":{"file":…,"permission_mode":"auto"}}`),
    or `MARGIN_PERMISSION_MODE` in the driver's environment.
@@ -285,6 +285,10 @@ here (Opus 5.5), until Claude names its own.
   its backend and the last rows; `margin.py debug --trace on` also keeps
   every JSON line to and from a backend's process, until `--trace off`.
   Old rows go after 14 days.
+- **Margin's own state**, `data/margin/margin.db` (SQLite, `store.py`), is
+  also internal: per document, the `/mode` chosen, the pane's input
+  history, context window sizes and the margin tool calls run; and what
+  each `margin-<name>` program said it is. It follows a rename.
 
 ### Other agents
 
