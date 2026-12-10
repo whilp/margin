@@ -979,14 +979,10 @@ class Tool(Block):
 class Ask(Block):
     """A permission request, with what it would do (a diff, a command)."""
 
-    def __init__(self, req, agent, preview):
+    def __init__(self, req, agent):
         super().__init__()
         self.req, self.agent = req, agent
-        self.ask = {"preview": preview, "said": None}
-
-    def resolve(self, said):
-        self.ask["said"] = said
-        self.touch()
+        self.ask = None          # Chat.ask sets it: {"preview": fn, "said": str|None}
 
     def render(self, width, chat):
         title = self.req.get("title") or self.req.get("tool") or "a tool"
@@ -1066,10 +1062,7 @@ class Chat:
     # -------------------------------------------------------- content
 
     def add(self, block):
-        if self.stream is not None and not isinstance(block, Agent):
-            self.end_stream()
-        if self.thought is not None:
-            self.end_thought()
+        self.end_stream()                # a new block ends the streamed text and thought
         block.at, block.watch = len(self.blocks), self.changed
         self.blocks.append(block)
         self.dirty.add(block.at)
@@ -1150,16 +1143,14 @@ class Chat:
     def ask(self, req, agent, preview):
         """A permission request: shown inside its tool call when there is
         one, else as a block of its own. Returns a resolve(said) function."""
-        t = self.tools.get(req.get("tool_id"))
-        if t is not None:
-            t.ask = {"preview": preview, "said": None}
-            t.touch()
+        b = self.tools.get(req.get("tool_id")) or self.add(Ask(req, agent))
+        b.ask = {"preview": preview, "said": None}
+        b.touch()
 
-            def resolve(said):
-                t.ask["said"] = said
-                t.touch()
-            return resolve
-        return self.add(Ask(req, agent, preview)).resolve
+        def resolve(said):
+            b.ask["said"] = said
+            b.touch()
+        return resolve
 
     def tool_done(self, tid, ok, output):
         t = self.tools.pop(tid, None)
