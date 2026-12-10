@@ -204,8 +204,6 @@ class CLI(Process):
         self.write({"call": "margin_done", "id": id, "ok": ok, "output": output})
 
     def set_mode(self, mode):
-        if self.modes and mode not in self.modes:
-            return False
         self.mode = mode
         return self.write({"call": "set_mode", "mode": mode}) if self.proc else True
 

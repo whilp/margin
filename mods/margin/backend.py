@@ -310,7 +310,9 @@ class Backend:
         return dict(os.environ, MARGIN_AGENT=self.name)
 
     def set_mode(self, mode):
-        return False
+        """MODE, one of `modes` (the driver checks), for the next start."""
+        self.mode = mode
+        return True
 
     def known(self, session):
         return False

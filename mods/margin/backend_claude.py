@@ -193,8 +193,6 @@ class Claude(Process):
     def set_mode(self, mode):
         """Changes the permission mode of the running session, and of the
         next start."""
-        if mode not in self.modes:
-            return False
         self.mode = mode
         return not self.alive() or self.control_request({"subtype": "set_permission_mode", "mode": mode})
 

@@ -258,7 +258,6 @@ class ClaudeTurns(unittest.TestCase):
         self.c.proc = type("P", (), {"poll": lambda self: None})()
         self.assertTrue(self.c.set_mode("auto"))
         self.assertEqual(self.out[-1]["request"], {"subtype": "set_permission_mode", "mode": "auto"})
-        self.assertFalse(self.c.set_mode("yolo"))
         ready = self.c.parse({"type": "system", "subtype": "init", "session_id": "s", "model": "m", "permissionMode": "auto"})[0]
         self.assertEqual(ready["mode"], "auto")
         bash = self.c.parse({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": "ls"}}})[0]

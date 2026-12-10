@@ -212,12 +212,6 @@ class Codex(Process):
             return True
         return False
 
-    def set_mode(self, mode):
-        if mode not in self.modes:
-            return False
-        self.mode = mode          # takes effect on the next turn/start
-        return True
-
     def answer(self, req, decision, message=None, answers=None):
         rid, questions = self.requests.pop(req["id"], (None, None))
         if rid is None:
