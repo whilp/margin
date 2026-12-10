@@ -659,11 +659,13 @@ class Keys:
                     # Esc, then a key's sequence: how some terminals send
                     # alt (option as meta) with an arrow. One alt- key, never
                     # a real Esc (that would stop the turn or deny a request).
+                    # A mouse report, focus change or paste after Esc is no
+                    # key: the Esc is real.
                     inner = CSI.match(s, 1) if s[2] == "[" else None
                     seq = inner.group(0) if inner else s[1:4] if s[2] == "O" and len(s) >= 4 else None
-                    name = seq and (KEYS.get(seq) or (_csi_u(seq) if inner else None))
-                    if name:
-                        out.append(("key", name if name.startswith("alt-") else "alt-" + name))
+                    if seq and not seq.startswith(("\x1b[<", "\x1b[M", "\x1b[I", "\x1b[O", PASTE_START)):
+                        name = KEYS.get(seq) or (_csi_u(seq) if inner else None)
+                        out.append(("key", "unknown" if not name else name if name.startswith("alt-") else "alt-" + name))
                         s = s[1 + len(seq):]
                         continue
                     if not seq and not final:

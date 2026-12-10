@@ -152,6 +152,13 @@ class Decoder(unittest.TestCase):
         self.assertEqual(k.feed("D"), [("key", "alt-left")])
         self.assertEqual(screen.keys("\x1b\x1b"), [("key", "escape"), ("key", "escape")])
 
+    def test_esc_before_a_key_it_does_not_know_is_no_real_esc(self):
+        # alt-F3 and alt-F5 with option as meta: an unknown key, never an Esc that stops the turn.
+        self.assertEqual(screen.keys("\x1b\x1bOR\x1b\x1b[15~"), [("key", "unknown"), ("key", "unknown")])
+        # Esc then a mouse report or a paste: the Esc was pressed.
+        self.assertEqual(screen.keys("\x1b\x1b[<0;1;1M"), [("key", "escape"), ("mouse", (0, 0, 0, True))])
+        self.assertEqual(screen.keys("\x1b\x1b[200~x\x1b[201~"), [("key", "escape"), ("text", "x")])
+
     def test_a_lone_esc_o_or_esc_bracket_is_alt(self):
         self.assertEqual(screen.keys("\x1bO"), [("key", "alt-O")])          # alt-shift-o
         self.assertEqual(screen.keys("\x1b["), [("key", "alt-[")])
