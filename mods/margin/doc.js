@@ -291,7 +291,8 @@ export function tableOf(text) {
   // GFM: the delimiter row has a cell for each header cell ("a | b" over "---" is a heading).
   if (!head.length || !/\|/.test(lines[0].s) || cells(lines[1]).length !== head.length) return null;
   const align = cells(lines[1]).map((c) => c.text.endsWith(":") ? (c.text.startsWith(":") ? "center" : "right") : "left");
-  const rows = lines.slice(2).map(cells).map((r) => head.map((_, j) => r[j] ?? { text: "", start: 0, end: 0 }));
+  // A row short of cells: the missing ones sit, empty, at the row's end.
+  const rows = lines.slice(2).map((l) => { const r = cells(l), at = l.off + l.s.length; return head.map((_, j) => r[j] ?? { text: "", start: at, end: at }); });
   return { head, align: head.map((_, j) => align[j] ?? "left"), rows };
 }
 

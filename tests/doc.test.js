@@ -506,5 +506,14 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
     ["2m ago", "b c", "At *later*", "a | b"]);
 }
 
+// a table row short of cells: the missing ones sit at the row's end, so a selection there maps into that row
+{
+  const text = "| a | b |\n|---|---|\n| x |\n| y | z |", t = tableOf(text), miss = t.rows[0][1];
+  eq("tableOf: a missing cell sits at its row's end", [miss.start, miss.end, miss.text], [text.indexOf("| x |") + 5, text.indexOf("| x |") + 5, ""]);
+  const col = columnMarkdown(t, 1, () => "");
+  eq("a selection into the missing cell ends in its row", mdToSrc(col.segs, 1, true), text.indexOf("| x |") + 5);
+  eq("and its cells still join a row", rows({ start: 0, text }).map((r) => text.slice(r.start, r.end)), ["a | b", "x", "y | z"]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 if (typeof document !== "undefined") document.body.textContent = out; else console.log(out);
