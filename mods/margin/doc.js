@@ -205,13 +205,14 @@ export function markEnd(src, at) {
 // Puts thread C back on its point in SRC. HINT is where it most likely is
 // (its old offset moved through the change: shiftPoint). True when that
 // moved it (its at, before or after changed), so the threads file needs
-// the new place. A thread from before points (quote, start, end) becomes one.
+// the new place. A thread from before points (quote, start, end) becomes
+// one at its quote's start: the quote is the text after the point, so a
+// quote no longer in the text leaves it detached, its words kept.
 export function anchor(src, c, hint = c.at) {
   let moved = false;
   if (c.at === undefined) {
-    const q = c.quote ?? "", s = Math.min(c.start ?? 0, src.length), i = q ? nearest(src, q, s) : -1;
-    hint = i >= 0 ? i : s;
-    Object.assign(c, { at: hint }, contextAt(src, hint));
+    hint = c.start ?? 0;
+    Object.assign(c, { at: hint, before: "", after: (c.quote ?? "").slice(0, whole(c.quote ?? "", CTX)) });
     delete c.quote; delete c.start; delete c.end;
     moved = true;
   }
