@@ -167,7 +167,15 @@ export function nearest(src, text, at) {
 // when the text moves. Nothing is selected: what the comment is about is in
 // its words, or in a "> " quote at their start.
 export const CTX = 32;
-export const contextAt = (src, at) => ({ before: src.slice(Math.max(0, at - CTX), at), after: src.slice(at, at + CTX) });
+export const contextAt = (src, at) => ({ before: src.slice(whole(src, at - CTX), at), after: src.slice(at, whole(src, at + CTX)) });
+// Offset I in S, moved back off the middle of a surrogate pair (an emoji
+// is two UTF-16 units), so a slice never holds half of one: a lone half
+// can't be written as UTF-8 (margin.py's threads file).
+function whole(s, i) {
+  i = Math.max(0, Math.min(i, s.length));
+  const lo = s.charCodeAt(i), hi = s.charCodeAt(i - 1);
+  return lo >= 0xdc00 && lo <= 0xdfff && hi >= 0xd800 && hi <= 0xdbff ? i - 1 : i;
+}
 const fits = (src, at, before, after) => src.slice(at - before.length, at) === before && src.slice(at, at + after.length) === after;
 
 // Where the point AT in PREV lands in NEXT: the text before a change keeps
@@ -182,7 +190,7 @@ export function shiftPoint(prev, next, at) {
   while (q < max - p && prev[prev.length - 1 - q] === next[next.length - 1 - q]) q++;
   if (at <= p) return at;
   if (at >= prev.length - q) return at + next.length - prev.length;
-  return p;
+  return whole(prev, p);
 }
 
 // The end of the word that starts at AT (what the view marks for a
@@ -238,7 +246,7 @@ function place(src, before, after, hint) {
 // split.
 export function askContext(b, at, n = 120) {
   const i = Math.max(0, Math.min(at - b.start, b.text.length));
-  let before = b.text.slice(Math.max(0, i - n), i), after = b.text.slice(i, i + n);
+  let before = b.text.slice(whole(b.text, i - n), i), after = b.text.slice(i, whole(b.text, i + n));
   if (i - n > 0) before = before.replace(/^\S*\s/, "");
   if (i + n < b.text.length) after = after.replace(/\s\S*$/, "");
   return { before, after };

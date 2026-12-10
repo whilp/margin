@@ -105,6 +105,12 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("anchor: a point whose context is gone detaches, and stays put (nothing to save)", [anchor(src, gone), gone.detached, gone.at], [false, true, 3]);
   const old = { quote: "endpoints", start: 2, end: 11 };
   eq("anchor: a thread from before points becomes one, at its quote", [anchor(src, old), old.at, old.after.slice(0, 9), "quote" in old, "start" in old], [true, 17, "endpoints", false, false]);
+  const e = "x".repeat(31) + "\u{1F600}" + "y".repeat(40);
+  const halves = (s) => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(s);
+  const ctx = contextAt(e, 64), ask = askContext({ start: 0, text: e }, 64, 32);
+  eq("contextAt, askContext: never half an emoji", [halves(ctx.before), halves(contextAt(e, 0).after), halves(ask.before)], [false, false, false]);
+  const p = "x\u{1F600}ab\u{1F600}y", q = "x\u{1F603}y";
+  eq("shiftPoint: a point inside a change goes to its start, not into an emoji", shiftPoint(p, q, 4), 1);
 }
 // drafts: kept unsent, then sent one or all, oldest first; a draft can be thrown away
 {
