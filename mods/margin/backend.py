@@ -266,7 +266,7 @@ class Backend:
     def __init__(self, cwd, doc="", script="", mode=None, allow=(), args=()):
         self.cwd, self.doc, self.script = cwd, doc, script
         # A mode another agent uses (a saved one, the tab's prop) means nothing here: the agent's default.
-        self.mode = mode if mode and (not self.modes or mode in self.modes) else None
+        self.mode = mode if mode in self.modes else None
         self.allow, self.args = list(allow), list(args)
         if script:                # the agent runs margin.py to start and answer threads: never ask
             self.allow.append(f"python3 {shlex.quote(script)}")    # as the system prompt writes it

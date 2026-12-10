@@ -184,6 +184,22 @@ esac
         self.assertEqual(said[-1], {"call": "moved", "old": os.path.join(self.data, "a.md"), "new": os.path.join(self.data, "b.md")})
         self.assertEqual(be.doc, os.path.join(self.data, "b.md"))
 
+    def test_only_a_mode_the_program_declared_is_sent(self):
+        log = os.path.join(self.data, "said")
+        for name, modes in (("plain", ""), ("moded", ', "modes": ["ask", "yolo"]')):
+            self.program(name, f"""case "$1" in
+describe) echo '{{"name": "M"{modes}}}';;
+run) cat >> {log};;
+esac
+""")
+        for name, mode, sent in (("plain", "auto", None), ("moded", "auto", None), ("moded", "yolo", "yolo")):
+            open(log, "w").close()
+            be = backend.load(name, cwd=self.data, doc=os.path.join(self.data, "a.md"), mode=mode)  # another agent's mode, or its own
+            be.start("")
+            be.stop()
+            with open(log) as f:
+                self.assertEqual(json.loads(f.readline())["mode"], sent, (name, mode))
+
     def test_wrong_protocol_is_refused(self):
         self.program("future", """echo '{"name": "F", "protocol": 9}'\n""")
         with self.assertRaisesRegex(LookupError, "protocol 9"):
