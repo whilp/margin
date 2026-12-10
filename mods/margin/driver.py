@@ -70,7 +70,7 @@ class Driver(Pane):
         self.chat = chat or Chat()
         self.keys = Keys()
         self.editor = Editor(os.path.join(channel, "history"))
-        # The turn running: {id, comment, comments, about, texts, tools, edits, pairs, count, started, activity, out, begun?}.
+        # The turn running: {id, comment, comments, about, texts, tools, edits, pairs, count, started, activity, out, begun?, stopping?}.
         # One at a time: ours from the moment its message is sent until a
         # turn_end names it, or the agent's own (id None) while nothing of ours is.
         self.turn = None
@@ -484,12 +484,12 @@ class Driver(Pane):
             return
         # Asked twice, for a message the agent never took up (no turn_start
         # named it): nothing will ever end it, so it ends here, and Resend
-        # can send it again.
-        if t["activity"] == "Interrupting" and t["id"] and not t.get("begun") and time.time() - t["started"] > 3:
+        # can send it again. (Whatever the activity says by then.)
+        if t.get("stopping") and t["id"] and not t.get("begun") and time.time() - t["started"] > 3:
             self.finish({"kind": "turn_end", "reason": "interrupted", "text": "", "turns": [t["id"]]})
             return
         if self.safe(self.backend.alive, False) and self.call(self.backend.interrupt):
-            t["activity"] = "Interrupting"
+            t["activity"], t["stopping"] = "Interrupting", True
 
     def handoff(self):
         """Gives the terminal to the agent's own TUI on the same conversation,

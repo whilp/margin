@@ -1067,6 +1067,16 @@ class Mapping(unittest.TestCase):
         self.assertIsNone(self.d.turn)               # the second gives up on it
         self.assertEqual(self.threads()["c1"]["status"], "interrupted")
 
+    def test_a_message_never_taken_up_can_be_stopped_after_other_activity(self):
+        # The backend may report activity after the first Esc: the second still gives up.
+        self.d.pump()
+        self.d.turn["started"] -= 10
+        self.d.interrupt()
+        self.d.on({"kind": "activity", "text": "Connecting"})
+        self.d.interrupt()
+        self.assertIsNone(self.d.turn)
+        self.assertEqual(self.threads()["c1"]["status"], "interrupted")
+
     def test_a_turn_given_up_on_still_answers_if_the_agent_takes_it_up(self):
         self.d.pump()
         tid = self.be.last()
