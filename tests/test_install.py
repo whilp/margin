@@ -30,6 +30,15 @@ class Compiles(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr)
 
 
+class Readme(unittest.TestCase):
+    def test_the_code_section_names_every_module_the_install_copies(self):
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        for f in glob.glob(os.path.join(ROOT, "mods", "margin", "*.[jp][sy]")):
+            name = os.path.basename(f)
+            self.assertTrue(f"`{name}`" in readme or f"`mods/margin/{name}`" in readme, f"README doesn't name {name}")
+
+
 class Install(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp()
