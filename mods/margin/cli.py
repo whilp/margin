@@ -200,7 +200,7 @@ class CLI(Process):
         return bool(session) and "resume" in self.features
 
     def history(self, session):
-        if "history" not in self.features or not session:
+        if "history" not in self.features or not self.known(session):
             return []
         got = call(self.exe, "history", session, *self.args, cwd=self.cwd, env=self.env())
         return [e for e in got if isinstance(e, dict) and isinstance(e.get("kind"), str)] if isinstance(got, list) else []

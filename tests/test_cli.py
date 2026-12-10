@@ -147,6 +147,18 @@ esac
         echo = backend.load("echo", cwd=self.data, doc=os.path.join(self.data, "d.md"))
         self.assertIsNone(echo.recall("s1", "t1"))      # no feature: nothing asked
 
+    def test_history_is_asked_only_of_a_program_that_resumes(self):
+        log = os.path.join(self.data, "asked")
+        for name, features in (("hist", '"history"'), ("both", '"history", "resume"')):
+            self.program(name, f"""case "$1" in
+describe) echo '{{"name": "H", "features": [{features}]}}';;
+history) echo "$1" >> {log}; echo '[{{"kind": "user", "text": "hi"}}, 5]';;
+esac
+""")
+        self.assertEqual(backend.load("hist", cwd=self.data).history("s1"), [])
+        self.assertFalse(os.path.exists(log))        # without resume there is no conversation to take back up
+        self.assertEqual(backend.load("both", cwd=self.data).history("s1"), [{"kind": "user", "text": "hi"}])
+
     def test_recall_keeps_only_what_the_protocol_has(self):
         # The driver counts a recall's edits and stores its text: a program's
         # odd answer is done and words, never something that stops the driver.
