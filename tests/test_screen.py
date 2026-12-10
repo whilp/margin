@@ -249,6 +249,15 @@ class EditorKeys(unittest.TestCase):
         e.set("abcdefghij", 10)                        # the caret past a full row
         self.assertEqual(e.layout(10, 5)[:2], (["abcdefghij", ""], (1, 0)))
 
+    def test_layout_rows_never_overflow(self):
+        e = Editor()
+        e.set(" 日日", 0)                               # the word after the space is wider than a row
+        rows = e.layout(3, 5)[0]
+        self.assertTrue(all(cells(r) <= 3 for r in rows), rows)
+        self.assertEqual("".join(rows), " 日日")
+        e.set("❤️a❤️", 0)                               # an emoji and its U+FE0F stay on one row
+        self.assertEqual(e.layout(4, 5)[0], ["❤️a", "❤️"])
+
 
 class Frames(unittest.TestCase):
     def chat(self, cols=60, rows=12):

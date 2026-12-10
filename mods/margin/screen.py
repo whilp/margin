@@ -513,9 +513,13 @@ class Editor:
                         continue
                     # Break after the row's last space, so words stay whole.
                     cut = line.rfind(" ", starts[-1], i) + 1
-                    cut = cut if cut > starts[-1] else i
-                    starts.append(cut)
-                    w = cells(line[cut:i])
+                    if cut > starts[-1]:
+                        starts.append(cut)
+                        w = cells(line[cut:i])
+                    if w + cw > width and i > starts[-1]:      # a word wider than a row: break inside it
+                        cut = i - 1 if ch == "\ufe0f" and i - 1 > starts[-1] else i     # keep ❤️ whole
+                        starts.append(cut)
+                        w = cells(line[cut:i])
                 w += cw
             k = self.pos - pos
             if 0 <= k <= len(line):
