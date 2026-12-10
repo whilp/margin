@@ -494,5 +494,18 @@ A last line here.
   eq("what it adds stays a draft", [c.status, c.thread.map((m) => m.text)], ["draft", ["first", "second"]]);
 }
 
+// a link's tab opens in the space of this tab (a pane names only its tab)
+{
+  const { v, cx, file } = await mount("# Docs\n\n- [Plan](plan.md)\n");
+  state.panes = [{ pane: "p1", tab: "t2", mod: "margin", name: file }];
+  state.spaces = [{ id: "s1", tabs: [{ id: "t1", index: 0 }] }, { id: "s2", tabs: [{ id: "t2", index: 0 }] }];
+  state.exec = async () => ({ code: 0, stdout: JSON.stringify({ path: "/w/plan.md" }), stderr: "" });
+  sent.length = 0;
+  v.openLink("plan.md", cx);
+  await settle();
+  eq("a link's tab opens in this tab's space", sent.find(([n]) => n === "tab.new")?.[1]?.space, "s2");
+  state.exec = null; state.panes = []; state.spaces = [];
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);

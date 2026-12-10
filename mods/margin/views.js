@@ -1,7 +1,7 @@
 // Margin's view, part: generated documents (foo.md made by foo.md.py
 // beside it, views.py), and links: a linked Markdown file opens in a new
 // Margin tab. Its methods join the Margin class (main.js, mixin in ui.js).
-import { props, run, exec, readTextFile, checking } from "herdr";
+import { props, run, exec, readTextFile, checking, spaces } from "herdr";
 import { MOD } from "./ui.js";
 
 export class Views {
@@ -26,11 +26,12 @@ export class Views {
   // with ARGS as its own arguments, and its own defaults for the rest.
   // from_link: the new tab won't run PATH's generator until Refresh.
   openTab(path, backend, args) {
-    const me = this.self(), mine = props() ?? {};
+    // A pane names its tab, not its space: the space is the one holding that tab.
+    const me = this.self(), mine = props() ?? {}, sp = me && spaces().find((x) => x.tabs.some((tb) => tb.id === me.tab));
     const p = backend && backend !== (mine.backend || "claude")
       ? { file: path, backend, ...(args?.length ? { agent_args: args } : {}), from_link: true }
       : { ...mine, file: path, ...(args?.length ? { agent_args: args } : {}), from_link: true };
-    run("tab.new", { ...(me?.space ? { space: me.space } : {}), mod: MOD, props: p });
+    run("tab.new", { ...(sp ? { space: sp.id } : {}), mod: MOD, props: p });
   }
 
   // foo.md made by foo.md.py (or .sh) beside it: its path, or null.
