@@ -1,8 +1,8 @@
 """Link interceptors: where a link clicked in a Margin document goes.
 
-Rules live in <app home>/data/margin/links.json (margin.py open --rules
-picks another file), a list tried in order; the first whose `match` (a
-regular expression, searched in the link) fits wins:
+Rules live in <app home>/data/margin/links.json (margin.py link URL DOC
+RULES tries another file), a list tried in order; the first whose `match`
+(a regular expression, searched in the link) fits wins:
 
   [
     {"match": "^https://github\\.com/me/notes/blob/[^/]+/(.+\\.md)$",

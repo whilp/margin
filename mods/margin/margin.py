@@ -356,7 +356,6 @@ def clipboard_png():
     """The clipboard's image as PNG bytes, b"" when it holds none, or None
     when nothing here can read it. macOS through osascript (no install),
     Wayland through wl-paste, X11 through xclip, else GTK."""
-    import subprocess
     def run(*cmd):
         try:
             r = subprocess.run(cmd, capture_output=True, timeout=10)
@@ -560,7 +559,7 @@ def thread_verb(verb):
 for _name, _args, _summary, _more in (
         ("comment", "DOC QUOTE TEXT", "start a thread on the first exact match of QUOTE",
          "QUOTE is copied from the document as it is now; TEXT is your note. Prints the new thread's id."),
-        ("list", "DOC", "the open threads, oldest first", "One line each: id, status, the passage and the last message."),
+        ("list", "DOC", "the open threads, oldest first", "Each one's id, status and passage, then its messages."),
         ("show", "DOC ID", "one thread in full", ""),
         ("reply", "DOC ID TEXT", "answer a thread", "A thread the agent is answering right now takes the reply after the turn."),
         ("resolve", "DOC ID [TEXT]", "close a thread, with a last word if you like",
@@ -608,9 +607,9 @@ def open_cmd(argv):
             target, i = w, i + 1
     if target is None:
         raise Usage("open")
+    import links
     props = {}
     if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target) and not target.lower().startswith("file:"):
-        import links
         to = links.resolve(target)
         if "error" in to or "url" in to:
             print(f"margin: {to.get('error') or f'no rule opens {target} in Margin'}", file=sys.stderr)
@@ -618,7 +617,6 @@ def open_cmd(argv):
         path = to["path"]
         props.update({k: v for k, v in (("backend", to.get("backend")), ("agent_args", to.get("args"))) if v})
     else:
-        import links
         # A file: URL is decoded as a link is; a plain path is taken as written.
         path = links.local(target, os.getcwd()) if target.lower().startswith("file:") else os.path.abspath(os.path.expanduser(target))
         if not path:
@@ -647,7 +645,7 @@ def open_cmd(argv):
     if opts.get("dry"):
         print(" ".join(shlex.quote(a) for a in argv_out))
         return 0
-    if path and not os.path.exists(path) and not os.path.exists(path + ".py") and not os.path.exists(path + ".sh"):
+    if not os.path.exists(path) and not os.path.exists(path + ".py") and not os.path.exists(path + ".sh"):
         if not os.path.isdir(os.path.dirname(path)):
             print(f"margin: no folder {os.path.dirname(path)}", file=sys.stderr)
             return 1
