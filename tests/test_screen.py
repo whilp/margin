@@ -148,6 +148,14 @@ class Decoder(unittest.TestCase):
         self.assertEqual(k.feed("D"), [("key", "alt-left")])
         self.assertEqual(screen.keys("\x1b\x1b"), [("key", "escape"), ("key", "escape")])
 
+    def test_esc_esc_split_from_its_arrow_is_still_alt(self):
+        k = Keys()
+        self.assertEqual(k.feed("\x1b\x1b"), [])                         # an arrow may follow
+        self.assertEqual(k.feed("[A"), [("key", "alt-up")])
+        self.assertEqual(k.feed("\x1b\x1b"), [])
+        k.since -= 1
+        self.assertEqual(k.flush(), [("key", "escape"), ("key", "escape")])
+
     def test_x10_mouse_bytes_are_not_typed(self):
         self.assertEqual(screen.keys("\x1b[M !!x"), [("text", "x")])
         k = Keys()

@@ -621,6 +621,8 @@ class Keys:
                 if s.startswith(PASTE_START):
                     self.paste, s = "", s[len(PASTE_START):]
                     continue
+                if s == ESC + ESC and not final:
+                    break                                 # an arrow's sequence may follow: wait
                 if s[1:2] == ESC and s[2:3] in ("[", "O"):
                     # Esc, then a key's sequence: how some terminals send
                     # alt (option as meta) with an arrow. One alt- key, never
