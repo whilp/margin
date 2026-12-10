@@ -209,7 +209,7 @@ export class Actions {
       // The caret starts where you were reading: the selection, else the block.
       const at = this.sel?.start ?? this.blocks[this.cursor]?.start ?? 0;
       this.editor.set_selected_range({ start: at, end: at });
-      this.sel = null; this.replyTo = null;
+      this.closeComposer(); this.closeReply();
       this.editor.focus();
       if (this.generatorPath) this.banner = `${this.name} is made by ${this.generatorPath.split("/").pop()}: what you change here goes on its next run. Change that file to keep it.`;
     } else {

@@ -464,5 +464,20 @@ A last line here.
   v.composing = false; v.sel = null;
 }
 
+// the editor opened while a comment box is open closes the box: the
+// document's keys work again when the editor closes
+{
+  const { v, cx } = await mount(DOC);
+  layout(v, cx);
+  key(v, cx, "j"); key(v, cx, "c");
+  v.draft.set_value("half a thought");
+  v.edit(true, cx);
+  v.editor.set_value(v.src);      // the stub's editor starts empty
+  v.edit(false, cx);
+  await settle();
+  key(v, cx, "j");
+  eq("after the editor, no box is open and j moves", [v.composing, v.fieldOpen(), v.boxHolds(), v.cursor], [false, false, false, 2]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);
