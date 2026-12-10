@@ -7,7 +7,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { columns, MEASURE, LEADING, rgb, mix, bgOf } from "./view.js";
-import { ORDERS, ORDER_NAMES, GROUPS, nextOrder, walkOrder, stepFrom, groupOf, lastAt, ago, excerptOf } from "./nav.js";
+import { ORDERS, ORDER_NAMES, GROUPS, nextOrder, walkOrder, stepFrom, fromHere, groupOf, lastAt, ago, excerptOf } from "./nav.js";
 import { oneLine, imageOf } from "./doc.js";
 import { MONO } from "./ui.js";
 import { KEYS } from "./keys.js";
@@ -72,7 +72,7 @@ export class Walk {
     if (!list.some((c) => c.id === this.open) && this.order === "doc" && this.blocks.length) {
       // Nothing open: doc order starts from the keyboard's block.
       const here = this.blocks[this.cursor].start;
-      next = dir > 0 ? (list.find((c) => c.at >= here) ?? list[0]) : ([...list].reverse().find((c) => c.at < here) ?? list.at(-1));
+      next = fromHere(list, here, dir);
     } else next = stepFrom(list, this.open, dir);
     this.goThread(next);
   }

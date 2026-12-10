@@ -4,7 +4,7 @@ import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineO
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, plainCell, shownText, tintRanges, snapWords, hintOverlay, ownWords,
   threadFooter, newestAnswered, timesIn, relTime, timeMarkdown, mdToSrc, srcToMd, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
-import { blockAt, keepCursor, carryBy, threadsAt, nextThread, findText, pinNumbers, followFolds, walkOrder, groupOf, stepFrom, nextOrder, lastAt, ago, excerptOf } from "../mods/margin/nav.js";
+import { blockAt, keepCursor, carryBy, threadsAt, fromHere, findText, pinNumbers, followFolds, walkOrder, groupOf, stepFrom, nextOrder, lastAt, ago, excerptOf } from "../mods/margin/nav.js";
 import { findSelf, findAgentPane, agentStatus, liveFiles } from "../mods/margin/panes.js";
 
 const results = [];
@@ -471,8 +471,8 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
     { id: "c3", at: 15, status: "sent" }, { id: "c4", at: 6, status: "answered", detached: true },
   ];
   eq("threadsAt: the point in the block (or the gap before it); resolved only when shown", [threadsAt(cs, bs, 1).map((c) => c.id), threadsAt(cs, bs, 1, true).map((c) => c.id)], [["c4"], ["c2", "c4"]]);
-  eq("nextThread: from the open one, round the end", [nextThread(cs, 0, "c3", 1).id, nextThread(cs, 0, "c1", -1).id], ["c1", "c3"]);
-  eq("nextThread: none open, from the keyboard's block", [nextThread(cs, 6, null, 1).id, nextThread(cs, 6, null, -1).id, nextThread([], 0, null, 1)], ["c4", "c1", null]);
+  const live = walkOrder(cs, "doc");
+  eq("fromHere: from the keyboard's block, round the ends", [fromHere(live, 6, 1).id, fromHere(live, 6, -1).id, fromHere(live, 99, 1).id, fromHere(live, 0, -1).id, fromHere([], 0, 1)], ["c4", "c1", "c1", "c3", null]);
   eq("findText: forward, back, round, any case, missing", [findText("Ab ab AB", "ab", 1, 1), findText("Ab ab AB", "ab", 2, -1), findText("Ab ab AB", "ab", 7, 1), findText("x", "y", 0, 1), findText("x", "", 0, 1)], [3, 0, 0, -1, -1]);
   const pts = [{ id: "p1", at: 0, point: {} }, { id: "p2", at: 9, point: {} }, { id: "p3", at: 0, point: {}, status: "resolved" }, { id: "p4", at: 0, point: {} }, { id: "n", at: 3 }];
   eq("pinNumbers: by image, in order, resolved only when shown", [[...pinNumbers(pts)], [...pinNumbers(pts, true)]], [[["p1", 1], ["p2", 1], ["p4", 2]], [["p1", 1], ["p2", 1], ["p3", 2], ["p4", 3]]]);

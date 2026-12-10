@@ -46,15 +46,12 @@ export function threadsAt(comments, blocks, i, all = false) {
   return comments.filter((c) => shown(c, all) && blockAt(blocks, c.at) === i);
 }
 
-// The thread ] (DIR 1) or [ (-1) goes to: after OPEN in document order,
-// else the first one at or after HERE (the keyboard's block start), going
-// round at the ends. Null when there are none.
-export function nextThread(comments, here, open, dir, all = false) {
-  const live = comments.filter((c) => shown(c, all)).sort((p, q) => p.at - q.at);
-  if (!live.length) return null;
-  const cur = live.findIndex((c) => c.id === open);
-  if (cur >= 0) return live[(cur + dir + live.length) % live.length];
-  return dir > 0 ? (live.find((c) => c.at >= here) ?? live[0]) : ([...live].reverse().find((c) => c.at < here) ?? live.at(-1));
+// The first thread in LIST (in doc order) at or after HERE going forward
+// (DIR 1), or the last one before it going back, round the ends; null
+// when there are none. Where ] and [ start with no thread open.
+export function fromHere(list, here, dir) {
+  if (!list.length) return null;
+  return dir > 0 ? (list.find((c) => c.at >= here) ?? list[0]) : ([...list].reverse().find((c) => c.at < here) ?? list.at(-1));
 }
 
 // The orders ] and [, review (q) and the list (⇧c) go through threads in,
