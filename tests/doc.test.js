@@ -520,5 +520,15 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("timesIn: <TIME DATETIME>", timesIn('Seen <TIME DATETIME="2026-12-09">Wed</TIME>.').map((x) => [x.start, x.own, x.day]), [[5, "Wed", true]]);
 }
 
+// timesIn passes over code anywhere in a block: a fence inside a list item, indented code, an inline span
+{
+  const T = '<time datetime="2026-12-09">Wed</time>';
+  const item = `- see ${T}\n\n  \`\`\`\n  ${T}\n  \`\`\`\n- and ${T}`;
+  eq("timesIn: a fence inside a list item is code", timesIn(item).map((x) => x.start), [6, item.lastIndexOf("<time")]);
+  eq("timesIn: an unclosed fence runs to the end", timesIn(`${T}\n~~~\n${T}`).map((x) => x.start), [0]);
+  eq("timesIn: a line that starts with a span is no fence", timesIn(`\`\`\`x\`\`\` ${T}`).length, 1);
+  eq("timesIn: indented code, and an inline span", [timesIn(`    ${T}`), timesIn(`\t${T}`), timesIn(`a \`${T}\` b`)], [[], [], []]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 if (typeof document !== "undefined") document.body.textContent = out; else console.log(out);

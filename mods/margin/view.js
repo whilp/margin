@@ -186,9 +186,12 @@ export function columnMarkdown(tbl, j, prefix, show = (c) => shownText(c.text)) 
 // The <time> tags in TEXT (offsets in it) outside code: {start, end, at,
 // day, own}, AT the time in ms (NaN when datetime doesn't parse; it shows
 // OWN, its own text), DAY when datetime is a date alone (2026-12-09).
+// Code is a block of indented code, a fence anywhere in the block (in a
+// list item or a quote too; an unclosed one runs to the end) or a `span`.
+const FENCE = /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?(`{3,}(?=[^`\n]*$)|~{3,})[^\n]*[\s\S]*?(?:\n[ \t>]*\1[`~]*[ \t]*(?=\n|(?![\s\S]))|(?![\s\S]))/gm;
 export function timesIn(text) {
-  if (!/<time/i.test(text) || /^\s*(```|~~~)/.test(text)) return [];
-  const code = [...text.matchAll(/(`+)[\s\S]*?\1/g)].map((m) => [m.index, m.index + m[0].length]);
+  if (!/<time/i.test(text) || /^( {4}|\t)/.test(text)) return [];
+  const code = [...text.matchAll(FENCE), ...text.matchAll(/(`+)[\s\S]*?\1/g)].map((m) => [m.index, m.index + m[0].length]);
   const out = [];
   for (const m of text.matchAll(/<time\s[^>]*?\bdatetime\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([^<]*)<\/time>/gi)) {
     const start = m.index, end = start + m[0].length;
