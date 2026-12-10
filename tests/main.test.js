@@ -388,6 +388,17 @@ A last line here.
   eq("j still steps thread by thread", v.open, "c2");
 }
 
+// the threads view: a thread read while the order holds stays under its group's heading
+{
+  const agent = { thread: [{ who: "agent", text: "a question", at: 1 }] };
+  const { v, cx } = await mount(DOC, { version: 1, comments: [comment("c1", DOC, "cat", "answered", agent), comment("c2", DOC, "Numbers", "answered", agent)] });
+  layout(v, cx);
+  key(v, cx, "shift-c");
+  v.data.comments.find((c) => c.id === "c1").seen = true;      // read, as opening it does
+  const tree = layout(v, cx);
+  eq("one Unread heading, no Answered one", [textOf(tree).split("Unread").length - 1, textOf(tree).includes("Answered")], [1, false]);
+}
+
 // a threads file written underneath: mutate reads again
 {
   const { v, cx, side } = await mount(DOC, { version: 1, comments: [] });

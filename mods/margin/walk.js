@@ -56,7 +56,12 @@ export class Walk {
   }
 
   walkKey() { return [this.order, this.review, this.listing, this.showResolved].join(" "); }
-  snapWalk() { this.walkSnap = { key: this.walkKey(), ids: this.freshWalk().map((c) => c.id) }; }
+  // The walk as it is now: each thread's place, and its group for the
+  // threads view's headings, which hold with the order.
+  snapWalk() {
+    const asking = this.askingThread()?.id ?? null, list = this.freshWalk();
+    this.walkSnap = { key: this.walkKey(), ids: list.map((c) => c.id), groups: new Map(list.map((c) => [c.id, groupOf(c, asking)])) };
+  }
 
   thread(dir) {
     // A walk starts afresh unless it goes on from the thread it last opened.
@@ -204,9 +209,9 @@ export class Walk {
       .child(div().child(`${list.length} open` + (resolved ? ` · ${resolved} resolved` : "")));
     // Threads next to each other in the walk, on the same block (and, waiting
     // on you, in the same group), share one excerpt: the paragraph once, each thread under it.
-    const runs = [];
+    const runs = [], snapped = this.walkSnap?.key === this.walkKey() ? this.walkSnap.groups : null;
     for (const c of list) {
-      const g = groupOf(c, asking), blk = this.blockAt(c.at), last = runs.at(-1);
+      const g = snapped?.get(c.id) ?? groupOf(c, asking), blk = this.blockAt(c.at), last = runs.at(-1);
       if (last && last.blk === blk && (last.g === g || this.order !== "you")) last.cs.push(c); else runs.push({ g, blk, cs: [c] });
     }
     const bg = rgb(bgOf(t)), fg = rgb(t.muted), rule = bg && fg ? mix(bg, fg, 0.18) : t.border;
