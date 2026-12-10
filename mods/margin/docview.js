@@ -29,7 +29,7 @@ export class DocView {
     this.tw ??= {};
     // A width depends only on the text and its weight, so it survives edits elsewhere.
     // Cells are measured as drawn: a time by its label (shown).
-    const shown = (c) => this.shown(b, c.text, c.start, c);
+    const shown = (c) => this.shown(c.text, c);
     const key = (r, j) => `${r === 0 ? "h" : "b"}|${shown(all[r][j]).md}`;
     const cw = (r, j) => (this.tw[key(r, j)] ?? plainCell(shown(all[r][j]).md).length * CHAR_W) + 2;
     // Once every cell is measured the copy goes (it cost a layout every frame), and the widths are kept.
@@ -40,12 +40,7 @@ export class DocView {
     const measured = timed ? every() : (tbl.measured ||= every());
     const w = (measured && !timed && tbl.w) || columnWidths(tbl, cw);
     if (measured) tbl.w = w;
-    // A time's label is drawn italic, so it is measured italic.
-    const pieces = (c) => {
-      const { md, segs } = shown(c);
-      if (!segs.some((g) => g.time && !g.plain)) return [plainCell(md) || " "];
-      return segs.map((g) => { const s = plainCell(md.slice(g.md, g.md + g.len)); return g.time && !g.plain ? div().italic().child(s) : s; });
-    };
+    const pieces = (c) => [plainCell(shown(c).md) || " "];
     const probe = measured ? null : v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).children(all.flatMap((row, r) => row.map((c, j) =>
       h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1).font_weight(600))
         .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
@@ -176,7 +171,7 @@ export class DocView {
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(BLOCK_PAD).line_height(LEADING)
         .on_size_change((size, cx) => this.measureBlock(b, i, size.height / zoom, cx)).child(hinted);
-      const text = this.textView(`blk-${i}`, b, this.shown(b, b.text, 0, b), t, hotChanged, tintsAt[i]);
+      const text = this.textView(`blk-${i}`, b, this.shown(b.text, b), t, hotChanged, tintsAt[i]);
       // A heading sits closer to the text it leads than to the text above it.
       return div().id(`bw-${i}`).w_full().pt(blockPadTop(i, headingLevel(b.text))).pb(BLOCK_PAD).line_height(LEADING)
         .on_size_change((size, cx) => this.measureBlock(b, i, size.height / zoom, cx)).child(text);
@@ -210,37 +205,29 @@ export class DocView {
       .child(div().absolute().top(0).left(gutterX).w(cols.gutter).h(Math.max(y, bottom)).children(cards));
   }
 
-  // TEXT (at BASE in block B) as drawn: shownText, its times worked out
-  // now. HOLDER keeps the tags found in it (it lives as long as the text).
-  shown(b, text, base, holder) {
-    const abs = (this.timeAbs ??= new Set());
-    return shownText(text, Date.now(), (n) => abs.has(b.start + n), (holder.times ??= timesIn(text)), base);
+  // TEXT as drawn: shownText, its times worked out now. HOLDER keeps the
+  // tags found in it (it lives as long as the text).
+  shown(text, holder) {
+    return shownText(text, Date.now(), (holder.times ??= timesIn(text)));
   }
 
   // A text view of SHOWN ({md, segs}: shown or columnMarkdown, src offsets
   // in block B). Selections and tints map through the segments to the
-  // source; a time's label sits on a faint wash (one that doesn't parse shows plainly) (Herdr draws every link
-  // alike), and a click on it shows its absolute time, or back.
+  // source.
   textView(id, b, { md, segs }, t, live, tinted) {
     let tv = TextView.markdown(id, md || " ").selectable(true).raw_html(false)
-      .on_link_click((url, cx) => this.clickLink(b, url, cx))
+      .on_link_click((url, cx) => this.clickLink(url, cx))
       .on_selection_change((s, cx) => this.select(b, s?.range && segs.length ? { ...s, range: { start: mdToSrc(segs, s.range.start), end: mdToSrc(segs, s.range.end, true) } } : s, cx));
-    for (const g of segs) if (g.time && !g.plain) tv = tv.highlight_range(g.md, g.md + g.len, tintsOf(t).time);
     // paint() lights source offsets from the block's start; this moves them into the Markdown.
     const view = { highlight_range: (a, e, color) => { for (const [x, y] of srcToMd(segs, a, e)) tv = tv.highlight_range(x, y, color); return view; } };
     this.paint(view, b.start, b.end, t, live, tinted);
     return tv;
   }
 
-  // A link clicked in block B: a time (margin-time:N, N its tag's offset in
-  // the block) shows its absolute time, or back; the rest go to openLink.
-  clickLink(b, url, cx) {
-    const m = /^margin-time:(\d+)$/.exec(url ?? "");
-    track(this, m ? "show time" : "open link", "mouse", m ? undefined : { url });
-    if (!m) return this.openLink(url, cx);
-    const k = b.start + Number(m[1]), abs = (this.timeAbs ??= new Set());
-    if (!abs.delete(k)) abs.add(k);
-    cx.notify();
+  // A link clicked in the document goes to openLink.
+  clickLink(url, cx) {
+    track(this, "open link", "mouse", { url });
+    return this.openLink(url, cx);
   }
 
   // The tints on the source range [from, to) of one text view: threads
@@ -323,7 +310,7 @@ export class DocView {
   // like the label was painted on; any selection being extended stays lit.
   // Its times show their labels, as docView draws them, so nothing shifts.
   hintedBlock(b, t) {
-    const h = this.hints, { md, segs } = this.shown(b, b.text, 0, b);
+    const h = this.hints, { md, segs } = this.shown(b.text, b);
     // The source's [s, e) in the shown text (labels skip time tags, so a word is one stretch).
     const toMd = (s, e) => { const r = srcToMd(segs, s - b.start, e - b.start); return r.length ? [r[0][0], r.at(-1)[1]] : null; };
     const list = h.list.filter((w) => !w.key && w.start >= b.start && w.end <= b.end).map((w) => { const [s, e] = toMd(w.start, w.end); return { ...w, start: s, end: e }; });
@@ -331,7 +318,6 @@ export class DocView {
     if (!o) return null;
     const { marks, at } = o;
     let text = TextView.markdown(`hint-${b.start}`, o.text).raw_html(false);
-    for (const g of segs) if (g.time && !g.plain) text = text.highlight_range(at(g.md), at(g.md + g.len), tintsOf(t).time);
     if (this.sel && h.mode === "extend") {
       const r = toMd(Math.max(this.sel.start, b.start), Math.min(this.sel.end, b.end));
       if (r && r[1] > r[0]) text = text.highlight_range(at(r[0]), at(r[1]), tintsOf(t).pending);

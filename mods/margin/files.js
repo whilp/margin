@@ -69,7 +69,6 @@ export class Files {
     const prev = this.src, old = this.blocks ?? [];
     this.src = src;
     this.blocks = splitBlocks(src);
-    this.timeAbs?.clear();      // times shown absolute are known by offset, which an edit moves
     // Heights by block text, so text added above doesn't make every block
     // below wrong for a frame (cards jump), and blocks off screen keep
     // their room without being drawn; new blocks are measured.

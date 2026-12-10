@@ -470,7 +470,7 @@ A last line here.
   state.exec = null; state.checking = true;
 }
 
-// timestamps: a <time> tag shows relative; a click shows it absolute; a
+// timestamps: a <time> tag shows relative; a
 // selection on it quotes the tag; a tint on the tag lights the label
 {
   const at = new Date(Date.now() - 5 * 60 * 1000).toISOString();
@@ -478,18 +478,13 @@ A last line here.
   const { v, cx } = await mount(doc);
   const blk = (tree) => [...walk(tree)].find((x) => x.kind === "markdown" && x.args[0] === "blk-1");
   let b = blk(layout(v, cx));
-  eq("a time shows as an italic link, relative", b.args[1], `Changed [*5m ago*](margin-time:8) here.`);
-  b.on.on_link_click("margin-time:8", cx);
-  b = blk(layout(v, cx));
-  eq("a click shows the absolute time", b.args[1].includes("](margin-time:8)") && !b.args[1].includes("ago"), true);
-  b.on.on_link_click("margin-time:8", cx);
-  eq("and another goes back", blk(layout(v, cx)).args[1].includes("[*5m ago*]"), true);
-  const l = "Changed [*".length;
+  eq("a time shows between two marks, relative", b.args[1], "Changed ⸤5m ago⸥ here.");
+  const l = "Changed ⸤".length;
   blk(layout(v, cx)).on.on_selection_change({ text: "5m", range: { start: l, end: l + 2 } }, cx);
   eq("a selection on it quotes the whole tag", selText(v), tag);
   v.composing = false;      // the stubs draw no comment box
   const hl = blk(layout(v, cx)).calls.filter(([p]) => p === "highlight_range").map(([, a]) => [a[0], a[1]]);
-  eq("the label sits on its wash, and a tint lights it, never the link target", hl, [[l, l + 6], [l, l + 6]]);
+  eq("a tint lights the label, never the marks", hl, [[l, l + 6]]);
   v.sel = null;
 }
 
@@ -521,7 +516,7 @@ A last line here.
   state.exec = null; state.checking = true; state.props = {};
 }
 
-// times in a table: the column and the header show them, a click works there too
+// times in a table: the column and the header show them
 {
   const at = new Date(Date.now() - 3 * 3600 * 1000).toISOString();
   const tag = `<time datetime="${at}">then</time>`, doc = `# T\n\n| ${tag} | b |\n|---|---|\n| x | ${tag} |\n| y | z |\n`;
@@ -529,13 +524,10 @@ A last line here.
   const md = (tree, id) => [...walk(tree)].find((x) => x.kind === "markdown" && x.args[0] === id);
   const b = v.blocks[1], cell = b.table.rows[0][1], head = b.table.head[0];
   let col = md(layout(v, cx), "tcol-1-1");
-  eq("a table column shows its time", col.args[1], `[*3h ago*](margin-time:${cell.start})\\\nz`);
-  eq("so does a header cell", md(layout(v, cx), "blk-1-0-0").args[1], `[*3h ago*](margin-time:${head.start})`);
-  col.on.on_link_click(`margin-time:${cell.start}`, cx);
-  col = md(layout(v, cx), "tcol-1-1");
-  eq("a click in a column shows that time in full, and only that one",
-    [col.args[1].includes("ago"), md(layout(v, cx), "blk-1-0-0").args[1].includes("3h ago")], [false, true]);
-  md(layout(v, cx), "blk-1-0-0").on.on_selection_change({ text: "3h", range: { start: 2, end: 4 } }, cx);
+  eq("a table column shows its time", col.args[1], "⸤3h ago⸥\\\nz");
+  eq("so does a header cell", md(layout(v, cx), "blk-1-0-0").args[1], "⸤3h ago⸥");
+  const hl = 1;
+  md(layout(v, cx), "blk-1-0-0").on.on_selection_change({ text: "3h", range: { start: hl, end: hl + 2 } }, cx);
   eq("a selection on a header's time quotes its tag", selText(v), tag);
   v.composing = false; v.sel = null;
 }
@@ -636,25 +628,24 @@ A last line here.
   key(v, cx, "w");
   const blk = [...walk(v.render(cx))].find((x) => x.kind === "markdown" && String(x.args[0]).startsWith("hint-"));
   const md = blk?.args[1] ?? "";
-  eq("a labelled block draws its time as a label, not raw", [md.includes("<time"), /\[\*[^*]+\*\]\(margin-time:5\)/.test(md), /[A-Z]as [A-Z]arm/.test(md)], [false, true, true]);
+  eq("a labelled block draws its time as a label, not raw", [md.includes("<time"), /⸤[^⸥]+⸥/.test(md), /[A-Z]as [A-Z]arm/.test(md)], [false, true, true]);
 }
 
-// a time whose datetime doesn't parse shows plainly: no wash, as it isn't a link
+// a time whose datetime doesn't parse shows plainly: no marks
 {
   const doc = 'At <time datetime="soon">later</time> and <time datetime="2026-12-09T15:00:00Z">then</time>.\n';
   const { v, cx } = await mount(doc);
   const tv = [...walk(layout(v, cx))].find((x) => x.kind === "markdown" && x.args[0] === "blk-0");
-  const washed = tv.calls.filter(([p, a]) => p === "highlight_range" && a[2] === "#68cdf21c").map(([, a]) => tv.args[1].slice(a[0], a[1]));
-  eq("only the time that parses sits on the time wash", [washed.length, washed.some((w) => w.includes("later"))], [1, false]);
+  eq("only the time that parses sits between marks", /^At later and ⸤[^⸥]+⸥\.$/.test(tv.args[1]), true);
+  eq("and no time sits on a wash", tv.calls.some(([p]) => p === "highlight_range"), false);
 }
 
-// a table cell's time is measured italic, as it is drawn
+// a table cell's time is measured with its marks, as it is drawn
 {
   const doc = '| What | When |\n|---|---|\n| a | at <time datetime="2026-12-09T15:00:00Z">then</time> |\n';
   const { v, cx } = await mount(doc);
   const probe = byId(v.render(cx), "tm-0-1-1");
-  const italic = [...walk(probe)].filter((x) => x.calls.some(([p]) => p === "italic"));
-  eq("the probe measures a time's label in italics", [italic.length, textOf(probe).startsWith("at ")], [1, true]);
+  eq("the probe measures a time's label with its marks", /^at ⸤[^⸥]+⸥$/.test(textOf(probe)), true);
 }
 
 // word and sentence keys step the selection, and its ends grow by words
