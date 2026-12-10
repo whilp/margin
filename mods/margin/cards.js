@@ -8,6 +8,11 @@ import { fromAgent, authorOf, canReply, unread } from "./protocol.js";
 import { herdrZoom, link as linkOf, LONG_ANSWER, LONG_HEIGHT } from "./ui.js";
 import { pinNumbers } from "./nav.js";
 
+// A small grey label (a message's author), and a message folded to one line after it.
+const label = (t, s) => div().flex_none().text_size(12).text_color(t.dim).child(s);
+const oneRow = (t, m, n, color) => [label(t, authorOf(m)),
+  div().flex_1().min_w(0).truncate().text_color(color).child(oneLine(ownWords(m).replace(/[*_`#>]/g, ""), n))];
+
 export class Cards {
   composer(t) {
     return v_flex().id("composer").gap(6)
@@ -53,15 +58,14 @@ export class Cards {
     if (this.folded(c)) {
       const last = c.thread[c.thread.length - 1];
       const hot = c.id === this.hover;
-      return h_flex().id(`card-${c.id}`).py(3).gap(8).items_center().cursor_pointer()
+      return h_flex().id(`card-${c.id}`).py(3).gap(8).items_center().cursor_pointer().text_size(14)
         .when(c.status === "resolved", (el) => el.opacity(0.6))
         .on_hover(hovered)
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click((_e, cx) => { this.open = c.id; cx.notify(); })
         .when(Boolean(badge), (el) => el.child(badge))
         .when(unread(c), (el) => el.child(div().flex_none().size(6).rounded(3).bg(t.accent)))
-        .child(div().flex_none().text_size(12).text_color(t.dim).child(authorOf(last)))
-        .child(div().flex_1().min_w(0).truncate().text_size(14).text_color(hot ? tintsOf(t).text : t.muted).child(oneLine(ownWords(last).replace(/[*_`#>]/g, ""), 140)))
+        .children(oneRow(t, last, 140, hot ? tintsOf(t).text : t.muted))
         .when(c.thread.length > 2, (el) => el.child(div().flex_none().text_size(12).text_color(t.dim).child(String(c.thread.length))));
     }
     const replying = this.replyTo === c.id;
@@ -78,8 +82,7 @@ export class Cards {
     // read; click one to read it whole.
     const old = (m, i) => h_flex().id(`old-${c.id}-${i}`).gap(6).pt(i ? 6 : 0).cursor_pointer().text_size(13)
       .on_click((_e, cx) => { this.expanded.add(c.id); cx.notify(); })
-      .child(div().flex_none().text_size(12).text_color(t.dim).child(authorOf(m)))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(ownWords(m).replace(/[*_`#>]/g, ""), 160)));
+      .children(oneRow(t, m, 160, t.muted));
     // A long answer shows its first lines and "Show more", so one card
     // doesn't push the other threads far down the gutter.
     const isLong = (m) => fromAgent(m) && (m.text?.length ?? 0) > LONG_ANSWER;
@@ -96,7 +99,7 @@ export class Cards {
       this.stay = { id: c.id, until: Date.now() + 500 }; }, t.muted);
     // Your answer to the agent's question: one quiet line in the thread.
     const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(13)
-      .child(div().flex_none().text_size(12).text_color(t.dim).child("You picked"))
+      .child(label(t, "You picked"))
       .child(div().flex_1().min_w(0).whitespace_normal().text_color(ink).child(m.text));
     // Any message can be selected in: Reply (or r) then quotes the selection.
     const selectable = (key, md) => TextView.markdown(key, md).selectable(true).raw_html(false)
@@ -107,7 +110,7 @@ export class Cards {
       ? div().text_size(13).italic().text_color(t.dim).whitespace_normal().child(p.text)
       : div().when(!active, (el) => el.opacity(0.62)).child(selectable(`msg-${c.id}-${i}-${k}`, asTyped(p.text)))));
     const msg = (m, i) => m.picked ? pick(m, i) : i < c.thread.length - 2 && !this.expanded.has(c.id) ? old(m, i) : v_flex().gap(2).pt(i ? 8 : 0)
-      .child(div().text_size(12).text_color(t.dim).child(authorOf(m)))
+      .child(label(t, authorOf(m)))
       .child(div().text_size(14).line_height(1.5).text_color(ink).whitespace_normal()
         .when(long(m, i), (el) => el.max_h(LONG_HEIGHT).overflow_hidden())
         // Markdown draws in the theme's foreground whatever colour it is given, so at rest it fades instead.
