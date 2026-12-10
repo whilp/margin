@@ -24,6 +24,7 @@ in this file knows an agent's wire format, tools, prompt or process.
 import argparse
 import base64
 import codecs
+import contextlib
 import difflib
 import fcntl
 import json
@@ -405,7 +406,8 @@ class Driver(Pane):
             self.margined.pop(next(iter(self.margined)))
         # Kept on disk too: a reload (execv) or a restart after a crash
         # must not run a call again that a reconnecting backend replays.
-        write_json(os.path.join(self.channel, "margined.json"), self.margined)
+        with contextlib.suppress(OSError):       # a full disk is no reason to stop
+            margin.put(os.path.join(self.channel, "margined.json"), self.margined)
         self.call(self.backend.margin_done, ev["id"], ok, out)
 
     def load_margined(self):
@@ -424,7 +426,8 @@ class Driver(Pane):
         w = self.windows()
         if w.get(self.model) != self.window:
             w[self.model] = self.window
-            write_json(os.path.join(self.channel, "windows.json"), w)
+            with contextlib.suppress(OSError):
+                margin.put(os.path.join(self.channel, "windows.json"), w)
 
     def finish(self, ev):
         """A turn ended. It answers the comments whose turn ids it names; a
@@ -606,7 +609,8 @@ class Driver(Pane):
         return bool(self.queue) or self.record.next_queued() is not None
 
     def write_state(self, s):
-        write_json(os.path.join(self.channel, "state.json"), dict(s, at=margin.now()))
+        with contextlib.suppress(OSError):
+            margin.put(os.path.join(self.channel, "state.json"), dict(s, at=margin.now()))
 
     # ------------------------------------------------------------ drawing
 
@@ -829,16 +833,6 @@ def read_json(path):
     except (OSError, ValueError):
         return None
     return got if isinstance(got, dict) else None
-
-
-def write_json(path, data):
-    """Writes DATA whole or not at all: a reader never sees half a file."""
-    try:
-        with open(path + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(data, f)
-        os.replace(path + ".tmp", path)
-    except OSError:
-        pass
 
 
 def line_pairs(old, new):

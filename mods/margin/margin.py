@@ -34,10 +34,14 @@ class MarginError(SystemExit):
     catches this and never a real exit."""
 
 
+def beside(doc, suffix):
+    """.<name><suffix> beside DOC: where Margin keeps what belongs to it."""
+    d, name = os.path.split(os.path.abspath(doc))
+    return os.path.join(d, "." + name + suffix)
+
+
 def sidecar(doc):
-    doc = os.path.abspath(doc)
-    d, name = os.path.split(doc)
-    return os.path.join(d, "." + name + ".comments.json")
+    return beside(doc, ".comments.json")
 
 
 def read(path):
@@ -114,18 +118,12 @@ def update(doc, change):
             if out is False:
                 return out
             try:
-                if write_if(path, raw, data):
+                if put(path, data, expect=raw):
                     return out
             except OSError as e:    # a read-only folder, a full disk: say so, never a traceback
                 raise MarginError(f"margin: can't write {path}: {e.strerror or e}")
             time.sleep(0.05)
     raise MarginError("margin: the threads file keeps changing; try again")
-
-
-def beside(doc, suffix):
-    """.<name><suffix> beside DOC: where Margin keeps what belongs to it."""
-    d, name = os.path.split(os.path.abspath(doc))
-    return os.path.join(d, "." + name + suffix)
 
 
 def move(doc, name):
@@ -163,30 +161,37 @@ def move(doc, name):
                 data = None                  # unreadable: moved as it is, for someone to fix
             os.rename(sidecar(doc), sidecar(new))
             if data is not None:
-                write_if(sidecar(new), raw, data)
+                put(sidecar(new), data, expect=raw)
     with contextlib.suppress(OSError):
         os.unlink(sidecar(doc) + ".lock")
     return new
 
 
-def write_if(path, raw, data, text=False):
-    """Writes DATA (as JSON, or as it is with TEXT) to PATH through a
-    temporary file, only if PATH still holds RAW. Only the mod can still write between this compare and the
-    replace: a window of microseconds, not the whole change."""
+ANY = object()
+
+
+def put(path, data, expect=ANY):
+    """Writes DATA to PATH whole, through a temporary file of its own (two
+    runs at once never share one), so a reader never sees half a file.
+    DATA is bytes, text, or anything else as JSON. With EXPECT, only if
+    PATH still holds it (its text, as read() gives it; None: only if there
+    is no file yet), and returns whether it wrote. Only the mod can still
+    write between this compare and the replace: a window of microseconds,
+    not the whole change. The file keeps its permissions (a new one 0644)."""
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    elif not isinstance(data, bytes):
+        data = (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".margin-")
     try:
         try:
             mode = os.stat(path).st_mode & 0o777
         except FileNotFoundError:
             mode = 0o644                     # mkstemp's is 0600
-        os.chmod(tmp, mode)
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            if text:
-                f.write(data)
-            else:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-                f.write("\n")
-        if read(path) != raw:
+        os.fchmod(fd, mode)
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        if expect is not ANY and read(path) != expect:
             return False
         os.replace(tmp, path)
         return True
@@ -292,20 +297,6 @@ def image(path, cache):
             put(dest, f.read())
     size = image_size(path) or (0, 0)
     print(json.dumps({"file": key + ext, "w": size[0], "h": size[1]}))
-
-
-def put(path, data):
-    """Writes DATA to PATH whole, through a temporary file of its own: two
-    runs at once (two tabs showing one image) never share one."""
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".margin-")
-    try:
-        os.fchmod(fd, 0o644)
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
 
 
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"}
@@ -509,8 +500,8 @@ def make(doc):
         print(json.dumps({"changed": False}))
         return 0
     if src is None:
-        put(doc, new.encode())
-    elif not write_if(doc, src, new, text=True):
+        put(doc, new)
+    elif not put(doc, new, expect=src):
         if read(doc) == new:            # another run (another tab) wrote the same
             print(json.dumps({"changed": False}))
             return 0
