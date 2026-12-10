@@ -117,8 +117,7 @@ and all; only the backend's wording shortens anything.
 `state.json`, written by the driver (atomically) whenever it changes and
 removed when the driver stops cleanly:
 
-- `pid`, `child`: the driver's process and the agent's local process (or
-  null). `saved`: the backend's own note (opaque to the mod, such as
+- `pid`: the driver's process. `saved`: the backend's own note (opaque to the mod, such as
   `{child}` or a remote run's id); the next driver hands it back to the
   backend, to end an agent a killed driver left running. `terminal`: Herdr's id for the pane's terminal, so the mod finds
   its own pane.
@@ -139,7 +138,7 @@ removed when the driver stops cleanly:
 - `permissions`: every request waiting, oldest first:
   `{id, title, tool, always, preview, questions}`. `preview` and
   `questions` are as in `backend.py`.
-- `error`: why the agent is down. `at`: when this was written (ms).
+- `error`: why the agent is down.
 - `rename` (only while one waits): the file name the backend asked the
   document to take. The mod answers `rename_ready` once the person is not
   editing the document, and from then on starts no edit and writes no

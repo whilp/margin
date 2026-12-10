@@ -107,8 +107,8 @@ class Driver(Pane):
         previous = read_json(os.path.join(self.channel, "state.json"))
         if previous is None:
             return
-        saved = previous.get("saved")      # older drivers kept only child
-        self.safe(self.backend.cleanup, None, saved if isinstance(saved, dict) else {"child": previous.get("child")}, self.session)
+        saved = previous.get("saved")
+        self.safe(self.backend.cleanup, None, saved if isinstance(saved, dict) else {}, self.session)
 
     def recover(self):
         """Comments left in flight by an earlier driver that died. The agent
@@ -568,7 +568,7 @@ class Driver(Pane):
         st = "tui" if self.handing else "blocked" if p else "working" if self.turn else "down" if self.error and not self.safe(self.backend.alive, False) else "ready"
         t = self.turn
         perms = [{k: x.get(k) for k in ("id", "title", "tool", "always", "preview", "questions")} for x in self.perms.values()]
-        return {"pid": os.getpid(), "child": self.safe(self.backend.pid, None), "saved": self.safe(self.backend.saved, {}), "terminal": self.terminal, "backend": self.backend.name,
+        return {"pid": os.getpid(), "saved": self.safe(self.backend.saved, {}), "terminal": self.terminal, "backend": self.backend.name,
                 "model": self.model_label(), "effort": self.effort(), "context": self.context, "window": self.window,
                 "state": st, "comment": t and t["comment"], "comments": (t and t["comments"]) or [], "activity": t and t["activity"],
                 "permissions": perms, "error": self.error,
@@ -610,7 +610,7 @@ class Driver(Pane):
 
     def write_state(self, s):
         with contextlib.suppress(OSError):
-            margin.put(os.path.join(self.channel, "state.json"), dict(s, at=margin.now()))
+            margin.put(os.path.join(self.channel, "state.json"), s)
 
     # ------------------------------------------------------------ drawing
 

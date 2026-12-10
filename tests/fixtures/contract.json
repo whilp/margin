@@ -44,14 +44,14 @@
     ]
   },
   "state": {
-    "pid": 4242, "child": 4243, "saved": {"child": 4243}, "terminal": "t_1", "backend": "Claude", "model": "opus 5.5", "effort": "medium", "context": 41000, "window": 200000,
+    "pid": 4242, "saved": {"child": 4243}, "terminal": "t_1", "backend": "Claude", "model": "opus 5.5", "effort": "medium", "context": 41000, "window": 200000,
     "state": "blocked", "comment": "c2", "comments": ["c2"], "activity": null,
     "permissions": [
       {"id": "p1", "title": "Edit(doc.md)", "tool": "Edit", "always": true, "preview": {"kind": "diff", "path": "/w/doc.md", "pairs": [["teh", "the"]], "whole": false}, "questions": null},
       {"id": "p2", "title": "Question(Pick)", "tool": "AskUserQuestion", "always": false, "preview": null,
        "questions": [{"question": "Which?", "header": "Pick", "multi": false, "other": true, "options": [{"label": "A", "description": "a"}, {"label": "B", "description": ""}]}]}
     ],
-    "error": null, "at": 1700000000001
+    "error": null
   },
   "inbox": [
     {"type": "permission", "id": "p1", "decision": "allow"},

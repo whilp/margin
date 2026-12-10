@@ -46,7 +46,6 @@ Calls the driver makes:
   alive()                       REQUIRED in practice: the default, False, makes the
                                 driver start() again before every message
   stop()                        waits: never two agents on one session
-  pid() -> int | None           a local process, if there is one (optional)
   tui(session) -> argv | None   its own interactive program for the
                                 conversation (optional); run with env()
   env() -> dict                 the environment for its processes
@@ -302,9 +301,6 @@ class Backend:
         return os.path.abspath(os.path.join(self.cwd, p))
 
     # These have safe defaults.
-    def pid(self):
-        return None
-
     def tui(self, session):
         return None
 
@@ -560,9 +556,6 @@ class Process(Backend):
     def alive(self):
         return self.proc is not None and self.proc.poll() is None
 
-    def pid(self):
-        return self.proc.pid if self.proc else None
-
     def stop(self):
         """Closes its input and waits; then TERM, then KILL its group."""
         p, self.proc = self.proc, None
@@ -590,7 +583,7 @@ class Process(Backend):
                 f.close()
 
     def saved(self):
-        return {"child": self.pid()}
+        return {"child": self.proc.pid if self.proc else None}
 
     def cleanup(self, saved, session):
         """A child a killed driver left running (its own process group
