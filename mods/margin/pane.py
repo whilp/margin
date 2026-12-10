@@ -56,7 +56,7 @@ class Pane:
         self.pick = 0             # the highlighted choice in it
         self.why = None           # the request whose words are typed in the editor
         self.why_kind = "deny"    # what they are: deny's reason, or a question's answer
-        self.why_draft = ""       # the draft they set aside to type them
+        self.why_draft = ("", [])  # the draft they set aside to type them, and its undo steps
 
     def perm_focus(self):
         """The request the pane's prompt shows: the oldest one waiting."""
@@ -89,9 +89,14 @@ class Pane:
             self.drop_why()
 
     def drop_why(self):
-        """Stop typing words for a request: the draft set aside comes back."""
+        """Stop typing words for a request: the draft set aside comes back
+        with its own undo steps, so ctrl-_ never brings back those words
+        (a secret answer least of all), nor ctrl-y a secret."""
+        if self.secret_typing():
+            self.editor.killed = ""
         self.why = None
-        self.editor.set(self.why_draft)
+        self.editor.set(self.why_draft[0])
+        self.editor.undos = self.why_draft[1]
 
     def clear_perms(self, said):
         for rid in list(self.perms):
@@ -397,8 +402,10 @@ class Pane:
         if decision in ("allow", "always", "deny"):
             return self.decide(decision, "pane")
         if decision in ("why", "type"):   # typed in the editor: ⏎ denies with the reason, or answers
-            self.why, self.why_kind, self.why_draft = p["id"], "answer" if decision == "type" else "deny", self.editor.text
+            self.why, self.why_kind = p["id"], "answer" if decision == "type" else "deny"
+            self.why_draft = (self.editor.text, self.editor.undos)
             self.editor.set("")
+            self.editor.undos = []
             return
         q = current_question(p)
         if decision == "pick" and q.get("multi"):

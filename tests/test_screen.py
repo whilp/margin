@@ -514,6 +514,24 @@ class PaneKeys(unittest.TestCase):
             self.assertEqual(p.editor.text, "a long draft", k)
 
 
+    def test_a_secret_answer_never_comes_back_by_undo_or_yank(self):
+        p = FakePane()
+        p.key("paste", "my draft")
+        p.add_perm({"id": "r1", "title": "AskUserQuestion", "questions": [
+            {"question": "Token?", "options": [], "other": True, "secret": True}]})
+        p.choose(p.perm_focus(), ("type", "Type an answer"))
+        for k in ("hunter2", "x"):
+            p.key("text", k)
+        p.key("key", "backspace")
+        p.key("key", "ctrl-u")
+        p.key("key", "escape")                  # back to the draft
+        self.assertEqual(p.editor.text, "my draft")
+        seen = []
+        for k in ("ctrl-y", "ctrl-_", "ctrl-_", "ctrl-_"):
+            p.key("key", k)
+            seen.append(p.editor.text)
+        self.assertFalse([t for t in seen if "hunter" in t], seen)
+
     def test_a_request_asked_again_replaces_the_first(self):
         p = FakePane()
         p.add_perm({"id": "r1", "title": "Bash(ls)"})
