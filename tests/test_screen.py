@@ -560,6 +560,15 @@ class PaneKeys(unittest.TestCase):
         p.clear_perms("Withdrawn: the turn ended.")
         self.assertEqual(p.editor.text, "later\nmy draft")
 
+    def test_up_while_typing_a_reason_leaves_the_queue_alone(self):
+        p = FakePane()
+        p.turn, p.queue = {"id": "t"}, ["later"]
+        p.add_perm({"id": "r1", "title": "Bash(rm)"})
+        p.choose(p.perm_focus(), ("why", ""))
+        p.key("key", "up")
+        p.key("key", "escape")
+        self.assertEqual((p.queue, p.editor.text), (["later"], ""))
+
     def test_a_request_asked_again_replaces_the_first(self):
         p = FakePane()
         p.add_perm({"id": "r1", "title": "Bash(ls)"})

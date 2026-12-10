@@ -247,7 +247,7 @@ class Pane:
                 self.note(f"Press {k} again to stop.")
         elif k == "f2":
             self.handoff()
-        elif k in ("up", "ctrl-p") and self.queue and not self.editor.text:
+        elif k in ("up", "ctrl-p") and self.queue and not self.editor.text and not self.why:
             # The last queued message comes back to be edited (⏎ queues it
             # again) or dropped (clear it).
             self.editor.set(self.queue.pop())
