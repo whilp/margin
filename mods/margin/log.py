@@ -60,6 +60,8 @@ def connect(p, schema):
                 c.execute("pragma journal_mode=wal")
                 c.executescript(schema)
             except (sqlite3.Error, OSError):
+                if c is not None:
+                    c.close()
                 return None
             _conn[p] = c
         return c
