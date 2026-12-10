@@ -200,6 +200,29 @@ class Images(unittest.TestCase):
         open(svg, "w").write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"></svg>')
         self.assertEqual((tuple(margin.image_size(png)), margin.image_size(svg)), ((640, 480), (200, 100)))
 
+    def test_a_cut_short_image_has_no_size_and_is_still_kept(self):
+        import contextlib, io
+        d = tempfile.mkdtemp()
+        heads = {"a.png": b"\x89PNG\r\n\x1a\n", "b.gif": b"GIF89a\x01", "c.webp": b"RIFF\0\0\0\0WEBPVP8 ",
+                 "d.jpg": b"\xff\xd8\xff\xc0\0\x11"}
+        for name, head in heads.items():
+            path = os.path.join(d, name)
+            open(path, "wb").write(head)
+            self.assertIsNone(margin.image_size(path), name)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(margin.main(["attach", path, os.path.join(d, "imgs"), "c"]), 0)
+            self.assertEqual((json.loads(buf.getvalue())["w"], json.loads(buf.getvalue())["h"]), (0, 0))
+
+    def test_attach_says_why_a_file_cant_be_read(self):
+        import contextlib, io
+        d = tempfile.mkdtemp()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(margin.main(["attach", os.path.join(d, "gone.png"), d, "c"]), 1)
+        self.assertIn("gone.png", err.getvalue())
+        self.assertNotIn("Error", err.getvalue())
+
     def test_attach_copies_once_by_content(self):
         import contextlib, io
         d = tempfile.mkdtemp()

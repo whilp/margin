@@ -228,9 +228,17 @@ def fmt(c, full=False):
 
 
 def image_size(path):
-    """Width and height from the file header: PNG, GIF, JPEG, WebP, SVG."""
+    """Width and height from the file header: PNG, GIF, JPEG, WebP, SVG.
+    None when it can't tell (another kind, or a header cut short)."""
     with open(path, "rb") as f:
         head = f.read(64 * 1024)
+    try:
+        return header_size(head)
+    except struct.error:
+        return None
+
+
+def header_size(head):
     if head[:8] == b"\x89PNG\r\n\x1a\n":
         return struct.unpack(">II", head[16:24])
     if head[:6] in (b"GIF87a", b"GIF89a"):
@@ -730,8 +738,13 @@ def attach_cmd(argv):
     if ext not in IMAGE_EXT:
         print(f"{os.path.basename(path)} isn't an image", file=sys.stderr)
         return 1
-    with open(path, "rb") as f:
-        keep(f.read(), ".jpg" if ext == ".jpeg" else ext, dest, stem)
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError as e:
+        print(f"Can't read {os.path.basename(path)}: {e.strerror or e}", file=sys.stderr)
+        return 1
+    keep(data, ".jpg" if ext == ".jpeg" else ext, dest, stem)
     return 0
 
 
