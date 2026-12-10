@@ -105,11 +105,14 @@ class Threads:
         return self.change(go) is True
 
     def fail(self, cid, turn, why):
-        """The message for TURN never went out."""
+        """The message for TURN never went out. A thread resolved meanwhile
+        stays resolved, as at a turn's end (end())."""
         def go(d):
             for c in d["comments"]:
-                if c.get("id") == cid and c.get("turn") == turn:
-                    c.update(status="error", error=why)
+                if c.get("id") == cid and c.get("turn") == turn and c.get("status") in ENDABLE:
+                    end(c, "error")
+                    if c["status"] != "resolved":
+                        c["error"] = why
                     return True
             return False
         self.change(go, retry=True)

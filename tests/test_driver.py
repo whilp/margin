@@ -743,6 +743,16 @@ class Mapping(unittest.TestCase):
         c1 = self.threads()["c1"]
         self.assertEqual((c1["status"], c1["was"]), ("resolved", "interrupted"))
 
+    def test_a_thread_resolved_before_its_message_fails_stays_resolved(self):
+        def send(msg):          # the person resolves it as it goes out, and the send fails
+            margin.update(self.doc, lambda d: [c.update(status="resolved", was="sent") for c in d["comments"] if c["id"] == "c1"] and True)
+            return False
+        self.be.send = send
+        self.d.pump()
+        c1 = self.threads()["c1"]
+        self.assertEqual((c1["status"], c1["was"]), ("resolved", "error"))
+        self.assertNotIn("error", c1)
+
     def test_an_unknown_decision_from_the_mod_is_ignored(self):
         self.d.pump()
         self.perm("r1", always=False)
