@@ -213,14 +213,14 @@ class ClaudeTurns(unittest.TestCase):
         self.assertEqual(unrender_all("hi"), [{"kind": "user", "text": "hi"}])
 
     def test_render(self):
-        from backend_claude import render
+        from asks import render
         self.assertEqual(render({"kind": "reply", "doc": "d.md", "id": "c1", "line": 3, "text": "ok"}), "[margin d.md c1 · line 3] reply: ok")
         self.assertEqual(render({"kind": "comment", "doc": "d.md", "id": "c2", "line": 5, "text": "this?",
                                  "image": {"path": "/p.png", "w": 10, "h": 20, "point": {"x": 0.25, "y": 0.5}}}),
                          "[margin d.md c2 · line 5] on image /p.png (10×20) at 25% from the left, 50% from the top: this?")
 
     def test_wording_round_trips_quotes_and_lines(self):
-        from backend_claude import render, unrender
+        from asks import render, unrender
         ask = {"kind": "comment", "doc": "d.md", "id": "c3", "line": 2, "quote": 'He said "no": done \\ ok', "text": "why?\n- this\n- that"}
         msg = render(ask)
         self.assertTrue(msg.endswith(": why?\n- this\n- that"))

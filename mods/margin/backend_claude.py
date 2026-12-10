@@ -20,7 +20,7 @@ import os
 import re
 import uuid
 
-from asks import question_title, render, short, system_prompt, unrender, unrender_all, wording  # noqa: F401 (render, unrender: tests import them here)
+from asks import question_title, short, system_prompt, unrender_all, wording
 from backend import Process, margin_title
 
 EDIT_TOOLS = ("Edit", "MultiEdit", "Write")
