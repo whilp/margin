@@ -66,16 +66,11 @@ import store
 PROTOCOL = 1
 
 
-def data_dir():
-    """<app home>/data/margin (log.data_dir; MARGIN_DATA picks another)."""
-    return log.data_dir()
-
-
 def programs(path=True):
     """{name: path} of every margin-<name> program: data/backends/ first,
     then (unless PATH is false) the PATH."""
     found = {}
-    dirs = [os.path.join(data_dir(), "backends")] + (os.environ.get("PATH", "").split(os.pathsep) if path else [])
+    dirs = [os.path.join(log.data_dir(), "backends")] + (os.environ.get("PATH", "").split(os.pathsep) if path else [])
     for d in dirs:
         try:
             names = sorted(os.listdir(d))

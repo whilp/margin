@@ -204,14 +204,15 @@ class Driver(Pane):
             return None
 
     def safe(self, fn, default, *a):
-        """A backend call that only reads (alive, saved, known, recall...):
-        whatever it raises is DEFAULT, never the agent stopping or a dead
-        driver."""
+        """A backend call that only reads (alive, saved, known, recall...),
+        or the driver's own replay of saved data: whatever it raises is
+        DEFAULT, never the agent stopping or a dead driver."""
         try:
             return fn(*a)
         except Exception as e:
             name = getattr(fn, "__name__", "a call")
-            self.log.once(name, "error", f"{self.backend.name}'s {name} failed: {e or type(e).__name__}")
+            who = "the driver" if getattr(fn, "__self__", None) is self else self.backend.name
+            self.log.once(name, "error", f"{who}'s {name} failed: {e or type(e).__name__}")
             return default
 
     def new_turn(self, tid, cid=None, cids=None):
@@ -350,9 +351,9 @@ class Driver(Pane):
                     # Commands still running from the same text: this change
                     # isn't theirs, so their diffs mustn't count it again.
                     snaps = t["before"]
-                    for k in snaps:
-                        if snaps[k] == before:
-                            snaps[k] = after
+                    for cmd in snaps:
+                        if snaps[cmd] == before:
+                            snaps[cmd] = after
                     self.landed(t, {"path": self.doc, "pairs": pairs, "whole": False, "diffed": True})
             self.chat.tool_done(ev["id"], ev["ok"], ev.get("output", ""))
         elif k == "permission":

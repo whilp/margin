@@ -139,7 +139,7 @@ document from a terminal: `margin.py open notes.md --backend codex --mode
 plan --name Notes` (or a URL, through the link rules; words after `--` go
 to the agent, and `--dry-run` shows the `herdr-app` command).
 
-With the mouse: select rendered text to comment (it snaps to whole words),
+With the mouse: double-click a word to put the point there and comment, drag to quote (it snaps to whole words),
 click a point in an image, click a folded thread to open it, click the # marks left
 of a heading to fold or open its section, hover a thread
 to see its passage, and hover its "Changed N passages" to see the text

@@ -149,7 +149,7 @@ def _write(rows, text):
 
 def unescape(line):
     """A line of the old history file back to its text: \\n is a newline,
-    \\\\ a backslash, any other backslash kept (as screen.py read it)."""
+    \\\\ a backslash, any other backslash kept (as the pane once read it)."""
     return re.sub(r"\\([n\\])", lambda m: "\n" if m.group(1) == "n" else "\\", line)
 
 

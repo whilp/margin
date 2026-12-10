@@ -50,8 +50,8 @@ SHOWN = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".bmp", ".tif", ".tif
 def default_rules():
     """<app home>/data/margin/links.json, where margin.py is installed in
     <app home>/mods/margin/."""
-    import cli
-    return os.path.join(cli.data_dir(), "links.json")
+    import log
+    return os.path.join(log.data_dir(), "links.json")
 
 
 def read_rules(path):
