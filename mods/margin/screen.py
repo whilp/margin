@@ -232,6 +232,8 @@ def table(rows, width):
         out += [sep.join(align(c, ws[i], how[i]) for i, c in enumerate(r)).rstrip() for r in styled[1:]]
         return out
     # Too wide: one record per row, "header: value" wrapped.
+    if not body:                     # no rows (yet, while it streams): the headers
+        return wrap(f" {GREY}│{RESET} ".join(f"{BOLD}{c}{RESET}" for c in styled[0]), width)
     out = []
     for r in styled[1:]:
         for i, c in enumerate(r):

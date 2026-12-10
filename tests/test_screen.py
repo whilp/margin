@@ -81,6 +81,8 @@ class Markdown(unittest.TestCase):
         narrow = [bare(r) for r in markdown("| name | description |\n|--|--|\n| x | " + "long " * 10 + "|", 20)]
         self.assertTrue(all(cells(r) <= 20 for r in narrow))
         self.assertTrue(narrow[0].startswith("name: x"))
+        head = [bare(r) for r in markdown("| name | description |\n|--|--|", 12)]     # no rows yet
+        self.assertEqual(" ".join(head).split(), ["name", "│", "description"])
 
     def test_table_aligns_as_the_rule_asks(self):
         md = "| item | n | mid |\n|:--|--:|:-:|\n| apple | 3 | x |\n| fig | 120 | yyy |"
