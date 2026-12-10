@@ -35,9 +35,8 @@ export class Views {
   openTab(path, backend, args) {
     // A pane names its tab, not its space: the space is the one holding that tab.
     const me = this.self(), mine = props() ?? {}, sp = me && spaces().find((x) => x.tabs.some((tb) => tb.id === me.tab));
-    const p = backend && backend !== (mine.backend || "claude")
-      ? { file: path, backend, ...(args?.length ? { agent_args: args } : {}), from_link: true }
-      : { ...mine, file: path, ...(args?.length ? { agent_args: args } : {}), from_link: true };
+    const base = backend && backend !== (mine.backend || "claude") ? { file: path, backend } : mine;
+    const p = { ...base, file: path, ...(args?.length ? { agent_args: args } : {}), from_link: true };
     run("tab.new", { ...(sp ? { space: sp.id } : {}), mod: MOD, props: p });
   }
 
