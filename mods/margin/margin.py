@@ -774,6 +774,91 @@ def prune_cmd(argv):
     return 0
 
 
+def channel_of(root, doc):
+    """The driver's run folder for DOC, as the mod names it (protocol.js channelOf)."""
+    h = 0x811c9dc5
+    units = doc.encode("utf-16-le")
+    for i in range(0, len(units), 2):                 # JavaScript's charCodeAt: UTF-16 code units
+        h = ((h ^ int.from_bytes(units[i:i + 2], "little")) * 0x01000193) & 0xffffffff
+    return os.path.join(root, f"{re.sub(r'[^\w.-]+', '_', os.path.basename(doc), flags=re.A)[:40]}-{h:08x}")
+
+
+def alive_pid(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+@command_line("debug", "[DOC] [-n N] [--trace on|off]", 1, "what Margin knows about DOC's tab, and its log",
+              "The tab's driver and its state (running or not, the agent, its last error), the backend and where "
+              "its program is, then the last N rows (default 30) of Margin's log for DOC (<app home>/data/margin/"
+              "log.db): errors with their tracebacks, what the agent's process wrote on stderr, how it ended. "
+              "With no DOC: the last rows for every document. "
+              "--trace on keeps every JSON line between Margin and a backend's process in the log too (running "
+              "tabs follow within seconds); --trace off stops it.", least=0, most=4)
+def debug_cmd(argv):
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import log
+    doc, n, trace, args = None, 30, None, list(argv)
+    while args:
+        a = args.pop(0)
+        if a == "-n" and args and args[0].isdigit():
+            n = int(args.pop(0))
+        elif a == "--trace" and args and args[0] in ("on", "off"):
+            trace = args.pop(0)
+        elif not a.startswith("-") and doc is None:
+            doc = os.path.abspath(a)
+        else:
+            raise Usage("debug")
+    if trace:
+        log.set_setting("trace", trace)
+        print(f"protocol trace {trace}")
+        if not doc:
+            return 0
+    print(f"log  {log.path()}  (trace {log.setting('trace', 'off')})")
+    if doc:
+        print(f"doc  {doc}")
+        chan = channel_of(os.path.join(log.data_dir(), "run"), doc)
+        try:
+            with open(os.path.join(chan, "state.json")) as f:
+                st = json.load(f)
+        except (OSError, ValueError):
+            st = None
+        if st is None:
+            print(f"tab  no driver running ({chan})")
+        else:
+            print(f"tab  driver pid {st.get('pid')} ({'running' if alive_pid(st.get('pid')) else 'gone'}), {st.get('state')}, "
+                  f"{st.get('backend')}" + (f" · {st['model']}" if st.get("model") else "") + f"  ({chan})")
+            child = (st.get("saved") or {}).get("child")
+            if child:
+                print(f"     agent pid {child} ({'running' if alive_pid(child) else 'gone'})")
+            if st.get("error"):
+                print(f"     error: {st['error']}")
+    rows = log.rows(doc, limit=n)
+    keys = list(dict.fromkeys(r["backend"] for r in rows if r["backend"]))
+    if doc and keys:
+        import backend
+        try:
+            cls = backend.find_class(keys[-1])
+            print(f"backend {keys[-1]}: " + (f"program {cls.exe}" if getattr(cls, "exe", None) else "built in")
+                  + (f", features {', '.join(cls.features)}" if getattr(cls, "features", ()) else ""))
+        except Exception as e:
+            print(f"backend {keys[-1]}: {e}")
+    print()
+    if not rows:
+        print("nothing in the log" + (" for this document" if doc else ""))
+    for r in rows:
+        when = time.strftime("%m-%d %H:%M:%S", time.localtime(r["at"]))
+        who = "" if doc else f"{os.path.basename(r['doc'] or '-')}  "
+        print(f"{when}  {r['level']:<5} {r['source']:<6} {who}{r['what']}")
+        if r["detail"] and r["level"] == "error":
+            for line in r["detail"].rstrip().splitlines()[-15:]:
+                print(f"      {line}")
+    return 0
+
+
 def help_text(name=None):
     """The list of commands, or one command's help."""
     if name:

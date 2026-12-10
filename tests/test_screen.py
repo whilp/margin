@@ -16,6 +16,7 @@ import screen  # noqa: E402
 from pane import Pane  # noqa: E402
 from backend_claude import Claude  # noqa: E402
 from screen import ANSI, Chat, Editor, Keys, cells, clip, markdown, wrap  # noqa: E402
+import helpers  # noqa: E402,F401  (Margin's data in a fresh folder)
 
 
 def bare(s):

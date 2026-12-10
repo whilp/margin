@@ -41,6 +41,7 @@ import uuid
 sys.dont_write_bytecode = True   # never write into the installed mod's folder: that reloads it
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import backend  # noqa: E402
+import log  # noqa: E402
 import margin  # noqa: E402
 from asks import short, tool_argv  # noqa: E402
 from backend import command_title  # noqa: E402
@@ -98,6 +99,9 @@ class Driver(Pane):
         self.terminal = os.environ.get("HC_TERMINAL_ID")   # Herdr's id for this pane's terminal
         self.record = Threads(self.doc, backend.name, lambda text: self.note(text, MINUS))
         self.backend_key = backend.key or backend.name.lower()
+        self.log = log.Log(self.doc, self.backend_key)    # log.db: what went wrong, with its traceback
+        if hasattr(type(backend), "log"):     # a process: its stderr and the trace go there too
+            backend.log = self.log
         if not self.session:      # each backend keeps its own conversation for this document
             self.session = self.record.session_or_new(self.backend_key, backend.new_session)
 
@@ -178,6 +182,7 @@ class Driver(Pane):
         except Exception as e:      # a remote backend may raise its own errors
             self.failures = [now] * 3
             self.error = self.safe(self.backend.start_error, f"{self.backend.name} can't start: {e}.", e)
+            self.log.error(f"{self.backend.name} can't start: {e!r}")
             self.note(self.error, MINUS)
             return False
         self.started, self.error = now, None
@@ -190,7 +195,9 @@ class Driver(Pane):
         try:
             return fn(*a, **kw)
         except Exception as e:
-            self.on({"kind": "exit", "code": 1, "error": f"{self.backend.name} failed: {e or type(e).__name__}."})
+            what = f"{self.backend.name} failed in {getattr(fn, '__name__', 'a call')}: {e or type(e).__name__}."
+            self.log.error(what)
+            self.on({"kind": "exit", "code": 1, "error": what})
             return None
 
     def safe(self, fn, default, *a):
@@ -199,7 +206,9 @@ class Driver(Pane):
         driver."""
         try:
             return fn(*a)
-        except Exception:
+        except Exception as e:
+            name = getattr(fn, "__name__", "a call")
+            self.log.once(name, "error", f"{self.backend.name}'s {name} failed: {e or type(e).__name__}")
             return default
 
     def new_turn(self, tid, cid=None, cids=None):
@@ -218,8 +227,12 @@ class Driver(Pane):
         cs = cs or []
         asks = [c["ask"] for c in cs]
         msg = {"turn": tid, "asks": asks} if len(asks) > 1 else {"turn": tid, "ask": asks[0]} if asks else {"turn": tid, "text": text}
+        before = self.error
         if not self.ensure() or not self.call(self.backend.send, msg):
-            why = self.error or f"{self.backend.name} isn't running."
+            # An error from before this send is not why it failed: say it is earlier.
+            why = self.error if self.error and self.error != before else \
+                f"{self.backend.name} isn't running" + (f"; it stopped earlier: {before}" if before else ".")
+            self.log.write("warn", "driver", f"not sent: {why}")
             for c in cs:
                 self.record.fail(c["id"], tid, why)
             return False
@@ -262,6 +275,7 @@ class Driver(Pane):
                 self.handle(clean(ev), ev.get("edit"))
         except Exception as e:
             self.note(f"Margin couldn't handle {self.backend.name}'s {ev.get('kind')!r} event: {plain(repr(e))}", MINUS)
+            self.log.error(f"Margin couldn't handle {self.backend.name}'s {ev.get('kind')!r} event: {e!r}",)
 
     def handle(self, ev, raw_edit=None):
         k, t = ev["kind"], self.turn
@@ -951,6 +965,7 @@ def main(argv):
         # Keep the pane open long enough to read what went wrong; the
         # margin says so too, and its Retry starts the driver again here.
         import traceback
+        d.log.error(f"Margin's driver crashed: {type(e).__name__}: {e}")
         d.shutdown(crashed=f"Margin's driver crashed ({type(e).__name__}: {e}). Retry starts it again.")
         sys.stdout.write("\r\n\x1b[0m")
         traceback.print_exc()

@@ -446,6 +446,7 @@ class Process(Backend):
     """An agent run as a local child process speaking JSON lines on stdio."""
 
     proc = None
+    log = None                   # the tab's log.Log, which the driver gives: stderr and the trace go there
 
     def spawn(self, argv):
         """Runs ARGV in its own process group, its pipes non-blocking,
@@ -456,12 +457,17 @@ class Process(Backend):
         self.proc = subprocess.Popen(argv, cwd=self.cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, start_new_session=True,
                                      env=self.env())
+        if self.log:
+            self.log.write("info", "driver", f"started {self.name}: pid {self.proc.pid}", " ".join(argv)[:4000])
         for f in self.fds():
             os.set_blocking(f.fileno(), False)
 
     def write(self, obj):
+        line = json.dumps(obj)       # what can't be JSON raises: the caller's bug, not the process going
+        if self.log and self.log.tracing():
+            self.log.write("trace", "out", line[:200], line)
         try:
-            self.proc.stdin.write((json.dumps(obj) + "\n").encode())
+            self.proc.stdin.write((line + "\n").encode())
             self.proc.stdin.flush()
             return True
         except (OSError, AttributeError, ValueError):
@@ -476,6 +482,8 @@ class Process(Backend):
             out += self.drain(final=True)    # what it wrote just before it went, a last unended line too
             code = self.proc.returncode
             self.stop()
+            if self.log:
+                self.log.write("error" if code else "info", "driver", f"{self.name} exited: code {code}", "\n".join(self.stderr[-20:]) or None)
             out.append({"kind": "exit", "code": code, "error": self.explain("\n".join(self.stderr[-6:]))})
         return out
 
@@ -506,11 +514,17 @@ class Process(Backend):
                     obj = json.loads(text) if key == "out" else None
                 except ValueError:
                     obj = None
+                if self.log and (not isinstance(obj, dict) or self.log.tracing()):
+                    # Not an event: a backend's words on stderr (a traceback, say) are kept whole.
+                    self.log.write("trace" if isinstance(obj, dict) else "warn",
+                                   "in" if isinstance(obj, dict) else "stderr" if key == "err" else "stdout", text[:200], text)
                 if isinstance(obj, dict):
                     try:
                         out.extend(self.parse(obj))
                     except Exception as e:     # one odd line is a note, never the whole read lost
                         out.append({"kind": "notice", "text": f"{self.name} sent a line Margin couldn't read: {e!r}"})
+                        if self.log:
+                            self.log.error(f"{self.name} sent a line Margin couldn't read: {e!r}")
                         self.stderr = (self.stderr + [text])[-20:]
                 else:
                     self.stderr = (self.stderr + [text])[-20:]

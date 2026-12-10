@@ -24,6 +24,7 @@ import backend  # noqa: E402
 import margin  # noqa: E402
 from driver import Driver  # noqa: E402
 from test_driver import FakeBackend, FakeScreen  # noqa: E402
+import helpers  # noqa: E402,F401  (Margin's data in a fresh folder)
 
 
 class Agent:

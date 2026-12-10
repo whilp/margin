@@ -16,8 +16,10 @@ sys.path.insert(0, MOD)
 sys.path.insert(0, HERE)
 import backend  # noqa: E402
 import cli  # noqa: E402
+import helpers  # noqa: E402
 from helpers import alive  # noqa: E402
 import links  # noqa: E402
+import log  # noqa: E402
 import margin  # noqa: E402
 from driver import Driver  # noqa: E402
 from test_driver import FakeScreen  # noqa: E402
@@ -251,7 +253,7 @@ class Conversation(unittest.TestCase):
 
     def tearDown(self):
         self.be.stop()
-        os.environ.pop("MARGIN_DATA", None)
+        os.environ["MARGIN_DATA"] = helpers.DATA
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def queue(self, *comments):
@@ -314,3 +316,95 @@ class Conversation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Logging(unittest.TestCase):
+    """log.db: what went wrong in a tab, with its traceback, the backend's
+    stderr, and the protocol trace when it is on."""
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        os.environ["MARGIN_DATA"] = self.dir
+        self.bin = os.path.join(self.dir, "backends")
+        os.makedirs(self.bin)
+        self.doc = os.path.join(self.dir, "doc.md")
+        with open(self.doc, "w") as f:
+            f.write("The cat sat on the mat.\n")
+
+    def tearDown(self):
+        os.environ["MARGIN_DATA"] = helpers.DATA
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def driver(self, body):
+        path = os.path.join(self.bin, "margin-t")
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\n" + body)
+        os.chmod(path, 0o755)
+        be = backend.load("t", cwd=self.dir, doc=self.doc)
+        self.addCleanup(be.stop)
+        return Driver(self.doc, os.path.join(self.dir, "chan"), None, be, FakeScreen())
+
+    def test_a_failed_call_is_named_and_kept_with_its_traceback(self):
+        d = self.driver("""case "$1" in describe) echo '{"name": "T"}';; run) cat >/dev/null;; esac\n""")
+        def answer(*_):
+            raise TypeError("Object of type set is not JSON serializable")
+        self.assertIsNone(d.call(answer))
+        self.assertEqual(d.error, "T failed in answer: Object of type set is not JSON serializable.")
+        row = log.rows(d.doc)[-1]
+        self.assertEqual((row["level"], row["source"], row["backend"], row["what"]), ("error", "driver", "t", d.error))
+        self.assertIn("Traceback", row["detail"])
+        self.assertIn("TypeError", row["detail"])
+
+    def test_a_call_failing_every_frame_writes_once(self):
+        d = self.driver("""case "$1" in describe) echo '{"name": "T"}';; esac\n""")
+        def alive():
+            raise OSError("gone")
+        for _ in range(5):
+            self.assertFalse(d.safe(alive, False))
+        self.assertEqual([r["what"] for r in log.rows(d.doc)], ["T's alive failed: gone"])
+
+    def test_an_earlier_error_is_not_why_a_send_failed(self):
+        d = self.driver("""case "$1" in describe) echo '{"name": "T"}';; esac\n""")
+        d.error, d.failures = "T failed in answer: boom.", [time.time()] * 3
+        self.assertFalse(d.begin("hi"))
+        self.assertEqual(log.rows(d.doc)[-1]["what"], "not sent: T isn't running; it stopped earlier: T failed in answer: boom.")
+
+    def test_stderr_and_how_it_ended_are_kept(self):
+        d = self.driver("""case "$1" in describe) echo '{"name": "T"}';;
+run) echo 'Traceback (most recent call last):' >&2; echo 'TypeError: nope' >&2; exit 3;; esac\n""")
+        d.ensure()
+        end = time.time() + 5
+        while time.time() < end and not any(e["kind"] == "exit" for e in d.backend.read()):
+            time.sleep(0.02)
+        rows = log.rows(d.doc)
+        self.assertEqual([r["what"] for r in rows if r["source"] == "stderr"], ["Traceback (most recent call last):", "TypeError: nope"])
+        self.assertEqual(rows[-1]["what"], "T exited: code 3")
+        self.assertIn("TypeError: nope", rows[-1]["detail"])
+
+    def test_the_trace_when_it_is_on(self):
+        d = self.driver("""case "$1" in describe) echo '{"name": "T"}';;
+run) read line; echo '{"kind": "notice", "text": "hi"}'; sleep 1;; esac\n""")
+        log.set_setting("trace", "on")
+        d.ensure()
+        end = time.time() + 5
+        while time.time() < end and not d.backend.read():
+            time.sleep(0.02)
+        got = [(r["source"], json.loads(r["detail"]).get("call") or json.loads(r["detail"]).get("kind"))
+               for r in log.rows(d.doc, sources=("in", "out"))]
+        self.assertEqual(got, [("out", "start"), ("in", "notice")])
+
+    def test_margin_py_debug(self):
+        d = self.driver("""case "$1" in describe) echo '{"name": "T"}';; esac\n""")
+        def send(*_):
+            raise TypeError("nope")
+        d.call(send)
+        env = dict(os.environ, MARGIN_DATA=self.dir)
+        r = subprocess.run([sys.executable, os.path.join(MOD, "margin.py"), "debug", self.doc], capture_output=True, text=True, env=env)
+        self.assertIn("T failed in send: nope.", r.stdout)
+        self.assertIn("TypeError: nope", r.stdout)            # its traceback
+        self.assertIn(f"backend t: program {os.path.join(self.bin, 'margin-t')}", r.stdout)
+        self.assertIn("no driver running", r.stdout)
+        r = subprocess.run([sys.executable, os.path.join(MOD, "margin.py"), "debug", "--trace", "on"], capture_output=True, text=True, env=env)
+        self.assertEqual((r.returncode, log.setting("trace")), (0, "on"))
+        # The mod's name for the run folder (protocol.js channelOf gives the same).
+        self.assertEqual(margin.channel_of("/r", "/x/é ü.md"), "/r/_.md-47708d91")

@@ -1,6 +1,10 @@
-"""Small helpers the tests share."""
+"""Small helpers the tests share. Importing it points Margin's data
+(MARGIN_DATA: log.db and the rest) at a fresh folder, never the real one."""
 import os
+import tempfile
 import time
+
+os.environ["MARGIN_DATA"] = DATA = tempfile.mkdtemp(prefix="margin-data-")
 
 
 def write(path, text):

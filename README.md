@@ -231,7 +231,9 @@ interactive Claude uses Opus. So Margin passes `--model opus`, unless you
 chose a model elsewhere: `--model` in the tab's agent args, `ANTHROPIC_MODEL`,
 or `"model"` in `~/.claude/settings.json` or the project's
 `.claude/settings.json` / `settings.local.json`. A resumed conversation keeps
-the model it last used, so a `/model` switch stays. The footer shows the model.
+the model it last used, so a `/model` switch stays. The footer and the tab show the model
+from the start: an alias such as `opus` shows as the model it last meant
+here (Opus 5.5), until Claude names its own.
 
 ## How it fits together
 
@@ -271,6 +273,13 @@ the model it last used, so a `/model` switch stays. The footer shows the model.
   over. For each comment still `sent`, it asks the backend whether that
   turn finished (Claude: the session transcript) and writes the answer it
   finds, or marks it `interrupted` (Resend).
+- **The log**, `data/margin/log.db` (SQLite, Margin's own: Herdr never
+  reads it), keeps what went wrong in each tab: a failed call into the
+  backend by name, with its traceback, what the agent's process wrote on
+  stderr, and how it ended. `margin.py debug DOC` shows the tab's driver,
+  its backend and the last rows; `margin.py debug --trace on` also keeps
+  every JSON line to and from a backend's process, until `--trace off`.
+  Old rows go after 14 days.
 
 ### Other agents
 

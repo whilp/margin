@@ -10,6 +10,7 @@ import unittest.mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
 import margin  # noqa: E402
+import helpers  # noqa: E402,F401  (Margin's data in a fresh folder)
 
 SCRIPT = os.path.join(HERE, "..", "mods", "margin", "margin.py")
 

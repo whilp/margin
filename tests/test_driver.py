@@ -23,6 +23,7 @@ from backend_claude import EFFORT, Claude  # noqa: E402
 from driver import Driver, echo  # noqa: E402
 ORIGINAL_CODE_PATHS = Driver.code_paths
 from threads import Threads  # noqa: E402
+import helpers  # noqa: E402,F401  (Margin's data in a fresh folder)
 
 
 def Threads_session(doc, key, make):

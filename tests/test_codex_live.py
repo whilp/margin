@@ -13,6 +13,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
 from backend_codex import Codex  # noqa: E402
+import helpers  # noqa: E402,F401  (Margin's data in a fresh folder)
 
 CONFIG = """model = "mock-model"
 model_provider = "mock"
