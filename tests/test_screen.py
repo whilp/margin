@@ -548,6 +548,18 @@ class PaneKeys(unittest.TestCase):
         self.assertEqual(stats[0]["answers"], {"Token?": "•••", "Where?": "here"})
         self.assertIn("Answered: •••; here.", bare("\n".join(p.chat.blocks[0].lines(60, p.chat))))
 
+    def test_queued_messages_survive_stopping_while_typing_a_reason(self):
+        p = FakePane()
+        p.interrupt = lambda: None
+        p.turn, p.queue = {"id": "t"}, ["later"]
+        p.key("paste", "my draft")
+        p.add_perm({"id": "r1", "title": "Bash(rm)"})
+        p.choose(p.perm_focus(), ("why", ""))
+        p.key("text", "because")
+        p.key("key", "ctrl-c")
+        p.clear_perms("Withdrawn: the turn ended.")
+        self.assertEqual(p.editor.text, "later\nmy draft")
+
     def test_a_request_asked_again_replaces_the_first(self):
         p = FakePane()
         p.add_perm({"id": "r1", "title": "Bash(ls)"})

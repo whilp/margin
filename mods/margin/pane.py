@@ -262,7 +262,10 @@ class Pane:
 
     def stop_turn(self):
         """Esc or ctrl-c in a turn: interrupt it, and what they queued comes
-        back to the draft instead of starting the moment the turn ends."""
+        back to the draft instead of starting the moment the turn ends.
+        Words being typed for a request go: its turn is ending."""
+        if self.why:
+            self.drop_why()
         self.interrupt()
         if self.queue:
             self.editor.set("\n".join(self.queue + [self.editor.text]).rstrip("\n"))
