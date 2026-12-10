@@ -2,3 +2,4 @@ mods/*/*.d.ts
 mods/*/jsconfig.json
 __pycache__/
 .claude/worktrees/
+/data/
