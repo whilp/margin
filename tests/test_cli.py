@@ -16,25 +16,13 @@ sys.path.insert(0, MOD)
 sys.path.insert(0, HERE)
 import backend  # noqa: E402
 import cli  # noqa: E402
+from helpers import alive  # noqa: E402
 import links  # noqa: E402
 import margin  # noqa: E402
 from driver import Driver  # noqa: E402
 from test_driver import FakeScreen  # noqa: E402
 
 ECHO = os.path.join(HERE, "..", "examples", "margin-echo")
-
-
-def alive(pid):
-    """PID runs (a zombie waiting for init to reap it doesn't)."""
-    for _ in range(20):
-        try:
-            with open(f"/proc/{pid}/stat") as f:
-                if f.read().rsplit(")", 1)[1].split()[0] == "Z":
-                    return False
-        except OSError:
-            return False
-        time.sleep(0.05)
-    return True
 
 
 class Programs(unittest.TestCase):

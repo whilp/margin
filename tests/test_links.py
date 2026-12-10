@@ -14,13 +14,8 @@ sys.path.insert(0, MOD)
 sys.path.insert(0, os.path.join(HERE, "..", "examples"))
 sys.path.insert(0, HERE)
 import backend  # noqa: E402
+from helpers import write  # noqa: E402
 import links  # noqa: E402
-
-
-def write(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(text)
 
 
 class Fake(backend.Backend):

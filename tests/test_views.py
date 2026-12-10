@@ -11,27 +11,10 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 MOD = os.path.join(HERE, "..", "mods", "margin")
 sys.path.insert(0, MOD)
+sys.path.insert(0, HERE)
 import asks  # noqa: E402
+from helpers import alive, write  # noqa: E402
 import views  # noqa: E402
-
-
-def write(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w") as f:
-        f.write(text)
-
-
-def alive(pid):
-    """PID runs (a zombie waiting for init to reap it doesn't)."""
-    for _ in range(20):
-        try:
-            with open(f"/proc/{pid}/stat") as f:
-                if f.read().rsplit(")", 1)[1].split()[0] == "Z":
-                    return False
-        except OSError:
-            return False
-        time.sleep(0.05)
-    return True
 
 
 class Generated(unittest.TestCase):
