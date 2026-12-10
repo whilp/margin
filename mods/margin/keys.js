@@ -7,6 +7,11 @@ import { blockTops, landOn } from "./view.js";
 import { blockAt, threadsAt, nextThread, findText } from "./nav.js";
 import { MOD } from "./ui.js";
 
+// The first unit of ALL (in text order) that OK takes going in DIR, and
+// whether unit X lies wholly past SEL in DIR.
+const seek = (all, dir, ok) => (dir > 0 ? all.find(ok) : all.findLast(ok));
+const past = (sel, dir) => (x) => (dir > 0 ? x.start >= sel.end : x.end <= sel.start);
+
 // Several keys for one verb share an entry ("j down": ...), split here once.
 const keyTable = (t) => Object.fromEntries(Object.entries(t).flatMap(([ks, act]) => ks.split(" ").map((k) => [k, act])));
 
@@ -21,7 +26,7 @@ export const KEYS = keyTable({
   "w alt-f": (v) => v.word(1), "b alt-b": (v) => v.word(-1),
   "shift-w shift-l shift-right": (v) => v.grow(1),
   "shift-h shift-left": (v) => v.grow(-1),
-  "shift-b alt-shift-left": (v) => v.growStart(-1), "alt-shift-right": (v) => v.growStart(1),
+  "shift-b alt-shift-left": (v) => v.grow(-1, "start"), "alt-shift-right": (v) => v.grow(1, "start"),
   "+ shift-= shift-+ = ctrl-=": (v) => v.expand(),
   "- ctrl--": (v) => v.shrink(),
   "v": (v) => (imageOf(v.blocks[v.cursor].text) ? v.pointAt(v.cursor, 0.5, 0.5) : v.sentence(0)),
@@ -269,7 +274,7 @@ export class Keys {
     if (!all.length) return;
     let w;
     if (!this.sel) { const b = this.blocks[this.cursor]; w = all.find((x) => x.start >= b.start) ?? all.at(-1); }
-    else w = dir > 0 ? all.find((x) => x.start >= this.sel.end) : [...all].reverse().find((x) => x.end <= this.sel.start);
+    else w = seek(all, dir, past(this.sel, dir));
     if (w) this.setSel(w.start, w.end);
   }
 
@@ -304,15 +309,16 @@ export class Keys {
     const all = this.allSentences();
     if (!all.length) return;
     if (!this.sel) { const s = sentences(this.blocks[this.cursor])[0] ?? all.find((x) => x.start >= this.blocks[this.cursor].start) ?? all[0]; return this.setSel(s.start, s.end); }
-    const s = dir > 0 ? all.find((x) => x.start >= this.sel.end) : [...all].reverse().find((x) => x.end <= this.sel.start);
+    const s = seek(all, dir, past(this.sel, dir));
     if (s) this.setSel(s.start, s.end);
   }
 
-  grow(dir) {
+  // Moves the selection's END (or "start") a word in DIR, never onto or past its other end.
+  grow(dir, side = "end") {
     if (!this.sel) return this.sentence(1);
-    const all = this.allWords();
-    if (dir > 0) { const w = all.find((x) => x.end > this.sel.end); if (w) this.setSel(this.sel.start, w.end); }
-    else { const w = [...all].reverse().find((x) => x.end < this.sel.end && x.end > this.sel.start); if (w) this.setSel(this.sel.start, w.end); }
+    const { start, end } = this.sel, at = this.sel[side], inward = (side === "end") === (dir < 0);
+    const w = seek(this.allWords(), dir, (x) => (x[side] - at) * dir > 0 && (!inward || (x[side] > start && x[side] < end)));
+    if (w) this.setSel(side === "end" ? start : w.start, side === "end" ? w.end : end);
   }
 
   // The threads beside block I, shown ones only (nav.js).
@@ -352,12 +358,5 @@ export class Keys {
     this.finding = false; this.find.blur(); this.handle.focus();
     if (!keep) this.sel = null;
     cx.notify();
-  }
-
-  growStart(dir) {
-    if (!this.sel) return this.sentence(1);
-    const all = this.allWords();
-    if (dir < 0) { const w = [...all].reverse().find((x) => x.start < this.sel.start); if (w) this.setSel(w.start, this.sel.end); }
-    else { const w = all.find((x) => x.start > this.sel.start && x.start < this.sel.end); if (w) this.setSel(w.start, this.sel.end); }
   }
 }

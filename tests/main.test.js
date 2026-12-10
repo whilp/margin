@@ -581,5 +581,22 @@ A last line here.
   eq("the probe measures a time's label in italics", [italic.length, textOf(probe).startsWith("at ")], [1, true]);
 }
 
+// word and sentence keys step the selection, and its ends grow by words
+{
+  const { v, cx } = await mount(DOC);
+  layout(v, cx);
+  v.cursor = 1;
+  const sel = (k) => { key(v, cx, k); return v.sel?.quote; };
+  eq("w takes the block's first word", sel("w"), "The");
+  eq("w again the next", sel("w"), "cat");
+  eq("b goes back", sel("b"), "The");
+  eq("shift-l grows the end by a word", [sel("shift-l"), sel("shift-l")], ["The cat", "The cat sat"]);
+  eq("shift-h shrinks it, never past the start", [sel("shift-h"), sel("shift-h"), sel("shift-h")], ["The cat", "The", "The"]);
+  eq("alt-shift-right moves the start in", [sel("shift-l"), sel("alt-shift-right")], ["The cat", "cat"]);
+  eq("alt-shift-left moves it out", sel("alt-shift-left"), "The cat");
+  eq("l takes the next sentence", sel("l"), "It was warm.");
+  eq("h the one before", sel("h"), "The cat sat on the mat.");
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);
