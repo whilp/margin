@@ -67,6 +67,9 @@ tucks it away; `t` shows it.
 | `⌃⏎` (`⌘⏎`) | send every draft as one turn: the agent reads them together and answers each in its own thread; **Stop all N** stops the batch (also **Send N drafts** in the title bar, **Send** on a draft) |
 | `r` on a draft | add to it; **Edit** on its card changes your last message. `⏎` keeps it a draft, `⌃⏎` sends it now; the agent gets all its messages as one comment |
 | `]` `[` | next, previous thread: opens it beside its passage |
+| `⇧q` | the order `]` `[` walk in: waiting on you (the default), doc, newest, oldest; the title bar shows it ("Waiting on you · 2 of 5") |
+| `q` | review: one thread at a time, the rest of the page faded; `x` resolves and goes on, `esc` ends |
+| `⇧c` | the threads view: every open thread under the lines of the document it is about; `j` `k` pick, `x` resolve, `⏎` show it in the page |
 | `r` `x` `o` | reply, resolve (stops Claude if it is answering it), fold the thread here |
 | select in a thread, `r` | reply quoting the words you selected (or click "Reply to selection"; "Quote selection" when the reply box is open) |
 | `⇧r` | resend a message that was interrupted or failed |
