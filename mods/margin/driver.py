@@ -435,7 +435,8 @@ class Driver(Pane):
         turns, t = ev.get("turns"), self.turn
         # Ours, if it names our turn (a backend without turn ids names none: then any end is ours).
         mine = t if t and t["id"] is not None and (turns is None or t["id"] in turns) else None
-        if mine or (t and t["id"] is None):
+        ended = mine or (t if t and t["id"] is None else None)     # the agent's own turn ends with any end
+        if ended:
             self.turn = None
         if not self.turn:
             self.clear_perms("Withdrawn: the turn ended.")
@@ -449,7 +450,7 @@ class Driver(Pane):
             self.chat.outcome("Interrupted.")
         elif ev["reason"] == "error":
             self.chat.outcome(ev.get("error") or "Something went wrong.", MINUS)
-        took = time.time() - t["started"] if t else 0
+        took = time.time() - ended["started"] if ended else 0      # never the running turn's time for an older one's end
         if took > 60:
             self.chat.worked(took)
         if mine and mine["comment"]:

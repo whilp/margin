@@ -1077,6 +1077,17 @@ class Mapping(unittest.TestCase):
         self.assertIsNone(self.d.turn)
         self.assertEqual(self.threads()["c1"]["status"], "interrupted")
 
+    def test_an_older_turns_end_doesnt_time_the_running_one(self):
+        worked = []
+        self.d.chat.worked = worked.append
+        self.d.pump()
+        tid = self.be.last()
+        self.d.turn["started"] -= 100
+        self.end(["an-older-turn"])
+        self.assertEqual((worked, self.d.turn["id"]), ([], tid))
+        self.end([tid])
+        self.assertEqual(len(worked), 1)
+
     def test_a_turn_given_up_on_still_answers_if_the_agent_takes_it_up(self):
         self.d.pump()
         tid = self.be.last()
