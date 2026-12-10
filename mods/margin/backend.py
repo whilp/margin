@@ -639,10 +639,13 @@ def proc_info(pid, what):
         return ""
 
 
+NAME = re.compile(r"[a-z][a-z0-9_]*")     # a backend's name: backend_<name>.py, margin-<name>
+
+
 def find_class(name):
     """The Backend subclass in backend_NAME.py, else the program
     margin-NAME's (cli.py). LookupError when there is no such backend."""
-    if not re.fullmatch(r"[a-z][a-z0-9_]*", name or ""):
+    if not NAME.fullmatch(name or ""):
         raise LookupError(f"no backend {name!r}")
     try:
         mod = importlib.import_module(f"backend_{name}")
@@ -666,7 +669,8 @@ def find_class(name):
 def builtin_names():
     """The names of the backend_*.py beside this file, sorted."""
     here = os.path.dirname(os.path.abspath(__file__))
-    return sorted(f[len("backend_"):-3] for f in os.listdir(here) if re.fullmatch(r"backend_[a-z][a-z0-9_]*\.py", f))
+    return sorted(f[len("backend_"):-3] for f in os.listdir(here)
+                  if f.startswith("backend_") and f.endswith(".py") and NAME.fullmatch(f[len("backend_"):-3]))
 
 
 def names():
@@ -703,8 +707,8 @@ def claimers():
 
 
 def load(name, **kw):
-    """The Backend subclass in backend_NAME.py, made with KW. LookupError
-    when there is no such backend."""
+    """Backend NAME (find_class), made with KW. LookupError when there is
+    no such backend."""
     agent = find_class(name)(**kw)
     agent.key = name
     return agent

@@ -55,12 +55,10 @@ line on stderr says why.
 """
 import json
 import os
-import re
 from asks import TOOL, system_prompt, wording
-from backend import Process, run_checked
+from backend import NAME, Process, run_checked
 
 PROTOCOL = 1
-NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 
 def data_dir():
