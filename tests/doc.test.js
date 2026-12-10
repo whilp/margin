@@ -530,5 +530,12 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("timesIn: indented code, and an inline span", [timesIn(`    ${T}`), timesIn(`\t${T}`), timesIn(`a \`${T}\` b`)], [[], [], []]);
 }
 
+// tintsOf follows every colour it reads, not only the background and accent
+{
+  const light = { background: "#ffffff", accent: "#0066cc", foreground: "#111111", muted: "#777777", ansi4: "#0000aa", ansi5: "#aa00aa", ansi6: "#00aaaa" };
+  const a = tintsOf(light).text, b = tintsOf({ ...light, foreground: "#222222" }).text, c = tintsOf({ ...light, ansi4: "#0000bb" }).syntax.code;
+  eq("tintsOf: a new foreground or ansi colour is taken up", [a, b, c], ["#111111", "#222222", "#0000bb"]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 if (typeof document !== "undefined") document.body.textContent = out; else console.log(out);

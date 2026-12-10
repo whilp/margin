@@ -49,10 +49,12 @@ export const bgOf = (t) => (isLight(t) ? hex(rgb(t.background)) : BG);
 
 // The tints for theme T: Pierre's own on a dark background, else mixed
 // from the theme's accent into its background so dark text stays readable.
+// Kept until any colour it reads changes.
 let tintsFor = null, tints = DARK;
 export function tintsOf(t) {
-  if (tintsFor === t.background + t.accent) return tints;
-  tintsFor = t.background + t.accent;
+  const key = [t.background, t.accent, t.foreground, t.muted, t.ansi4, t.ansi5, t.ansi6].join();
+  if (tintsFor === key) return tints;
+  tintsFor = key;
   const bg = rgb(t.background), ac = rgb(t.accent);
   tints = !isLight(t) || !ac ? DARK : {
     mark: mix(bg, ac, 0.13), markHot: mix(bg, ac, 0.26), pending: hex(ac) + "55", changed: hex(ac) + "30", hint: mix(bg, ac, 0.4), time: hex(ac) + "1c",
