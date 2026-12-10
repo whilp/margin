@@ -165,6 +165,23 @@ class AgentReplies(unittest.TestCase):
         margin.set_resolved(c, False)
         self.assertEqual(c, {"id": "c1", "status": "sent"})
 
+class Make(unittest.TestCase):
+    def test_a_document_written_meanwhile_is_not_overwritten(self):
+        # No document when make began; one appears while its generator runs.
+        import contextlib, io
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "mods", "margin"))
+        import views
+        doc = os.path.join(tempfile.mkdtemp(), "v.md")
+
+        def gen(d):
+            open(doc, "w").write("someone's\n")
+            return "generated\n"
+        buf = io.StringIO()
+        with unittest.mock.patch.object(views, "make", gen), contextlib.redirect_stdout(buf):
+            self.assertEqual(margin.make(doc), 1)
+        self.assertEqual((open(doc).read(), json.loads(buf.getvalue())["changed"]), ("someone's\n", False))
+
+
 class Move(unittest.TestCase):
     """margin.move renames a document with what Margin keeps beside it."""
 

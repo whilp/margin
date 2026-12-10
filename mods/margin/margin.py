@@ -514,9 +514,7 @@ def make(doc):
     if new == src:
         print(json.dumps({"changed": False}))
         return 0
-    if src is None:
-        put(doc, new)
-    elif not put(doc, new, expect=src):
+    if not put(doc, new, expect=src):     # a new document only if none appeared meanwhile
         if read(doc) == new:            # another run (another tab) wrote the same
             print(json.dumps({"changed": False}))
             return 0
