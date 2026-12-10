@@ -11,10 +11,12 @@ this protocol, version PROTOCOL; each answer is JSON on stdout:
       {"name", "protocol": 1, "modes"?: [...], "links"?: [regex...],
        "features"?: [...]}   what it is. Margin asks once and keeps the
       answer until the program changes. features:
-        shell      its agent runs commands here: it gets margin.py (and
-                   the prompt says so), not the margin tool
+        shell      its agent runs commands here: it also gets margin.py's
+                   path, and the prompt tells it to use that; the margin
+                   tool is offered either way
         resume     it can take a conversation back up by its session id
-        history    it answers `history`
+        history    it answers `history` (asked only with resume, for a
+                   conversation taken back up)
         recall     it answers `recall`
         open-link  it answers `open`
 
@@ -24,7 +26,7 @@ this protocol, version PROTOCOL; each answer is JSON on stdout:
         start      {session, doc, cwd, mode, allow, system, tool, script?}
                    SYSTEM is the prompt to give the agent, TOOL the margin
                    tool's schema (asks.TOOL), SCRIPT margin.py's path (with
-                   the shell feature)
+                   the shell feature), MODE one of its modes or null
         send       {msg, text}: MSG as backend.py's send has it ({turn,
                    text|ask|asks}), TEXT the same worded for a chat agent
         interrupt  {}
