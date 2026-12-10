@@ -61,6 +61,7 @@ class Claude(Process):
         self.window = getattr(self, "window", None)   # the model's context window, once a result tells us
         self.out = 0             # output tokens of this turn so far (estimated while streaming)
         self.inputs = {}         # content block index -> a tool call whose input is streaming: {id, name, json, title}
+        self.expect = []         # events to report before Claude's own (start's ready, naming the model asked for)
 
     # ---------------------------------------------------------- process
 
@@ -161,7 +162,7 @@ class Claude(Process):
         self.expect = [{"kind": "ready", "model": want}] if want else []
 
     def read(self):
-        out, self.expect = getattr(self, "expect", []) + super().read(), []
+        out, self.expect = self.expect + super().read(), []
         return out
 
     @staticmethod
