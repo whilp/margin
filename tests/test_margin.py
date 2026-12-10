@@ -203,6 +203,21 @@ class Move(unittest.TestCase):
             margin.move(self.doc, "b.md")               # b.md's threads are there: not ours to take
         self.assertTrue(os.path.exists(self.doc))
 
+    def test_a_failed_move_puts_back_what_moved(self):
+        pics = margin.beside(self.doc, ".margin")
+        os.makedirs(pics)
+        open(margin.sidecar(self.doc), "w").write('{"comments": []}')
+        real = os.rename
+
+        def rename(a, b):
+            if a == pics:
+                raise OSError(18, "Invalid cross-device link")
+            real(a, b)
+        with unittest.mock.patch.object(margin.os, "rename", rename), self.assertRaises(OSError):
+            margin.move(self.doc, "b.md")
+        left = sorted(n for n in os.listdir(self.dir) if not n.endswith(".lock"))
+        self.assertEqual(left, sorted(["a.md", ".a.md.margin", ".a.md.comments.json"]))
+
     def test_an_unreadable_threads_file_moves_as_it_is(self):
         open(margin.sidecar(self.doc), "w").write("not json")
         new = margin.move(self.doc, "b.md")

@@ -130,7 +130,8 @@ def move(doc, name):
     """Renames DOC to NAME in the same folder, with what Margin keeps beside
     it: the threads file and the comment pictures (.<name>.margin), whose
     paths in the threads file follow. Returns the new path. MarginError
-    when NAME is not a plain file name or something is there already."""
+    when NAME is not a plain file name or something is there already;
+    OSError when a rename fails, after what had moved is put back."""
     doc = os.path.abspath(doc)
     if not name or name != os.path.basename(name) or name in (".", "..") or name.startswith("."):
         raise MarginError(f"margin: {name!r} is not a file name")
@@ -140,28 +141,38 @@ def move(doc, name):
     pics, new_pics = beside(doc, ".margin"), beside(new, ".margin")
     if any(os.path.lexists(p) for p in (new, sidecar(new), new_pics)):
         raise MarginError(f"margin: {new} is there already")
-    with locked(doc):
-        os.rename(doc, new)
-        if os.path.isdir(pics):
-            os.rename(pics, new_pics)
-        if os.path.exists(sidecar(doc)):
-            raw = read(sidecar(doc))
+    def follow(v):
+        if isinstance(v, str) and v.startswith(pics + os.sep):
+            return new_pics + v[len(pics):]
+        if isinstance(v, list):
+            return [follow(x) for x in v]
+        if isinstance(v, dict):
+            return {k: follow(x) for k, x in v.items()}
+        return v
+    done = []
 
-            def follow(v):
-                if isinstance(v, str) and v.startswith(pics + os.sep):
-                    return new_pics + v[len(pics):]
-                if isinstance(v, list):
-                    return [follow(x) for x in v]
-                if isinstance(v, dict):
-                    return {k: follow(x) for k, x in v.items()}
-                return v
-            try:
-                data = follow(parse(raw))
-            except ValueError:
-                data = None                  # unreadable: moved as it is, for someone to fix
-            os.rename(sidecar(doc), sidecar(new))
-            if data is not None:
-                put(sidecar(new), data, expect=raw)
+    def mv(a, b):
+        os.rename(a, b)
+        done.append((a, b))
+    with locked(doc):
+        try:
+            mv(doc, new)
+            if os.path.isdir(pics):
+                mv(pics, new_pics)
+            if os.path.exists(sidecar(doc)):
+                raw = read(sidecar(doc))
+                try:
+                    data = follow(parse(raw))
+                except ValueError:
+                    data = None              # unreadable: moved as it is, for someone to fix
+                mv(sidecar(doc), sidecar(new))
+                if data is not None:
+                    put(sidecar(new), data, expect=raw)
+        except OSError:
+            for a, b in reversed(done):      # never half moved
+                with contextlib.suppress(OSError):
+                    os.rename(b, a)
+            raise
     with contextlib.suppress(OSError):
         os.unlink(sidecar(doc) + ".lock")
     return new
