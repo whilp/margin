@@ -129,17 +129,15 @@ def by_backend(url, m, name, cls, args, work_root, out):
     return {"path": os.path.abspath(p), **out}
 
 
-def resolve(url, doc=None, rules_path=None, find_class=None, data=None, claimers=None):
+def resolve(url, doc=None, rules_path=None, find_class=None):
     """Where URL, clicked in DOC, goes (see the module's docstring).
-    FIND_CLASS (default backend.find_class) loads a rule's backend;
-    CLAIMERS (default backend.claimers) lists the (name, class) of
-    backends whose own link patterns are tried after the rules; DATA the
-    folder for working copies (default: beside the rules)."""
-    if find_class is None or claimers is None:
-        import backend
-        find_class, claimers = find_class or backend.find_class, claimers or backend.claimers
+    FIND_CLASS (default backend.find_class) loads a rule's backend; after
+    the rules, backend.claimers lists the backends whose own link patterns
+    are tried. Working copies go beside the rules."""
+    import backend
+    find_class = find_class or backend.find_class
     rules_path = rules_path or default_rules()
-    work_root = data or os.path.dirname(os.path.abspath(rules_path))
+    work_root = os.path.dirname(os.path.abspath(rules_path))
     doc_dir = os.path.dirname(os.path.abspath(doc)) if doc else os.getcwd()
     try:
         rules = read_rules(rules_path)
@@ -164,7 +162,7 @@ def resolve(url, doc=None, rules_path=None, find_class=None, data=None, claimers
         except Exception as e:
             return {"error": f"{r['backend']} couldn't open {url}: {e}"}
         return by_backend(url, m, r["backend"], cls, r.get("args"), work_root, out)
-    for name, cls in claimers():
+    for name, cls in backend.claimers():
         for pat in getattr(cls, "links", ()) or ():
             try:
                 m = re.search(pat, url)

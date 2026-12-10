@@ -109,7 +109,7 @@ class Programs(unittest.TestCase):
         os.environ["PATH"] = stranger + os.pathsep + os.environ["PATH"]
         try:
             doc = os.path.join(self.data, "doc.md")
-            self.assertEqual(links.resolve("https://example.com/", doc, None, backend.find_class, claimers=backend.claimers),
+            self.assertEqual(links.resolve("https://example.com/", doc, None, backend.find_class),
                              {"url": "https://example.com/"})
             self.assertFalse(os.path.exists(log))
             self.assertIn("stranger", backend.names())      # still a backend a tab or rule may name
@@ -131,7 +131,7 @@ describe) echo '{"name": "Rel", "links": ["^rel:"], "features": ["open-link"]}';
 open) echo '# r' > "$3/doc.md"; echo '{"path": "doc.md"}';;
 esac
 """)
-        got = links.resolve("rel:x", os.path.join(self.data, "d.md"), None, backend.find_class, claimers=backend.claimers)
+        got = links.resolve("rel:x", os.path.join(self.data, "d.md"), None, backend.find_class)
         self.assertEqual(got, {"path": os.path.join(self.data, "links", "rel", "doc.md"), "backend": "rel"})
 
     def test_an_answer_with_no_path_is_said(self):
@@ -140,7 +140,7 @@ describe) echo '{"name": "NoPath", "links": ["^np:"], "features": ["open-link"]}
 open) echo '{"path": 5}';;
 esac
 """)
-        got = links.resolve("np:x", os.path.join(self.data, "d.md"), None, backend.find_class, claimers=backend.claimers)
+        got = links.resolve("np:x", os.path.join(self.data, "d.md"), None, backend.find_class)
         self.assertEqual(got, {"error": "nopath couldn't open np:x: NoPath open gave no path"})
 
     def test_recall_asks_the_program(self):
@@ -195,7 +195,7 @@ esac
 
     def test_links_the_program_claims(self):
         doc = os.path.join(self.data, "doc.md")
-        got = links.resolve("echo:hello world", doc, None, backend.find_class, claimers=backend.claimers)
+        got = links.resolve("echo:hello world", doc, None, backend.find_class)
         self.assertEqual(got, {"path": os.path.join(self.data, "links", "echo", "hello-world.md"), "backend": "echo"})
         with open(got["path"]) as f:
             self.assertEqual(f.readline(), "# hello world\n")
@@ -203,7 +203,7 @@ esac
         with open(os.path.join(self.data, "links.json"), "w") as f:
             json.dump([{"match": "^echo:", "path": doc}], f)
         open(doc, "w").close()
-        self.assertEqual(links.resolve("echo:x", doc, None, backend.find_class, claimers=backend.claimers), {"path": doc})
+        self.assertEqual(links.resolve("echo:x", doc, None, backend.find_class), {"path": doc})
 
     def test_margin_py_backends(self):
         r = subprocess.run([sys.executable, os.path.join(MOD, "margin.py"), "backends", "--json"], capture_output=True, text=True)
