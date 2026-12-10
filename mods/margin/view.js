@@ -13,10 +13,11 @@ export const GUTTER = 320;
 export const MEASURE = 640;   // about 70 characters of 17px IBM Plex Sans
 // Room to breathe: the document's side and top padding, the gap between
 // the text and the gutter, and the text's leading.
-export const PAD = 48, TOP = 36, GAP = 48, LEADING = 1.65;
+const PAD = 48, GAP = 48;
+export const TOP = 36, LEADING = 1.65;
 // In a narrow pane the padding tightens and the gutter gives up room before
 // the text does: the text keeps at least 60% (or MIN_TEXT) of the width.
-export const MIN_TEXT = 460;
+const MIN_TEXT = 460;
 // A block's padding above and below (a heading after the first gets more
 // above: it sits closer to the text it leads). foldMark lines up with it.
 export const BLOCK_PAD = 9, HEADING_PAD = 32;
@@ -33,7 +34,7 @@ export function columns(docW) {
 // ------------------------------------------------------------ colours
 
 // Margin's own background, darker than most themes', on a dark theme.
-export const BG = "#121212";
+const BG = "#121212";
 // Pierre dark, protanopia/deuteranopia: tints the theme has no names for.
 export const DARK = { mark: "#141e2b", markHot: "#1f3e5e", pending: "#009fff55", changed: "#97c4ff26", hint: "#0b5cad", time: "#68cdf21c", text: "#e0e0e0",
   syntax: { heading: "#fafafa", strong: "#fafafa", emphasis: "#d4d4d4", code: "#97c4ff", quote: "#737373",
@@ -44,7 +45,7 @@ const hex = (v) => "#" + v.map((x) => Math.round(x).toString(16).padStart(2, "0"
 export const mix = (a, b, f) => hex(a.map((x, i) => x + (b[i] - x) * f));
 
 // A theme with a light background: Margin draws on it, not on its own dark BG.
-export function isLight(t) { const bg = rgb(t.background); return Boolean(bg) && bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114 > 140; }
+function isLight(t) { const bg = rgb(t.background); return Boolean(bg) && bg[0] * 0.299 + bg[1] * 0.587 + bg[2] * 0.114 > 140; }
 export const bgOf = (t) => (isLight(t) ? hex(rgb(t.background)) : BG);
 
 // The tints for theme T: Pierre's own on a dark background, else mixed
