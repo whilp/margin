@@ -17,7 +17,7 @@ share state.json, inbox/ and the threads files, which stay files).
 Rows are keyed by the document's absolute path; moved() follows a rename.
 The files these were kept in before (windows.json, margined.json, history,
 mode.<backend> in the tab's run folder; data/backends.json) are read in
-once, then removed (adopt(), adopt_described()).
+once, and removed when their rows are written (adopt(), adopt_described()).
 
 A read that fails is empty and a write that fails is skipped: losing this
 state costs a little (a mode chosen again), never a tab."""
