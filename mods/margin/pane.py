@@ -39,7 +39,6 @@ def current_question(p):
     return p["questions"][min(len(p["chosen"]), len(p["questions"]) - 1)]
 
 
-
 class Pane:
     """The pane's live area and keys, and the permission prompt: every
     request waiting, which one has the keyboard, and answering them.
@@ -279,35 +278,27 @@ class Pane:
         c = self.comp
         if c and ed.text == c["text"] and ed.pos == c["end"]:
             c["i"] = (c["i"] + 1) % len(c["items"])
-            item = c["items"][c["i"]]
+            item, start, end = c["items"][c["i"]], c["start"], c["end"]
         else:
             before = ed.text[:ed.pos]
             m = re.search(r"\S*$", before)
-            start, word = m.start(), m.group(0)
+            start, end, word = m.start(), ed.pos, m.group(0)
             items = self.completions(word, before[:start].strip() == "")
             if not items:
                 self.comp = None
                 return
             if len(items) == 1:
-                item = items[0] + ("" if items[0].endswith("/") else " ")
-                c = None
+                item, c = items[0] + ("" if items[0].endswith("/") else " "), None
             else:
-                item = os.path.commonprefix(items)
-                if len(item) <= len(word):
-                    item = items[0]
-                    c = {"start": start, "items": items, "i": 0}
-                else:
-                    c = {"start": start, "items": items, "i": -1}
-            if c is None:
-                ed.snapshot("complete")
-                ed.set(ed.text[:start] + item + ed.text[ed.pos:], start + len(item))
-                self.comp = None
-                return
-            self.comp = c
+                item, i = os.path.commonprefix(items), -1
+                if len(item) <= len(word):       # nothing more in common: the first match
+                    item, i = items[0], 0
+                c = {"start": start, "items": items, "i": i}
         ed.snapshot("complete")
-        end = c["end"] if c.get("end") is not None else ed.pos
-        ed.set(ed.text[:c["start"]] + item + ed.text[end:], c["start"] + len(item))
-        c["end"], c["text"] = ed.pos, ed.text
+        ed.set(ed.text[:start] + item + ed.text[end:], start + len(item))
+        self.comp = c
+        if c:
+            c["end"], c["text"] = ed.pos, ed.text
 
     def completion_row(self, w):
         """The matches listed under the draft, the chosen one highlighted."""
