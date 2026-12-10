@@ -70,6 +70,31 @@ class Stats(unittest.TestCase):
         self.assertEqual([r[:4] for r in rows], [("ui", "resolve", "mouse", None), ("perf", "open", None, 12.5)])
         self.assertEqual((json.loads(rows[1][4]), rows[0][5]), ({"blocks": 4}, 0))
 
+    def test_a_detail_may_use_any_key(self):
+        # A comment's detail has at (its point), which is also an event's own field.
+        at = round(time.time() - 60, 1)
+        self.put([{"kind": "ui", "action": "comment", "at": at, "detail": {"at": 7, "doc": "x", "text": "hi"}}])
+        self.assertEqual(stats.ingest(), 1)
+        self.assertEqual(json.loads(self.rows()[0][4]), {"at": 7, "doc": "x", "text": "hi"})
+        self.assertEqual(stats._run("select at from events"), [(at,)])
+
+    def test_ingest_takes_only_the_mods_kinds(self):
+        self.put([{"kind": "turn", "action": "turn", "detail": {"out_tokens": "many"}}, {"kind": "perf", "action": "open", "ms": 3}])
+        self.assertEqual(stats.ingest(), 1)
+        self.assertIn("| open | 1 |", stats.report_markdown(30))
+
+    def test_a_file_whose_events_cant_be_written_stays(self):
+        p = self.put([{"kind": "ui", "action": "help"}])
+        os.makedirs(stats.path())                              # stats.db can't be opened
+        stats.ingest([p])
+        self.assertTrue(os.path.exists(p))
+        os.rmdir(stats.path())
+        os.utime(p, (time.time() - 120, time.time() - 120))
+        q = self.put([{"kind": "ui", "action": "find"}], "2.jsonl")
+        self.assertEqual(stats.ingest([q]), 2)                 # a file left over goes in with the next
+        self.assertEqual(sorted(r[1] for r in self.rows()), ["find", "help"])
+        self.assertEqual(os.listdir(stats.events_dir()), [])
+
     def test_report_counts_keys_and_mouse_per_action(self):
         for source in ("key", "key", "mouse"):
             stats.record("ui", "resolve", source=source)

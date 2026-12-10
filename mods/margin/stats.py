@@ -24,7 +24,6 @@ in and removes. Old rows go after KEEP_DAYS.
 import glob
 import json
 import os
-import sqlite3
 import time
 import urllib.parse
 
@@ -46,19 +45,9 @@ def path():
     return os.path.join(log.data_dir(), "stats.db")
 
 
-def db():
-    return log.connect(path(), SCHEMA)
-
-
 def _run(sql, args=()):
-    c = db()
-    if c is None:
-        return []
-    try:
-        with log._lock:
-            return c.execute(sql, args).fetchall()
-    except sqlite3.Error:
-        return []
+    """SQL's rows on stats.db, or [] when it can't be used."""
+    return log.run(path(), SCHEMA, (sql, args)) or []
 
 
 def enabled():
@@ -73,16 +62,29 @@ def set_enabled(on):
     _on[0] = 0
 
 
-def record(kind, action, doc=None, backend=None, source=None, ms=None, at=None, pid=None, **detail):
+ADD = "insert into events (at, pid, doc, backend, kind, action, source, ms, detail) values (?,?,?,?,?,?,?,?,?)"
+
+
+def row(kind, action, doc=None, backend=None, source=None, ms=None, at=None, pid=None, detail=None):
+    """An event as a row of events. DETAIL is a dict: its keys may be any,
+    a column's name too (a comment's at)."""
+    return (at or time.time(), os.getpid() if pid is None else pid, doc, backend, kind, action, source,
+            None if ms is None else round(float(ms), 2), json.dumps(detail, ensure_ascii=False) if detail else None)
+
+
+def record(kind, action, doc=None, backend=None, source=None, ms=None, **detail):
     """One event; nothing when stats are off. Never fails the caller."""
-    if not enabled():
-        return
-    _run("insert into events (at, pid, doc, backend, kind, action, source, ms, detail) values (?,?,?,?,?,?,?,?,?)",
-         (at or time.time(), os.getpid() if pid is None else pid, doc, backend, kind, action, source,
-          None if ms is None else round(float(ms), 2), json.dumps(detail, ensure_ascii=False) if detail else None))
-    _wrote[0] += 1
-    if _wrote[0] % 1000 == 1:
-        _run("delete from events where at < ?", (time.time() - KEEP_DAYS * 86400,))
+    if enabled():
+        _add([row(kind, action, doc, backend, source, ms, detail=detail)])
+
+
+def _add(rows):
+    """ROWS written, with old rows trimmed now and then: False when stats.db
+    can't be written."""
+    n0 = _wrote[0]
+    _wrote[0] += len(rows)
+    trim = [("delete from events where at < ?", (time.time() - KEEP_DAYS * 86400,))] if n0 == 0 or n0 // 1000 != _wrote[0] // 1000 else []
+    return log.run(path(), SCHEMA, (ADD, rows), *trim) is not None
 
 
 class Timer:
@@ -107,40 +109,52 @@ def events_dir():
     return os.path.join(log.data_dir(), "events")
 
 
+MOD_KINDS = ("ui", "perf")   # what the mod sends (stats.js); the rest are the driver's own
+LEFT_FOR = 60                # seconds after which a file is a leftover any ingest() takes
+
+
 def ingest(files=None):
-    """The mod's event files (default: every one waiting), read in and
-    removed. Returns how many events were read."""
-    n = 0
-    for f in files or sorted(glob.glob(os.path.join(events_dir(), "*.jsonl"))):
-        try:
-            with open(f, encoding="utf-8") as fh:
-                lines = fh.read().splitlines()
-        except OSError:
-            continue
-        for line in lines:
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            if not isinstance(e, dict) or not isinstance(e.get("kind"), str) or not isinstance(e.get("action"), str):
-                continue
-            detail = e.get("detail") if isinstance(e.get("detail"), dict) else {}
-            ms = e.get("ms") if isinstance(e.get("ms"), (int, float)) else None
-            record(e["kind"], e["action"], doc=e.get("doc"), backend=e.get("backend"), source=e.get("source"),
-                   ms=ms, at=e.get("at") if isinstance(e.get("at"), (int, float)) else None, pid=0, **detail)
-            n += 1
-        try:
-            os.unlink(f)
-        except OSError:
-            pass
-    return n
+    """The mod's event files (default: every one waiting; with FILES, also
+    any left over from a run that couldn't write them), read in and
+    removed; a file is read in once even when two processes ingest at
+    once, and a file whose events can't be written stays for the next.
+    Returns how many events were read."""
+    waiting = sorted(glob.glob(os.path.join(events_dir(), "*.jsonl")))
+    if files:
+        waiting = list(files) + [f for f in waiting if f not in files and _age(f) > LEFT_FOR]
+    n = [0]
+
+    def read(text):
+        rows = [r for r in map(_event, text.splitlines()) if r]
+        n[0] += len(rows)
+        return not rows or not enabled() or _add(rows)
+    for f in waiting:
+        log.take(f, read)
+    return n[0]
+
+
+def _age(f):
+    try:
+        return time.time() - os.path.getmtime(f)
+    except OSError:
+        return 0
+
+
+def _event(line):
+    """A line of an event file as a row, or None when it isn't one of the mod's events."""
+    try:
+        e = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(e, dict) or e.get("kind") not in MOD_KINDS or not isinstance(e.get("action"), str):
+        return None
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None     # noqa: E731
+    detail = e.get("detail") if isinstance(e.get("detail"), dict) else {}
+    return row(e["kind"], e["action"], doc=e.get("doc"), backend=e.get("backend"), source=e.get("source"),
+               ms=num(e.get("ms")), at=num(e.get("at")), pid=0, detail=detail)
 
 
 # ---- the report
-
-def _q(sql, args=()):
-    return _run(sql, args)
-
 
 def pct(values, p):
     v = sorted(values)
@@ -151,15 +165,15 @@ def report(days=30):
     """{since, ui, sources, perf, turns, agents, docs} over the last DAYS."""
     since = time.time() - days * 86400
     ui = {}
-    for action, source, n in _q("select action, coalesce(source, '?'), count(*) from events where kind = 'ui' and at >= ? "
+    for action, source, n in _run("select action, coalesce(source, '?'), count(*) from events where kind = 'ui' and at >= ? "
                                 "group by action, source", (since,)):
         ui.setdefault(action, {})[source] = n
-    sources = dict(_q("select coalesce(source, '?'), count(*) from events where kind = 'ui' and at >= ? group by source", (since,)))
+    sources = dict(_run("select coalesce(source, '?'), count(*) from events where kind = 'ui' and at >= ? group by source", (since,)))
     perf = {}
-    for action, ms in _q("select action, ms from events where kind = 'perf' and ms is not null and at >= ?", (since,)):
+    for action, ms in _run("select action, ms from events where kind = 'perf' and ms is not null and at >= ?", (since,)):
         perf.setdefault(action, []).append(ms)
     turns = {}
-    for backend, ms, detail in _q("select coalesce(backend, '?'), ms, detail from events where kind = 'turn' and at >= ?", (since,)):
+    for backend, ms, detail in _run("select coalesce(backend, '?'), ms, detail from events where kind = 'turn' and at >= ?", (since,)):
         d = json.loads(detail) if detail else {}
         t = turns.setdefault(backend, {"n": 0, "ms": [], "first_ms": [], "tokens": 0, "edits": 0, "reasons": {}})
         t["n"] += 1
@@ -172,7 +186,7 @@ def report(days=30):
         r = d.get("reason") or "?"
         t["reasons"][r] = t["reasons"].get(r, 0) + 1
     agents = {}
-    for backend, action, ms in _q("select coalesce(backend, '?'), action, ms from events where kind = 'agent' and at >= ?", (since,)):
+    for backend, action, ms in _run("select coalesce(backend, '?'), action, ms from events where kind = 'agent' and at >= ?", (since,)):
         a = agents.setdefault(backend, {"start": [], "exit": 0, "failed": 0})
         if action == "start" and ms is not None:
             a["start"].append(ms)
@@ -180,7 +194,7 @@ def report(days=30):
             a["exit"] += 1
         elif action == "start_failed":
             a["failed"] += 1
-    docs = _q("select doc, count(*), max(at) from events where doc is not null and at >= ? group by doc order by count(*) desc limit 15",
+    docs = _run("select doc, count(*), max(at) from events where doc is not null and at >= ? group by doc order by count(*) desc limit 15",
               (since,))
     return {"since": since, "days": days, "ui": ui, "sources": sources, "perf": perf, "turns": turns, "agents": agents,
             "docs": [{"doc": d, "events": n, "last": at} for d, n, at in docs]}
