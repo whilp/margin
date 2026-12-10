@@ -230,7 +230,13 @@ class CLI(Process):
         if "recall" not in self.features or not session or not turn:
             return None
         got = call(self.exe, "recall", session, turn, self.doc, *self.args, cwd=self.cwd, env=self.env())
-        return got if isinstance(got, dict) and "done" in got else None
+        if not isinstance(got, dict) or "done" not in got:
+            return None
+        # Only what the protocol has: the driver counts edits and stores the text.
+        out = {"done": bool(got["done"])}
+        if isinstance(got.get("text"), str):
+            out["text"] = got["text"]
+        return out
 
     def moved(self, old, new):
         if self.proc:

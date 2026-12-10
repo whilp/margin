@@ -148,6 +148,17 @@ esac
         echo = backend.load("echo", cwd=self.data, doc=os.path.join(self.data, "d.md"))
         self.assertIsNone(echo.recall("s1", "t1"))      # no feature: nothing asked
 
+    def test_recall_keeps_only_what_the_protocol_has(self):
+        # The driver counts a recall's edits and stores its text: a program's
+        # odd answer is done and words, never something that stops the driver.
+        self.program("odd", """case "$1" in
+describe) echo '{"name": "Odd", "features": ["recall"]}';;
+recall) echo '{"done": 1, "text": 5, "edits": "x"}';;
+esac
+""")
+        be = backend.load("odd", cwd=self.data, doc=os.path.join(self.data, "d.md"))
+        self.assertEqual(be.recall("s1", "t1"), {"done": True})
+
     def test_moved_tells_the_running_program(self):
         log = os.path.join(self.data, "said")
         self.program("mov", f"""case "$1" in
