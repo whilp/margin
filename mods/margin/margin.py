@@ -799,7 +799,8 @@ def channel_of(root, doc):
     units = doc.encode("utf-16-le")
     for i in range(0, len(units), 2):                 # JavaScript's charCodeAt: UTF-16 code units
         h = ((h ^ int.from_bytes(units[i:i + 2], "little")) * 0x01000193) & 0xffffffff
-    return os.path.join(root, f"{re.sub(r'[^\w.-]+', '_', os.path.basename(doc), flags=re.A)[:40]}-{h:08x}")
+    name = re.sub(r"[^\w.-]+", "_", os.path.basename(doc), flags=re.A)[:40]
+    return os.path.join(root, f"{name}-{h:08x}")
 
 
 def alive_pid(pid):

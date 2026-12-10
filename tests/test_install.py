@@ -1,12 +1,33 @@
 """install.sh into a temporary Herdr home: idempotent, keeps the person's
 keys, removes files the repo dropped, never half-writes under mods/."""
+import glob
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+
+
+def older_python():
+    """The oldest python3.N before 3.12 on PATH, or None."""
+    for n in range(8, 12):
+        if shutil.which(f"python3.{n}"):
+            return f"python3.{n}"
+    return None
+
+
+class Compiles(unittest.TestCase):
+    @unittest.skipUnless(older_python(), "no Python older than 3.12 here")
+    def test_every_module_compiles_before_python_3_12(self):
+        # macOS ships an older python3: an f-string with a backslash in it
+        # (fine from 3.12) would stop margin.py loading at all.
+        for f in glob.glob(os.path.join(ROOT, "mods", "margin", "*.py")):
+            r = subprocess.run([older_python(), "-c", "import sys; compile(open(sys.argv[1]).read(), sys.argv[1], 'exec')", f],
+                               capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr)
 
 
 class Install(unittest.TestCase):
