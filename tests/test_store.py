@@ -10,6 +10,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "mods", "margin"))
 import helpers  # noqa: E402
+import log  # noqa: E402
 import store  # noqa: E402
 from screen import Editor  # noqa: E402
 
@@ -43,6 +44,24 @@ class Store(unittest.TestCase):
         self.assertEqual(store.mode(self.doc, "claude"), "auto")
         store.adopt(self.doc, self.chan)                       # nothing left to read: nothing doubles
         self.assertEqual(store.History(self.doc).load(), ["one", "two\nlines", "C:\\temp"])
+
+    def test_old_files_stay_when_margin_db_cant_be_written(self):
+        self.put("mode.claude", "plan\n")
+        self.put("history", "one\n")
+        os.makedirs(store.path())                              # margin.db can't be opened
+        store.adopt(self.doc, self.chan)
+        self.assertEqual(sorted(os.listdir(self.chan)), ["history", "mode.claude"])
+        os.rmdir(store.path())
+        store.adopt(self.doc, self.chan)                       # the next driver reads them in
+        self.assertEqual((os.listdir(self.chan), store.mode(self.doc, "claude"), store.History(self.doc).load()),
+                         ([], "plan", ["one"]))
+
+    def test_a_file_is_read_in_by_one_process(self):
+        self.put("history", "one\n")
+        p = os.path.join(self.chan, "history")
+        inner = []
+        log.take(p, lambda text: inner.append(log.take(p, lambda t: True)) or True)   # another reader meanwhile
+        self.assertEqual((inner, os.listdir(self.chan)), ([None], []))
 
     def test_the_pane_history_is_kept_and_trimmed(self):
         e = Editor(store.History(self.doc))

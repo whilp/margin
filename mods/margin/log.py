@@ -47,8 +47,8 @@ _conn, _lock = {}, threading.Lock()
 
 def connect(p, schema):
     """This process's connection to the SQLite file P (one per path), its
-    tables made with SCHEMA; None when it can't be opened. Shared with
-    store.py (margin.db). Callers hold _lock while they use it."""
+    tables made with SCHEMA; None when it can't be opened. Use it through
+    run()."""
     with _lock:
         c = _conn.get(p)
         if c is None:
@@ -63,34 +63,73 @@ def connect(p, schema):
         return c
 
 
-def db():
-    """This process's connection to log.db, or None."""
-    return connect(path(), SCHEMA)
+def run(p, schema, *stmts):
+    """Runs each (sql, args) on the database P (its tables made with
+    SCHEMA), all in one transaction when there are several or ARGS is a
+    list (then the statement runs once per row in it). The last one's rows,
+    or None when the database can't be used: then nothing was written.
+    Shared by log.db, margin.db (store.py) and stats.db (stats.py), from
+    any thread."""
+    c = connect(p, schema)
+    if c is None:
+        return None
+    try:
+        with _lock:
+            try:
+                if len(stmts) > 1 or isinstance(stmts[0][1], list):
+                    c.execute("begin immediate")
+                rows = []
+                for sql, args in stmts:
+                    rows = (c.executemany(sql, args) if isinstance(args, list) else c.execute(sql, args)).fetchall()
+                if c.in_transaction:
+                    c.execute("commit")
+                return rows
+            finally:
+                if c.in_transaction:
+                    c.execute("rollback")
+    except sqlite3.Error:
+        return None
+
+
+def take(p, use):
+    """Reads the file P in once, for USE(text): P is claimed first (renamed
+    aside), so no other process reads it in too. P goes when USE returns
+    true, else it is put back, to be read in later. USE's result, or None
+    when P isn't there (or another process has it)."""
+    mine = f"{p}.taking-{os.getpid()}"
+    try:
+        os.rename(p, mine)
+    except OSError:
+        return None
+    done = False
+    try:
+        with open(mine, encoding="utf-8", errors="replace") as f:
+            done = use(f.read())
+        return done
+    finally:
+        try:
+            os.unlink(mine) if done else os.rename(mine, p)
+        except OSError:
+            pass
+
+
+def _run(*stmts):
+    return run(path(), SCHEMA, *stmts)
 
 
 def setting(key, default=None):
-    c = db()
-    try:
-        row = c and c.execute("select value from settings where key = ?", (key,)).fetchone()
-    except sqlite3.Error:
-        row = None
-    return row[0] if row else default
+    row = _run(("select value from settings where key = ?", (key,)))
+    return row[0][0] if row else default
 
 
 def set_setting(key, value):
-    c = db()
-    if c is None:
-        raise OSError(f"can't open {path()}")
-    with _lock:
-        c.execute("insert into settings (key, value) values (?, ?) on conflict (key) do update set value = excluded.value",
-                  (key, value))
+    if _run(("insert into settings (key, value) values (?, ?) on conflict (key) do update set value = excluded.value",
+             (key, value))) is None:
+        raise OSError(f"can't write {path()}")
 
 
 def rows(doc=None, since=None, limit=50, sources=None):
     """The last LIMIT rows (for DOC, after SINCE, from SOURCES), oldest first, as dicts."""
-    c = db()
-    if c is None:
-        return []
     where, args = [], []
     if doc:
         where.append("doc = ?")
@@ -103,12 +142,8 @@ def rows(doc=None, since=None, limit=50, sources=None):
         args += list(sources)
     q = "select at, pid, doc, backend, source, level, what, detail from log" + \
         (" where " + " and ".join(where) if where else "") + " order by id desc limit ?"
-    try:
-        got = c.execute(q, args + [limit]).fetchall()
-    except sqlite3.Error:
-        return []
     keys = ("at", "pid", "doc", "backend", "source", "level", "what", "detail")
-    return [dict(zip(keys, r)) for r in reversed(got)]
+    return [dict(zip(keys, r)) for r in reversed(_run((q, tuple(args) + (limit,))) or [])]
 
 
 class Log:
@@ -121,19 +156,13 @@ class Log:
         self.wrote = 0
 
     def write(self, level, source, what, detail=None):
-        c = db()
-        if c is None:
-            return
-        try:
-            with _lock:
-                c.execute("insert into log (at, pid, doc, backend, source, level, what, detail) values (?,?,?,?,?,?,?,?)",
-                          (time.time(), os.getpid(), self.doc, self.backend, source, level, what, detail))
-                self.wrote += 1
-                if self.wrote % 500 == 1:
-                    c.execute("delete from log where at < ?", (time.time() - KEEP_DAYS * 86400,))
-                    c.execute("delete from log where id <= (select max(id) from log) - ?", (KEEP_ROWS,))
-        except sqlite3.Error:
-            pass
+        trim = []
+        self.wrote += 1
+        if self.wrote % 500 == 1:
+            trim = [("delete from log where at < ?", (time.time() - KEEP_DAYS * 86400,)),
+                    ("delete from log where id <= (select max(id) from log) - ?", (KEEP_ROWS,))]
+        _run(("insert into log (at, pid, doc, backend, source, level, what, detail) values (?,?,?,?,?,?,?,?)",
+              (time.time(), os.getpid(), self.doc, self.backend, source, level, what, detail)), *trim)
 
     def error(self, what, exc=None):
         """WHAT, with the traceback of EXC (default: the one being handled)."""
