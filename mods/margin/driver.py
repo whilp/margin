@@ -103,12 +103,8 @@ class Driver(Pane):
     def orphan(self):
         """Whatever an earlier driver left running when it was killed
         before it could stop it: the backend knows what that is."""
-        try:
-            with open(os.path.join(self.channel, "state.json"), encoding="utf-8") as f:
-                previous = json.load(f)
-        except (OSError, ValueError):
-            return
-        if not isinstance(previous, dict):
+        previous = read_json(os.path.join(self.channel, "state.json"))
+        if previous is None:
             return
         saved = previous.get("saved")      # older drivers kept only child
         self.safe(self.backend.cleanup, None, saved if isinstance(saved, dict) else {"child": previous.get("child")}, self.session)
@@ -413,24 +409,13 @@ class Driver(Pane):
 
     def load_margined(self):
         """The margin calls an earlier driver for this document ran (margin())."""
-        try:
-            with open(os.path.join(self.channel, "margined.json"), encoding="utf-8") as f:
-                got = json.load(f)
-        except (OSError, ValueError):
-            return {}
-        if not isinstance(got, dict):
-            return {}
+        got = read_json(os.path.join(self.channel, "margined.json")) or {}
         return {k: v for k, v in got.items() if isinstance(v, list) and len(v) == 2}
 
     def windows(self):
         """Context window sizes seen before, by model, so a resumed
         conversation shows how full it is before its first turn."""
-        try:
-            with open(os.path.join(self.channel, "windows.json"), encoding="utf-8") as f:
-                w = json.load(f)
-            return w if isinstance(w, dict) else {}
-        except (OSError, ValueError):
-            return {}
+        return read_json(os.path.join(self.channel, "windows.json")) or {}
 
     def remember_window(self):
         if not self.model:
@@ -545,11 +530,8 @@ class Driver(Pane):
             path = os.path.join(box, n)
             if not n.endswith(".json"):
                 continue
-            try:
-                with open(path, encoding="utf-8") as f:
-                    msg = json.load(f)
-            except (OSError, ValueError):
-                msg = None
+            msg = read_json(path)
+            if msg is None:
                 try:                  # maybe still being written: give it a moment before calling it junk
                     if time.time() - os.path.getmtime(path) < 2:
                         continue
@@ -559,7 +541,7 @@ class Driver(Pane):
                 os.unlink(path)
             except OSError:
                 pass
-            if not isinstance(msg, dict):
+            if msg is None:
                 continue
             if msg.get("type") == "permission" and msg.get("id") in self.perms:
                 self.decide(msg.get("decision", "deny"), "margin", answers=msg.get("answers"), message=msg.get("message"), rid=msg["id"])
@@ -591,18 +573,12 @@ class Driver(Pane):
     def model_label(self):
         """The model as people read it, for the mod; a backend's label
         failing is not the agent failing."""
-        try:
-            return (self.backend.label(self.model) or None) if self.model else None
-        except Exception:
-            return self.model
+        return (self.safe(self.backend.label, self.model, self.model) or None) if self.model else None
 
     def effort(self):
         """How hard the agent thinks, as the backend names it; like the
         model's label, a backend failing to say is not the agent failing."""
-        try:
-            return self.backend.effort(self.model) or None
-        except Exception:
-            return None
+        return self.safe(self.backend.effort, None, self.model) or None
 
     def sync(self, done=False):
         """Herdr's status and state.json, when either changed."""
@@ -635,10 +611,7 @@ class Driver(Pane):
 
     def replay(self):
         """The conversation so far, from the agent's own record (if it keeps one)."""
-        try:
-            events = self.backend.history(self.session)
-        except Exception:      # a record we can't read is no reason not to start
-            events = None
+        events = self.safe(self.backend.history, None, self.session)   # a record we can't read is no reason not to start
         if not events:
             return
         for ev in events:
@@ -846,6 +819,17 @@ class Driver(Pane):
                     pass
 
 
+def read_json(path):
+    """The JSON object in PATH, or None when there is none (no file, not
+    JSON, not an object)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            got = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return got if isinstance(got, dict) else None
+
+
 def write_json(path, data):
     """Writes DATA whole or not at all: a reader never sees half a file."""
     try:
@@ -1022,12 +1006,8 @@ def wait_for_retry(channel):
             return False
         for n in sorted(os.listdir(box)) if os.path.isdir(box) else []:
             path = os.path.join(box, n)
-            try:
-                with open(path, encoding="utf-8") as f:
-                    msg = json.load(f)
-            except (OSError, ValueError):
-                continue
-            if isinstance(msg, dict) and msg.get("type") == "retry":
+            msg = read_json(path)
+            if msg and msg.get("type") == "retry":
                 # Whatever else waits there was for the driver that crashed.
                 for m in os.listdir(box):
                     try:
