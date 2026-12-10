@@ -95,12 +95,13 @@ export class Panels {
   // The thread the agent asks about, when it is on screen: its requests
   // are drawn in its card. Otherwise (a message typed in the terminal) they
   // float at the top right.
-  askingThread() { return this.once("asking", () => this.findAsking()); }
-  findAsking() {
-    const cid = this.driver()?.comment;
-    if (!cid || !this.perms().length) return null;
-    const c = this.data.comments.find((x) => x.id === cid);
-    return c && (this.showResolved || c.status !== "resolved") ? c : null;
+  askingThread() {
+    return this.once("asking", () => {
+      const cid = this.driver()?.comment;
+      if (!cid || !this.perms().length) return null;
+      const c = this.data.comments.find((x) => x.id === cid);
+      return c && (this.showResolved || c.status !== "resolved") ? c : null;
+    });
   }
 
   // A new request: bring its thread on screen, unless you're typing.

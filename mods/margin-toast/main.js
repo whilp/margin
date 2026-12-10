@@ -11,7 +11,7 @@ import { props, closeOverlay, run, theme, panes } from "herdr";
 const DOT = { error: "blocked", warning: "working", success: "done", info: "accent" };
 
 // The notification is about the agent of a Margin tab the person is in.
-export function seenInMargin(p, ps) {
+function seenInMargin(p, ps) {
   const term = p?.action?.name === "agent.focus" ? p.action.args?.terminal : null;
   const tab = term && ps.find((x) => x.terminal === term)?.tab;
   if (!tab) return false;
