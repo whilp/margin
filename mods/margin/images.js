@@ -162,7 +162,7 @@ export class Images {
     const it = this.imageFor(im.path), s = Math.max(12, h - 6);
     return h_flex().h(h).px(5).gap(5).items_center().rounded(5).border_1().border_color(on ? t.accent : t.raised ?? t.surface).bg(t.surface)
       .child(div().flex_none().w(im.w && im.h ? Math.round(Math.min(2 * s, Math.max(s / 2, s * im.w / im.h))) : s).h(s).rounded(2).overflow_hidden().bg(t.background)
-        .child(it.loading || it.missing ? div() : image(`data/${MOD}/img/${it.file}`).size_full()))
+        .child(this.picture(it)))
       .child(div().max_w(190).truncate().text_size(12).text_color(on ? t.foreground : t.muted).child(im.name ?? "Pasted image"));
   }
 
@@ -174,7 +174,7 @@ export class Images {
     return v_flex().gap(4)
       .child(div().id(`pv-${key}`).w(w).h(h).rounded(6).overflow_hidden().bg(t.surface).cursor_pointer()
         .on_click((_e, cx) => { this.chipOpen = null; cx.notify(); })
-        .child(it.loading || it.missing ? div() : image(`data/${MOD}/img/${it.file}`).size_full()))
+        .child(this.picture(it)))
       .child(h_flex().gap(12).text_size(12)
         .child(link(t, `pvo-${key}`, "Open", () => { exec("open", [im.src ?? it.abs ?? im.path]).catch(() => {}); }))
         .child(link(t, `pvc-${key}`, "Close", () => { this.chipOpen = null; })));
@@ -226,11 +226,18 @@ export class Images {
     return true;
   }
 
+  // A kept image's picture (nothing while it loads or is missing).
+  picture(it) { return it.loading || it.missing ? div() : image(`data/${MOD}/img/${it.file}`).size_full(); }
+
+  // The numbers on the image pins, once a frame; a pin's colour: answered, or waiting.
+  pins() { return this.once("pins", () => pinNumbers(this.data.comments, this.showResolved)); }
+  pinColor(c, t) { return fromAgent(c.thread.at(-1)) ? t.done : t.accent; }
+
   imageRow(b, i, img, t) {
     const it = this.imageFor(img.src);
     const W = this.docW ? columns(this.docW).text : MEASURE;
     const w = it.w ? Math.min(W, it.w) : W, h = it.w ? Math.round(w * it.h / it.w) : 120;
-    const nums = pinNumbers(this.data.comments, this.showResolved);
+    const nums = this.pins();
     const live = this.data.comments.filter((c) => nums.has(c.id) && c.start >= b.start && c.start <= b.end);
     const pin = (key, p, n, hot, color) => div().absolute().left(p.x * w - 11).top(p.y * h - 11).size(22).rounded(11)
       .flex().items_center().justify_center().text_size(12).text_color("#0a0a0a").bg(color).border_2().border_color(hot ? "#fafafa" : "#0a0a0a")
@@ -244,11 +251,11 @@ export class Images {
       });
     const body = it.remote ? div().p(12).text_size(13).text_color(t.dim).child(`Remote image: ${img.src}`)
       : it.missing ? div().p(12).text_size(13).text_color(t.dim).child(`Can’t show ${img.src}`)
-      : it.loading ? div() : image(`data/${MOD}/img/${it.file}`).size_full();
+      : this.picture(it);
     return v_flex().id(`bw-${i}`).w_full().py(8).gap(6)
       .on_size_change((size, cx) => this.measureBlock(b, i, size.height / herdrZoom(), cx))
       .child(box.child(body)
-        .children(live.map((c) => pin(c.id, c.point, String(nums.get(c.id)), c.id === this.hover || c.id === this.open, fromAgent(c.thread.at(-1)) ? t.done : t.accent)))
+        .children(live.map((c) => pin(c.id, c.point, String(nums.get(c.id)), c.id === this.hover || c.id === this.open, this.pinColor(c, t))))
         .when(Boolean(this.sel?.point && this.sel.start >= b.start && this.sel.start <= b.end), (el) => el.child(pin("new", this.sel.point, "+", true, t.working))))
       .when(Boolean(img.alt), (el) => el.child(div().text_size(14).text_color(t.dim).child(img.alt)));
   }

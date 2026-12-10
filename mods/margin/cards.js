@@ -6,7 +6,6 @@ import { oneLine, asTyped, quoteParts } from "./doc.js";
 import { tintsOf, ownWords, threadFooter, newestAnswered, isFolded } from "./view.js";
 import { fromAgent, authorOf, canReply, unread } from "./protocol.js";
 import { herdrZoom, link as linkOf, LONG_ANSWER, LONG_HEIGHT } from "./ui.js";
-import { pinNumbers } from "./nav.js";
 
 // A small grey label (a message's author), and a message folded to one line after it.
 const label = (t, s) => div().flex_none().text_size(12).text_color(t.dim).child(s);
@@ -46,10 +45,10 @@ export class Cards {
 
   // The number on a thread's pin, matching the image's pins.
   pinBadge(c, t) {
-    const n = c.point && this.once("pins", () => pinNumbers(this.data.comments, this.showResolved)).get(c.id);
+    const n = c.point && this.pins().get(c.id);
     if (!n) return null;
     return div().flex_none().size(16).rounded(8).flex().items_center().justify_center().text_size(12).text_color("#0a0a0a")
-      .bg(fromAgent(c.thread.at(-1)) ? t.done : t.accent).child(String(n));
+      .bg(this.pinColor(c, t)).child(String(n));
   }
 
   card(c, t) {
