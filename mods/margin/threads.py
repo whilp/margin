@@ -25,7 +25,11 @@ class Threads:
     def read(self):
         """The threads, or None while the file is unreadable (the mod says so).
         Read-only: the same dict comes back until the file's text changes."""
-        raw = margin.read(margin.sidecar(self.doc))
+        try:
+            raw = margin.read(margin.sidecar(self.doc))
+        except OSError:           # there, but it can't be opened (permissions)
+            self.cache = (None, None)
+            return None
         if raw is not None and raw == self.cache[0]:
             return self.cache[1]
         try:

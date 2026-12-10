@@ -704,6 +704,14 @@ class Mapping(unittest.TestCase):
         self.assertEqual((len(self.be.sent), self.threads()["c2"]["status"]), (2, "sent"))
         self.assertEqual(self.be.sent[-1]["ask"]["text"], "why a cat?")
 
+    def test_a_threads_file_that_cant_be_opened_waits(self):
+        os.unlink(self.side)
+        os.mkdir(self.side)           # reading it fails, but not as a missing file
+        self.d.pump()
+        self.d.sync()
+        self.assertEqual(self.be.sent, [])
+        self.assertIsNone(self.d.record.read())
+
     def test_a_turn_is_named_by_its_passage(self):
         self.d.pump()
         self.assertEqual(self.d.turn["about"], "teh mat")
