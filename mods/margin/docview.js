@@ -340,7 +340,6 @@ export class DocView {
     if (Math.abs((map[key] ?? -1) - h) > 0.5) { map[key] = h; cx.notify(); }
   }
 
-
   // A block's measured height holds while its text and its place at the
   // top stay the same; a new width draws every block again (window()).
   blockKey(i) { return this.blocks[i]?.hkey; }

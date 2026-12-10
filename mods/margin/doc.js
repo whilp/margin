@@ -104,7 +104,7 @@ export function hintLabels(n, skip) {
   const k = Math.max(0, Math.floor((A * A - n) / (A - 1)));
   const out = [...keys.slice(0, k)];
   for (const p of keys.slice(k)) for (const q of keys) out.push(p + q);
-  return out.slice(0, n);       // at most (A-1)²: callers label only that many
+  return out.slice(0, n);       // at most A²: callers label only that many
 }
 
 // Plain words (a message you typed) as Markdown that draws them exactly as
@@ -272,7 +272,7 @@ export function cellPrefix(text) {
 export function tableOf(text) {
   const lines = [];
   for (let off = 0, i = 0, parts = text.split("\n"); i < parts.length; off += parts[i].length + 1, i++) lines.push({ s: parts[i], off });
-  if (lines.length < 2 || !/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[1].s) || !lines[1].s.includes("-")) return null;
+  if (lines.length < 2 || !/^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/.test(lines[1].s)) return null;
   const cells = ({ s, off }) => {
     const out = []; let start = 0, tick = false;
     const lead = /^\s*\|/.exec(s); if (lead) start = lead[0].length;
@@ -287,13 +287,13 @@ export function tableOf(text) {
     }
     return out;
   };
-  const head = cells(lines[0]);
+  const head = cells(lines[0]), delim = cells(lines[1]);
   // GFM: the delimiter row has a cell for each header cell ("a | b" over "---" is a heading).
-  if (!head.length || !/\|/.test(lines[0].s) || cells(lines[1]).length !== head.length) return null;
-  const align = cells(lines[1]).map((c) => c.text.endsWith(":") ? (c.text.startsWith(":") ? "center" : "right") : "left");
+  if (!head.length || !/\|/.test(lines[0].s) || delim.length !== head.length) return null;
+  const align = delim.map((c) => c.text.endsWith(":") ? (c.text.startsWith(":") ? "center" : "right") : "left");
   // A row short of cells: the missing ones sit, empty, at the row's end.
   const rows = lines.slice(2).map((l) => { const r = cells(l), at = l.off + l.s.length; return head.map((_, j) => r[j] ?? { text: "", start: at, end: at }); });
-  return { head, align: head.map((_, j) => align[j] ?? "left"), rows };
+  return { head, align, rows };
 }
 
 // Readline (Emacs) keys for a text field, as the chat pane's line editor has

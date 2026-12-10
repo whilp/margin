@@ -15,7 +15,7 @@ let FILL = null;
 export const fillPath = () => (FILL ??= PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build());
 // The context donut's arc for STEP fortieths of a turn, clockwise from the
 // top (40: the whole ring, its track), made once per step.
-export const RINGS = new Map();
+const RINGS = new Map();
 export function ringPath(step) {
   if (!RINGS.has(step)) {
     const pc = (v) => `${+v.toFixed(2)}%`, r = 36, at = (f) => [pc(50 + r * Math.sin(2 * Math.PI * f)), pc(50 - r * Math.cos(2 * Math.PI * f))];
@@ -30,7 +30,6 @@ export function ringPath(step) {
 export const herdrZoom = () => Number(settings()?.zoom ?? 1) || 1;
 export const LONG_ANSWER = 600;   // characters: an answer longer than this folds behind "Show more"
 export const LONG_HEIGHT = 160;   // how much of a folded answer shows (about eight lines)
-
 
 // Copies the methods of each class in PARTS onto TARGET's prototype: the
 // view is one class, written in several files by concern.
