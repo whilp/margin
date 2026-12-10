@@ -147,6 +147,11 @@ class Pane:
         Claude that reads the transcript): handoff() calls that."""
         return type(self.backend).tui is not Backend.tui
 
+    def down(self):
+        """The agent failed and is not running: the footer says why, and an
+        empty ⏎ or a message tries again."""
+        return bool(self.error) and not self.safe(self.backend.alive, False)
+
     def submit(self, text):
         cmd = text.strip()
         if not cmd:
@@ -171,7 +176,7 @@ class Pane:
         elif self.turn or self.perms:
             self.queue.append(text)
         else:
-            if self.error and not self.safe(self.backend.alive, False):
+            if self.down():
                 self.failures, self.error = [], None    # the person asked: try again
             if not self.begin(text):
                 self.editor.set(text)   # keep what they wrote
@@ -232,7 +237,7 @@ class Pane:
             # again) or dropped (clear it).
             self.editor.set(self.queue.pop())
         elif self.editor.key(k) == "submit":
-            if not self.editor.text.strip() and self.error and not self.safe(self.backend.alive, False):
+            if not self.editor.text.strip() and self.down():
                 self.failures, self.error = [], None
                 if self.ensure():
                     self.note(f"{self.backend.name} is running again.")
@@ -497,7 +502,7 @@ class Pane:
     def footer(self, w):
         f2 = f" · F2 {self.backend.name}'s screen" if self.has_tui() else ""
         left = f"{GREY}⏎ send · ctrl-j newline · pgup scroll{f2} · /help{RESET}"
-        if self.error and not self.safe(self.backend.alive, False):
+        if self.down():
             left = f"{MINUS}{self.error}{RESET}"
         elif self.chat.scroll:
             left = f"{GREY}reading back · ctrl-end or pgdn to return{RESET}"
