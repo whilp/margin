@@ -273,36 +273,22 @@ the model it last used, so a `/model` switch stays. The footer shows the model.
 
 ### Other agents
 
-The driver talks to the agent through the interface in `backend.py`,
-which documents every call and event; read it there rather than here.
-In short: `start`, `send` (a typed message, one comment, or a batch),
-`interrupt`, `answer`, `read` (neutral events), `alive` and `stop`, plus
-calls with safe defaults. A remote agent with no shell here gets the
-`margin` tool and sends thread-sync events (`examples/backend_http.py`).
-`Process` in `backend.py` is the base for
-an agent run as a local child speaking JSON lines. `asks.py` words a
-comment as plain text and reads it back; any backend may use it.
+The driver talks to an agent through the interface in `backend.py`, which
+documents every call and event. A backend is one file, `backend_<name>.py`,
+holding a `Backend` subclass; the tab's `backend` prop (`--backend <name>`)
+loads it by name. `cli.py` runs any `margin-<name>` program as a backend.
+`PROTOCOL.md` lists the fields of the files they share.
 
-A backend is one file, `backend_<name>.py`, holding a `Backend` subclass;
-the tab's `backend` prop (`--backend <name>`) loads it by name. Everything
-Claude-specific (flags, stream-json, the control protocol, the system
-prompt's extras, `app=claude-code`, where sessions live) is in
-`backend_claude.py`. `backend_codex.py` drives Codex's app-server
-(`backend: "codex"`): checked against codex-cli 0.174.0's schema, and
-`tests/test_codex_live.py` runs a real app-server against a scripted model
-(`tests/mock_responses.py`) when `codex` is installed. It is a live test,
-so it runs only with `MARGIN_LIVE=1` or `tests/run.sh --live`. It reads the
-thread back with `thread/read` for the pane's history and for crash
-recovery. Codex questions have no multi-select.
+`backend_claude.py` holds everything Claude-specific. `backend_codex.py`
+drives Codex's app-server, checked against codex-cli 0.174.0's schema;
+`tests/test_codex_live.py` runs it against a scripted model
+(`tests/mock_responses.py`) with `tests/run.sh --live`.
 
-A remote agent (a web or gRPC service) is one more file too. It has no
-shell here, so its backend offers it Margin's `margin` tool (`asks.TOOL`)
-in place of `margin.py`, and hands each call to the driver as a `margin`
-event; the driver runs it and gives back the result. Threads that people
-and the agent write on the other side come in as `thread`, `message`,
-`resolve` and `reopen` events, which the driver writes to the threads
-file. `examples/backend_http.py` is such a backend for a small HTTP API,
-in one file; `tests/test_remote.py` runs it against a fake agent.
+A remote agent (a web or gRPC service) is one more file. It has no shell
+here, so it gets Margin's `margin` tool in place of `margin.py`, and sends
+the threads written on its side as events. `examples/backend_http.py` is
+such a backend for a small HTTP API; `tests/test_remote.py` runs it against
+a fake agent.
 
 ## Code
 
