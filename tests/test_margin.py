@@ -263,6 +263,17 @@ class Images(unittest.TestCase):
         self.assertIn("gone.png", err.getvalue())
         self.assertNotIn("Error", err.getvalue())
 
+    def test_image_says_why_a_file_cant_be_read(self):
+        import contextlib, io
+        d = tempfile.mkdtemp()
+        os.makedirs(os.path.join(d, "dir.png"))         # unreadable as a file, even for root
+        for name in ("gone.png", "dir.png"):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(margin.main(["image", os.path.join(d, name), os.path.join(d, "cache")]), 1)
+            self.assertIn(name, err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())
+
     def test_attach_copies_once_by_content(self):
         import contextlib, io
         d = tempfile.mkdtemp()

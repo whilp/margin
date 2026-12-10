@@ -729,7 +729,11 @@ def link_cmd(argv):
 
 @command_line("image", "PATH CACHE_DIR", 2, "copy an image where Herdr can show it", "Prints {\"file\", \"w\", \"h\"}.")
 def image_cmd(argv):
-    image(argv[0], argv[1])
+    try:
+        image(argv[0], argv[1])
+    except OSError as e:          # gone, or not a file: the mod shows it missing
+        print(f"margin: can't show {argv[0]}: {e.strerror or e}", file=sys.stderr)
+        return 1
     return 0
 
 
