@@ -704,6 +704,13 @@ class Mapping(unittest.TestCase):
         self.assertEqual((len(self.be.sent), self.threads()["c2"]["status"]), (2, "sent"))
         self.assertEqual(self.be.sent[-1]["ask"]["text"], "why a cat?")
 
+    def test_a_turn_is_named_by_its_passage(self):
+        self.d.pump()
+        self.assertEqual(self.d.turn["about"], "teh mat")
+        self.d.turn = None
+        self.d.on({"kind": "turn_start", "turn": self.be.last()})      # taken up after the driver gave up on it
+        self.assertEqual(self.d.turn["about"], "teh mat")
+
     def test_a_streamed_edit_counts_once(self):
         self.d.pump()
         self.d.on({"kind": "turn_start", "turn": self.be.last()})

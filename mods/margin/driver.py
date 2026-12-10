@@ -203,7 +203,7 @@ class Driver(Pane):
     def new_turn(self, tid, cid=None, cids=None):
         """CIDS: every comment the turn carries (a batch); CID the first."""
         cids = cids or ([cid] if cid else [])
-        about = (f"{len(cids)} comments" if len(cids) > 1 else cid and first_words(self.record.quote(cid)))
+        about = f"{len(cids)} comments" if len(cids) > 1 else cids and first_words(self.record.quote(cids[0])) or None
         return {"id": tid, "comment": cids[0] if cids else None, "comments": cids, "about": about, "texts": [], "tools": {}, "pairs": [], "count": 0,
                 "started": time.time(), "activity": None, "out": 0}
 
