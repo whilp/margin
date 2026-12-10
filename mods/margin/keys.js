@@ -7,34 +7,30 @@ import { blockTops, landOn } from "./view.js";
 import { blockAt, threadsAt, nextThread, findText } from "./nav.js";
 import { MOD } from "./ui.js";
 
+// Several keys for one verb share an entry ("j down": ...), split here once.
+const keyTable = (t) => Object.fromEntries(Object.entries(t).flatMap(([ks, act]) => ks.split(" ").map((k) => [k, act])));
+
 // One key, one verb. Movement is j/k and the arrows; selection grows from a
 // sentence; c comments; / finds and selects; ] and [ walk the threads.
-export const KEYS = {
-  "j": (v) => v.go(v.cursor + 1), "down": (v) => v.go(v.cursor + 1), "ctrl-n": (v) => v.go(v.cursor + 1),
-  "k": (v) => v.go(v.cursor - 1), "up": (v) => v.go(v.cursor - 1), "ctrl-p": (v) => v.go(v.cursor - 1),
-  "space": (v) => v.page(1), "pagedown": (v) => v.page(1), "ctrl-d": (v) => v.page(1),
-  "shift-space": (v) => v.page(-1), "pageup": (v) => v.page(-1), "ctrl-u": (v) => v.page(-1), "alt-v": (v) => v.page(-1),
-  "g": (v) => v.go(0, "top"), "home": (v) => v.go(0, "top"), "alt-<": (v) => v.go(0, "top"), "alt-shift-<": (v) => v.go(0, "top"), "alt-shift-,": (v) => v.go(0, "top"),
-  "shift-g": (v) => v.go(v.blocks.length - 1), "end": (v) => v.go(v.blocks.length - 1),
-  "alt->": (v) => v.go(v.blocks.length - 1), "alt-shift->": (v) => v.go(v.blocks.length - 1), "alt-shift-.": (v) => v.go(v.blocks.length - 1),
-  "f": (v) => v.startHints("select"), "s": (v) => v.startHints("select"),
-  "shift-f": (v) => v.startHints("extend"), "shift-s": (v) => v.startHints("extend"),
-  "w": (v) => v.word(1), "alt-f": (v) => v.word(1),
-  "b": (v) => v.word(-1), "alt-b": (v) => v.word(-1),
-  "shift-w": (v) => v.grow(1), "shift-b": (v) => v.growStart(-1),
-  "+": (v) => v.expand(), "shift-=": (v) => v.expand(), "shift-+": (v) => v.expand(), "=": (v) => v.expand(), "ctrl-=": (v) => v.expand(),
-  "-": (v) => v.shrink(), "ctrl--": (v) => v.shrink(),
+export const KEYS = keyTable({
+  "j down ctrl-n": (v) => v.go(v.cursor + 1), "k up ctrl-p": (v) => v.go(v.cursor - 1),
+  "space pagedown ctrl-d": (v) => v.page(1), "shift-space pageup ctrl-u alt-v": (v) => v.page(-1),
+  "g home alt-< alt-shift-< alt-shift-,": (v) => v.go(0, "top"),
+  "shift-g end alt-> alt-shift-> alt-shift-.": (v) => v.go(v.blocks.length - 1),
+  "f s": (v) => v.startHints("select"), "shift-f shift-s": (v) => v.startHints("extend"),
+  "w alt-f": (v) => v.word(1), "b alt-b": (v) => v.word(-1),
+  "shift-w shift-l shift-right": (v) => v.grow(1),
+  "shift-h shift-left": (v) => v.grow(-1),
+  "shift-b alt-shift-left": (v) => v.growStart(-1), "alt-shift-right": (v) => v.growStart(1),
+  "+ shift-= shift-+ = ctrl-=": (v) => v.expand(),
+  "- ctrl--": (v) => v.shrink(),
   "v": (v) => (imageOf(v.blocks[v.cursor].text) ? v.pointAt(v.cursor, 0.5, 0.5) : v.sentence(0)),
-  "l": (v) => v.sentence(1), "right": (v) => v.sentence(1),
-  "h": (v) => v.sentence(-1), "left": (v) => v.sentence(-1),
-  "shift-l": (v) => v.grow(1), "shift-right": (v) => v.grow(1),
-  "shift-h": (v) => v.grow(-1), "shift-left": (v) => v.grow(-1),
-  "alt-shift-left": (v) => v.growStart(-1), "alt-shift-right": (v) => v.growStart(1),
+  "l right": (v) => v.sentence(1), "h left": (v) => v.sentence(-1),
   "shift-v": (v) => v.selectBlock(),
-  "c": (v) => v.compose(), "enter": (v) => v.compose(),
+  "c enter": (v) => v.compose(),
   // ctrl-v pastes a picture, or pages down (Emacs) when the clipboard holds text.
   "cmd-v": (v, cx) => v.docPaste(cx), "ctrl-v": (v, cx) => v.docPaste(cx, () => v.page(1)),
-  "/": (v) => v.startFind(), "ctrl-f": (v) => v.startFind(),
+  "/ ctrl-f": (v) => v.startFind(),
   "n": (v) => v.findFrom((v.sel?.start ?? 0) + 1, 1), "shift-n": (v) => v.findFrom((v.sel?.start ?? 1) - 1, -1),
   "]": (v) => v.thread(1), "[": (v) => v.thread(-1),
   "o": (v) => { const c = v.current(); if (c) v.open = v.open === c.id ? null : c.id; },
@@ -43,13 +39,13 @@ export const KEYS = {
   "e": (v, cx) => v.edit(true, cx),
   "t": (v, cx) => v.toggleTerminal(cx),
   "shift-o": (v, cx) => v.reopen(cx),
-  "shift-t": (v, cx) => v.handOff(cx), "f2": (v, cx) => v.handOff(cx),
+  "shift-t f2": (v, cx) => v.handOff(cx),
   ..."123456789".split("").reduce((o, n) => ({ ...o, [n]: (v) => v.answerKey(Number(n)) }), {}),
   "y": (v) => v.permitKey("allow"), "a": (v) => v.permitKey("always"), "d": (v) => v.permitKey("deny"),
   "shift-r": (v, cx) => { const c = v.current(); if (c) v.resend(c.id, cx); },
-  "?": (v) => { v.help = !v.help; }, "shift-/": (v) => { v.help = !v.help; },
+  "? shift-/": (v) => { v.help = !v.help; },
   "z": (v) => { v.zPending = true; },
-};
+});
 
 // z and a second key fold sections by heading, as in vim.
 export const FOLD_KEYS = {
