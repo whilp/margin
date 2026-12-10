@@ -362,16 +362,22 @@ class Backend:
         raise LookupError(f"{cls.name} can't open links; give the rule a \"path\"")
 
 
-def run_capped(argv, secs, limit, cwd=None, env=None):
-    """Runs ARGV with no input in a process group of its own, for at most
-    SECS, keeping at most LIMIT bytes of what it prints. Returns (exit
-    code, stdout bytes, stderr's last lines). Raises TimeoutError, or
-    OverflowError when it prints more than LIMIT; either way, and when it
-    ends, the whole group is killed, so nothing it started lingers."""
-    p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE, start_new_session=True)
-    out, err, end = bytearray(), bytearray(), time.time() + secs
+def run_capped(argv, secs, limit, cwd=None, env=None, input=b"", until=None):
+    """Runs ARGV in a process group of its own, for at most SECS, keeping
+    at most LIMIT bytes of what it prints. INPUT goes to its stdin, which
+    stays open until it ends (none: no stdin). UNTIL, if given, sees each
+    whole line it prints; once it returns true the run is over, its exit
+    code None. Returns (exit code, stdout bytes, stderr's last lines).
+    Raises TimeoutError, or OverflowError when it prints more than LIMIT;
+    either way, and when it ends, the whole group is killed, so nothing it
+    started lingers."""
+    p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE if input else subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    out, err, end, seen = bytearray(), bytearray(), time.time() + secs, 0
     try:
+        if input:
+            p.stdin.write(input)
+            p.stdin.flush()
         sel = selectors.DefaultSelector()
         sel.register(p.stdout, selectors.EVENT_READ, out)
         sel.register(p.stderr, selectors.EVENT_READ, err)
@@ -396,6 +402,11 @@ def run_capped(argv, secs, limit, cwd=None, env=None):
                     raise OverflowError
                 if key.data is err and len(err) > 65536:
                     del err[:-65536]
+                while until and key.data is out and b"\n" in out[seen:]:
+                    line_end = out.index(b"\n", seen)
+                    line, seen = bytes(out[seen:line_end]), line_end + 1
+                    if until(line):
+                        return None, bytes(out), bytes(err)
         p.wait(max(0.1, end - time.time()))
     except subprocess.TimeoutExpired:
         raise TimeoutError from None
@@ -405,8 +416,9 @@ def run_capped(argv, secs, limit, cwd=None, env=None):
         except OSError:
             pass
         p.wait()
-        p.stdout.close()
-        p.stderr.close()
+        for f in (p.stdin, p.stdout, p.stderr):
+            if f:
+                f.close()
     return p.returncode, bytes(out), bytes(err)
 
 
@@ -426,46 +438,6 @@ def run_checked(argv, what, secs, limit, cwd=None, env=None):
         why = err.decode("utf-8", "replace").strip().splitlines()[-1:] or [f"exit {code}"]
         raise RuntimeError(f"{what}: {why[0]}")
     return out
-
-
-def one_shot(argv, msgs, pick, cwd=None, env=None, secs=10):
-    """Runs ARGV (an agent that speaks JSON lines on stdio) just long enough
-    to send MSGS and read back the first object PICK(obj) returns other than
-    None, within SECS; then kills its process group. None when it can't
-    start, ends first, or takes too long."""
-    try:
-        p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                             start_new_session=True, env=env)
-    except OSError:
-        return None
-    try:
-        p.stdin.write("".join(json.dumps(m) + "\n" for m in msgs).encode())
-        p.stdin.flush()
-        sel, buf, end = selectors.DefaultSelector(), b"", time.time() + secs
-        sel.register(p.stdout, selectors.EVENT_READ)
-        while time.time() < end and sel.select(max(0, end - time.time())):
-            chunk = os.read(p.stdout.fileno(), 65536)
-            if not chunk:
-                break
-            *lines, buf = (buf + chunk).split(b"\n")
-            for line in lines:
-                try:
-                    got = pick(json.loads(line))
-                except ValueError:
-                    continue
-                if got is not None:
-                    return got
-    except OSError:
-        pass
-    finally:
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        p.wait()
-        for f in (p.stdin, p.stdout):
-            f.close()
-    return None
 
 
 class Process(Backend):

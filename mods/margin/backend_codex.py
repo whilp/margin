@@ -32,10 +32,11 @@ keeps it on the user message (clientId). history() and recall() read the
 thread back with thread/read from a short-lived app-server, and find a
 turn by that id.
 """
+import json
 import os
 
 from asks import question_title, short, system_prompt, unrender_all, wording
-from backend import Process, allowed, margin_title, one_shot
+from backend import Process, allowed, margin_title, run_capped
 
 
 def edits(changes):
@@ -125,9 +126,22 @@ class Codex(Process):
         msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": {"name": "margin", "version": "1"}}},
                 {"jsonrpc": "2.0", "method": "initialized"},
                 {"jsonrpc": "2.0", "id": 2, "method": "thread/read", "params": {"threadId": session[6:], "includeTurns": True}}]
-        got = one_shot([self.program, "app-server", *self.args], msgs,
-                       lambda m: m if isinstance(m, dict) and m.get("id") == 2 else None, self.cwd, self.env(), secs)
-        cache[session] = ((got or {}).get("result") or {}).get("thread")
+        got = []
+
+        def answer(line):
+            try:
+                m = json.loads(line)
+            except ValueError:
+                return False
+            if isinstance(m, dict) and m.get("id") == 2:
+                got.append(m)
+            return bool(got)
+        try:
+            run_capped([self.program, "app-server", *self.args], secs, 256 * 1024 * 1024, self.cwd, self.env(),
+                       "".join(json.dumps(m) + "\n" for m in msgs).encode(), answer)
+        except (OSError, TimeoutError, OverflowError):
+            pass
+        cache[session] = (((got or [{}])[0]).get("result") or {}).get("thread")
         return cache[session]
 
     @staticmethod
