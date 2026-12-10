@@ -504,8 +504,10 @@ class Claude(Process):
         rel = lambda p: os.path.relpath(p, self.cwd) if os.path.isabs(p) and p.startswith(self.cwd + os.sep) else p
         if name == "AskUserQuestion":
             return question_title(inp.get("questions"))
-        if name == "Bash" and margin_title(inp.get("command"), self.script):
-            return margin_title(inp["command"], self.script)
+        if name == "Bash":
+            mine = margin_title(inp.get("command"), self.script)
+            if mine:
+                return mine
         for key in TITLE_KEYS:
             if isinstance(inp.get(key), str):
                 return f"{name}({short(rel(inp[key]) if key.endswith('path') else inp[key], 70)})"
@@ -535,11 +537,10 @@ class Claude(Process):
                         rows.append(r)
         except OSError:
             return None
-        at = 0 if rows else None
-        if at is None:
+        if not rows:
             return None
         last, mine, calls, edits = None, [], {}, []
-        for r in rows[at + 1:]:
+        for r in rows[1:]:
             m = r.get("message") if isinstance(r.get("message"), dict) else {}
             if r.get("type") == "user" and isinstance(m.get("content"), str) and not r.get("isMeta"):
                 break            # the next message the person sent: the turn ended before it
