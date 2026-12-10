@@ -266,10 +266,7 @@ export function timeMarkdown(text, times, now, abs = () => false, base = 0) {
 // so what it changes in the drawing still maps back to the source.
 // BASE is TEXT's offset in its block: a time's link and ABS name the
 // tag by its offset in the block, so cells of one column don't clash.
-export function shownText(text, now = Date.now(), abs = () => false, times = timesIn(text), base = 0) {
-  if (!times.length) return { md: text, segs: text ? [{ md: 0, src: 0, len: text.length, srcLen: text.length }] : [] };
-  return timeMarkdown(text, times, now, abs, base);
-}
+export const shownText = (text, now = Date.now(), abs = () => false, times = timesIn(text), base = 0) => timeMarkdown(text, times, now, abs, base);
 
 // Offset O in shownText's (or columnMarkdown's) text, back in the source. A time's label maps
 // to its whole tag: a range that starts in it starts at the tag, and one
