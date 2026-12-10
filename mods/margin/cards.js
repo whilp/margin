@@ -5,7 +5,7 @@ import { v_flex, h_flex, TextView } from "gpui-base";
 import { oneLine, asTyped, quoteParts } from "./doc.js";
 import { tintsOf, ownWords, threadFooter, newestAnswered, isFolded } from "./view.js";
 import { fromAgent, authorOf, canReply, unread } from "./protocol.js";
-import { herdrZoom, LONG_ANSWER, LONG_HEIGHT } from "./ui.js";
+import { herdrZoom, link as linkOf, LONG_ANSWER, LONG_HEIGHT } from "./ui.js";
 import { pinNumbers } from "./nav.js";
 
 export class Cards {
@@ -15,10 +15,8 @@ export class Cards {
       .when(this.attach.draft.length > 0, (el) => el.child(this.chips("draft", this.attach.draft, t, (i) => this.attach.draft.splice(i, 1))))
       .child(this.boxArea("draft", t))
       .child(h_flex().gap(12).text_size(13).child(div().flex_1())
-        .child(div().id("c-draft").cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
-          .on_click((_e, cx) => this.submitComment(cx)).child("Add"))
-        .child(div().id("c-send").cursor_pointer().text_color(t.muted).hover((s) => s.text_color(t.foreground))
-          .on_click((_e, cx) => this.submitComment(cx, true)).child("Send now")));
+        .child(linkOf(t, "c-draft", "Add", (cx) => this.submitComment(cx), t.muted))
+        .child(linkOf(t, "c-send", "Send now", (cx) => this.submitComment(cx, true), t.muted)));
   }
 
   // What a thread is waiting on, and the one thing to do about it
@@ -73,8 +71,7 @@ export class Cards {
     const active = c.id === this.hover || replying || asks || this.open === c.id || (this.kb && this.current()?.id === c.id);
     const ink = c.status === "resolved" ? t.dim : active ? tintsOf(t).text : t.muted;
     const footer = asks ? null : this.footer(c, t);
-    const link = (id, label, on, color) => div().id(id).cursor_pointer().text_color(color ?? t.dim).hover((s) => s.text_color(t.foreground))
-      .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
+    const link = (...a) => linkOf(t, ...a);
     // The quote links keep their mouse down from the root, which would drop the quote.
     const keeps = (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation());
     // Earlier turns shrink to one line so the latest exchange is what you

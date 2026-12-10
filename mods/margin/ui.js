@@ -1,5 +1,5 @@
 // What Margin's parts share: its name, fonts, sizes, and paths made once.
-import { PathBuilder } from "gpui-kit";
+import { PathBuilder, div } from "gpui-kit";
 import { settings } from "herdr";
 // This mod's own name: its folder, layout, keys and data all go by it, so it
 // installs beside the original Margin without touching it.
@@ -30,6 +30,11 @@ export function ringPath(step) {
 export const herdrZoom = () => Number(settings()?.zoom ?? 1) || 1;
 export const LONG_ANSWER = 600;   // characters: an answer longer than this folds behind "Show more"
 export const LONG_HEIGHT = 160;   // how much of a folded answer shows (about eight lines)
+
+// Words to click: dim (or COLOR), the foreground under the pointer; a
+// click runs ON(cx) and redraws.
+export const link = (t, id, label, on, color) => div().id(id).cursor_pointer().text_color(color ?? t.dim).hover((s) => s.text_color(t.foreground))
+  .on_click((_e, cx) => { on(cx); cx.notify(); }).child(label);
 
 // Copies the methods of each class in PARTS onto TARGET's prototype: the
 // view is one class, written in several files by concern.

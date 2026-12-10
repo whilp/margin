@@ -7,7 +7,7 @@ import { imageOf, ownParagraph, imagePathSpans, cutRanges } from "./doc.js";
 import { GUTTER, MEASURE, columns, tintsOf } from "./view.js";
 import { fromAgent } from "./protocol.js";
 import { pinNumbers } from "./nav.js";
-import { MOD, SH_FILE, herdrZoom } from "./ui.js";
+import { MOD, SH_FILE, herdrZoom, link } from "./ui.js";
 
 export class Images {
 
@@ -177,10 +177,8 @@ export class Images {
         .on_click((_e, cx) => { this.chipOpen = null; cx.notify(); })
         .child(it.loading || it.missing ? div() : image(`data/${MOD}/img/${it.file}`).size_full()))
       .child(h_flex().gap(12).text_size(12)
-        .child(div().id(`pvo-${key}`).cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
-          .on_click(() => { exec("open", [im.src ?? it.abs ?? im.path]).catch(() => {}); }).child("Open"))
-        .child(div().id(`pvc-${key}`).cursor_pointer().text_color(t.dim).hover((s) => s.text_color(t.foreground))
-          .on_click((_e, cx) => { this.chipOpen = null; cx.notify(); }).child("Close")));
+        .child(link(t, `pvo-${key}`, "Open", () => { exec("open", [im.src ?? it.abs ?? im.path]).catch(() => {}); }))
+        .child(link(t, `pvc-${key}`, "Close", () => { this.chipOpen = null; })));
   }
 
   // Pictures as chips in a row (KEY names the row); a click on one shows its
@@ -193,8 +191,7 @@ export class Images {
         return h_flex().id(`ch-${key}-${i}`).cursor_pointer()
           .on_click((_e, cx) => { this.chipOpen = on ? null : `${key}:${i}`; cx.notify(); })
           .child(this.chipFace(im, t, 26, on)
-            .when(Boolean(remove), (el) => el.child(div().id(`chx-${key}-${i}`).px(2).text_size(13).text_color(t.dim).hover((s) => s.text_color(t.foreground))
-              .on_click((_e, cx) => { cx.stop_propagation(); remove(i); if (on) this.chipOpen = null; cx.notify(); }).child("×"))));
+            .when(Boolean(remove), (el) => el.child(link(t, `chx-${key}-${i}`, "×", (cx) => { cx.stop_propagation(); remove(i); if (on) this.chipOpen = null; }).px(2).text_size(13))));
       })))
       .when(open >= 0, (el) => el.child(this.preview(`${key}-${open}`, list[open], t)));
   }
