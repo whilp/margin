@@ -5,6 +5,15 @@ import { props, run, exec, readTextFile, checking, spaces } from "herdr";
 import { MOD } from "./ui.js";
 
 export class Views {
+  // Runs margin.py with ARGS: its result R (one that couldn't run has code
+  // 1) and OUT, the JSON it printed, or null.
+  async py(...args) {
+    const r = await exec("python3", [this.script, ...args]).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+    let out = null;
+    try { out = JSON.parse(r.stdout || "null"); } catch { /* the caller says what went wrong */ }
+    return { r, out };
+  }
+
   // A link clicked in the document. margin.py link decides (links.py): a
   // rule may send it to a local file or to a backend (a remote agent
   // fetches it), a Markdown file opens in a new Margin tab, anything else
@@ -12,9 +21,7 @@ export class Views {
   openLink(url, cx) {
     if (!url || url.startsWith("#")) return;
     cx.spawn(async (cx) => {
-      const r = await exec("python3", [this.script, "link", url, this.file ?? ""]).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
-      let out = null;
-      try { out = JSON.parse(r.stdout || "null"); } catch { /* said below */ }
+      const { r, out } = await this.py("link", url, this.file ?? "");
       if (out?.path) this.openTab(out.path, out.backend, out.args);
       else if (out?.url) cx.open_url(out.url);
       else { this.banner = `Margin couldn’t open ${url}: ${out?.error ?? (r.stderr || "no answer").trim()}`; cx.notify(); }
@@ -48,9 +55,7 @@ export class Views {
     cx.notify();
     const gen = this.generatorPath.split("/").pop();
     cx.spawn(async (cx) => {
-      const r = await exec("python3", [this.script, "make", this.file]).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
-      let out = null;
-      try { out = JSON.parse(r.stdout || "null"); } catch { /* said below */ }
+      const { r, out } = await this.py("make", this.file);
       this.making = false;
       this.generatorPath = await this.findGenerator();    // deleted meanwhile: no Refresh any more
       if (out?.error || (r.code && !out)) this.banner = `${gen} failed: ${out?.error ?? (r.stderr || "no answer").trim()}`;

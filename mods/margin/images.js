@@ -38,9 +38,8 @@ export class Images {
   }
 
   async loadImage(it) {
-    const r = await exec("python3", [this.script, "image", it.abs, `${appHome()}/data/${MOD}/img`]).catch(() => null);
-    try { Object.assign(it, JSON.parse(r?.stdout ?? ""), { loading: false, missing: false }); }
-    catch { Object.assign(it, { loading: false, missing: true }); }
+    const { out } = await this.py("image", it.abs, `${appHome()}/data/${MOD}/img`);
+    Object.assign(it, out ?? {}, { loading: false, missing: !out });
     this.imagesChanged = true;
   }
 
@@ -48,8 +47,8 @@ export class Images {
   // margin.py saves the clipboard's image (paste) or copies a dropped file
   // (attach) into DIR, named by its content, and says where and how big.
   async keepImage(args, dir, stem) {
-    const r = await exec("python3", [this.script, ...args, dir, stem]).catch((e) => ({ code: 1, stderr: String(e) }));
-    if (r.code === 0) { try { return JSON.parse(r.stdout); } catch { /* fall through */ } }
+    const { r, out } = await this.py(...args, dir, stem);
+    if (r.code === 0 && out) return out;
     this.banner = (r.stderr || "").trim().split("\n").pop() || "Couldn’t keep that image.";
     return null;
   }
