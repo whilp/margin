@@ -112,16 +112,17 @@ class Pane:
         if p.get("questions") and decision != "deny" and not (answers and all(q["question"] in answers for q in p["questions"])):
             return False
         shown = p is self.perm_focus()
+        secret = {q["question"] for q in p.get("questions") or () if q.get("secret")}
+        masked = answers and {q: "•••" if q in secret else a for q, a in answers.items()}    # never kept or shown
         self.stat("ui", f"permission {decision}", source=where, tool=p.get("tool"), title=p.get("title"),
-                  answers=answers, message=message)
+                  answers=masked, message=message)
         del self.perms[p["id"]]
         self.call(self.backend.answer, p, decision, message=message, answers=answers)
         said = {"allow": "Allowed", "always": "Allowed for the rest of this session", "deny": "Denied"}[decision]
         if p.get("questions"):
             said = "Skipped" if decision == "deny" else "Answered"
         if p.get("questions") and answers:
-            secret = {q["question"] for q in p["questions"] if q.get("secret")}
-            text = "; ".join("•••" if q in secret else ", ".join(a) if isinstance(a, list) else str(a) for q, a in answers.items())
+            text = "; ".join(", ".join(a) if isinstance(a, list) else str(a) for a in masked.values())
             said += ": " + text
             if decision != "deny" and self.turn and self.turn.get("comment"):
                 self.record.picked(self.turn, text)     # the answer joins the thread, masked

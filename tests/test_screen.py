@@ -532,6 +532,22 @@ class PaneKeys(unittest.TestCase):
             seen.append(p.editor.text)
         self.assertFalse([t for t in seen if "hunter" in t], seen)
 
+    def test_a_secret_answer_is_kept_nowhere(self):
+        p = FakePane()
+        stats, sent = [], []
+        p.stat = lambda *a, **kw: stats.append(kw)
+        p.backend = type("B", (FakePane.backend,), {"answer": None})
+        p.call = lambda fn, *a, **kw: sent.append(kw)
+        p.sync = lambda: None
+        p.add_perm({"id": "r1", "title": "AskUserQuestion", "questions": [
+            {"question": "Token?", "options": [], "other": True, "secret": True},
+            {"question": "Where?", "options": [{"label": "here"}]}]})
+        p.answer_question(p.perm_focus(), "hunter2")
+        p.answer_question(p.perm_focus(), "here")
+        self.assertEqual(sent[0]["answers"], {"Token?": "hunter2", "Where?": "here"})    # the agent gets it
+        self.assertEqual(stats[0]["answers"], {"Token?": "•••", "Where?": "here"})
+        self.assertIn("Answered: •••; here.", bare("\n".join(p.chat.blocks[0].lines(60, p.chat))))
+
     def test_a_request_asked_again_replaces_the_first(self):
         p = FakePane()
         p.add_perm({"id": "r1", "title": "Bash(ls)"})
