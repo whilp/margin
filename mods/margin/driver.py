@@ -606,7 +606,7 @@ class Driver(Pane):
         or a queued comment, and nothing holding it back."""
         if self.handing or self.perms or (self.error and self.failing()):
             return False
-        return bool(self.queue) or self.record.next_queued() is not None
+        return bool(self.queue) or bool(self.record.next_batch())
 
     def write_state(self, s):
         with contextlib.suppress(OSError):

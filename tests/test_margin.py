@@ -61,7 +61,7 @@ class Threads(unittest.TestCase):
             open(side, "wb").write(bad)
             t = Threads(self.doc, "A", lambda w: None)
             self.assertIsNone(t.read(), bad)
-            self.assertEqual((t.next_queued(), t.in_flight()), (None, []))
+            self.assertEqual((t.next_batch(), t.in_flight()), ([], []))
             r = self.run_cli("reply", self.doc, "c1", "x")
             self.assertNotEqual(r.returncode, 0)
             self.assertNotIn("Traceback", r.stderr)

@@ -39,7 +39,7 @@ class Contract(unittest.TestCase):
 
     def test_the_queue(self):
         t = Threads(self.doc, "Fake", print)
-        self.assertEqual(t.next_queued()["id"], "c1")
+        self.assertEqual(t.next_batch()[0]["id"], "c1")
         self.assertEqual([c["id"] for c in t.in_flight()], ["c2"])
         margin.update(self.doc, lambda d: [c.update(status="answered") for c in d["comments"] if c["id"] in ("c1", "c7", "c8")] and True)
         self.assertEqual([c["id"] for c in t.next_batch()], ["c10", "c11"])        # a batch goes together; a draft never

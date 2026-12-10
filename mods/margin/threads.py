@@ -63,10 +63,6 @@ class Threads:
         d = self.read() if cid else None
         return next((c.get("quote") for c in d["comments"] if c.get("id") == cid), None) if d else None
 
-    def next_queued(self):
-        """The oldest queued comment, or None."""
-        return (self.next_batch() or [None])[0]
-
     def next_batch(self):
         """The comments the next turn carries: the oldest queued one, and
         with it every queued comment of its batch (sent together), oldest
