@@ -79,13 +79,16 @@ def split_cells(s, n):
 
 
 def last_cells(s, n):
-    """The end of S at most N cells wide (at least one character)."""
+    """The end of S at most N cells wide (at least one character, unless
+    that is a mark or a U+FE0F whose character is cut off)."""
     w, i = 0, len(s)
     while i > 0:
         cw = chw(s[i - 1], s[i - 2] if i > 1 else "")
         if w + cw > n and i < len(s):
             break
         w, i = w + cw, i - 1
+    while i < len(s) and _chw(s[i]) == 0:     # never begin on half of ❤️ or é
+        i += 1
     return s[i:]
 
 

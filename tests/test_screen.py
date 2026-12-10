@@ -461,6 +461,11 @@ class ClaudePartial(unittest.TestCase):
         self.assertTrue(row.endswith("最後の言葉"), row)
         self.assertLessEqual(cells(row), 40)
 
+    def test_live_thinking_never_starts_on_half_a_character(self):
+        self.assertEqual(screen.last_cells("a❤\ufe0f", 1), "")
+        self.assertEqual(screen.last_cells("a日\u0301", 1), "")
+        self.assertEqual(screen.last_cells("ab❤\ufe0f", 3), "b❤\ufe0f")
+
     def test_history_from_session_record(self):
         ev = Claude("/work", "p").replay(os.path.join(HERE, "fixtures", "claude-session.jsonl"))
         kinds = [e["kind"] for e in ev]
