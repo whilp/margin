@@ -88,7 +88,6 @@ class Driver(Pane):
         self.status = None        # last OSC state sent
         self.written = None       # last state.json written
         self.failures = []        # times the agent failed to start or died young
-        self.margined = self.load_margined()   # margin tool calls run: id -> [ok, output], so a replayed one runs once
         self.started = 0
         self.ctrl_c = 0
         self.quit = False
@@ -404,9 +403,13 @@ class Driver(Pane):
         """The agent's margin tool call (asks.TOOL), for an agent that has
         no shell here: run as margin.py would, on this document, as this
         agent; shown like a tool; the result goes back to the backend."""
-        key = str(ev["id"])               # as margin.db keeps it
-        if key in self.margined:          # replayed (a backend that reconnected): its result again, not a second run
-            self.call(self.backend.margin_done, ev["id"], *self.margined[key])
+        # Each call run is kept in margin.db, so one a reconnecting backend
+        # replays, also after a reload (execv) or a crash, gets its result
+        # again instead of running twice.
+        key = str(ev["id"])
+        done = store.margined(self.doc).get(key)
+        if done:
+            self.call(self.backend.margin_done, ev["id"], *done)
             return
         argv = tool_argv(ev.get("input"))
         title = clean(command_title(argv)) if argv else "Margin"
@@ -428,17 +431,8 @@ class Driver(Pane):
         self.chat.tool_done(ev["id"], ok, clean(out))
         if argv:
             self.stat("perf", "margin tool", ms=(time.monotonic() - t0) * 1000, command=argv[0], ok=ok)
-        self.margined[key] = [ok, out]
-        while len(self.margined) > 500:
-            self.margined.pop(next(iter(self.margined)))
-        # Kept in margin.db too: a reload (execv) or a restart after a crash
-        # must not run a call again that a reconnecting backend replays.
         store.add_margined(self.doc, key, ok, out)
         self.call(self.backend.margin_done, ev["id"], ok, out)
-
-    def load_margined(self):
-        """The margin calls an earlier driver for this document ran (margin())."""
-        return store.margined(self.doc)
 
     def windows(self):
         """Context window sizes seen before, by model, so a resumed
