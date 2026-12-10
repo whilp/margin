@@ -346,8 +346,10 @@ a fake agent.
   actions, the editor), `keys.js` (keys, folds, jumps, selection),
   `images.js` (images, paste, chips), `panels.js` (bars, help, permission
   cards), `docview.js` (the document column, tables, windowing),
-  `cards.js` (thread cards, the comment box) and `views.js` (generated
-  documents, links to other documents).
+  `cards.js` (thread cards, the comment box), `walk.js` (going through
+  the threads: their order, review, the threads view), `stats.js` (usage
+  events, for `stats.py`) and `views.js` (generated documents, links to
+  other documents).
 - `tests/main.test.js` drives the real view in Node: `tests/stubs` stand
   in for Herdr's modules (files in memory, elements as plain trees). Draw
   a document, press keys, act on threads, and check what it drew and wrote.
@@ -372,6 +374,8 @@ a fake agent.
 - `mods/margin/views.py`: generated documents (`foo.md.py` makes `foo.md`).
 - `mods/margin/links.py`: link interceptors (rules in `links.json`).
 - `mods/margin/cli.py`: command-line backends (`margin-<name>` programs) and their protocol.
+- `mods/margin/log.py`, `store.py`, `stats.py`: the log, Margin's own
+  state and the usage stats, each a SQLite file in `data/margin/` (above).
 - `mods/margin-toast`: the layout's notifications, quiet about the agent
   of the Margin tab you are in.
 - `examples/backend_http.py`: an example remote backend (an agent
