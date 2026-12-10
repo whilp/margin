@@ -19,6 +19,8 @@ Claude is the default agent. The tab's `backend` prop picks another:
 `codex` (Codex's app-server) ships too, and a new agent is one file,
 `mods/margin/backend_<name>.py` (see `backend.py` and `PROTOCOL.md`).
 
+See [the gallery](docs/gallery.md) for screenshots of each feature.
+
 ## Install
 
 ```sh
