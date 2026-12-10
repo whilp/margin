@@ -46,7 +46,7 @@ class HTTP(Backend):
 
     def __init__(self, *a, **kw):
         super().__init__(*a, **kw)
-        self.url = (self.args[0] if self.args else os.environ.get("MARGIN_HTTP_URL", "")).rstrip("/")
+        self.url = address(self.args)
         self.session = self.thread = None
         self.events, self.lock = [], threading.Lock()
         self.wake, self.waker = os.pipe()
@@ -63,7 +63,7 @@ class HTTP(Backend):
     def open_link(cls, url, match, args, work):
         """A link a rule sends here (links.py): the agent hands back the
         document it names, which becomes a working copy in WORK."""
-        base = (args[0] if args else os.environ.get("MARGIN_HTTP_URL", "")).rstrip("/")
+        base = address(args)
         if not base:
             raise LookupError("no agent address: give the rule \"args\": [\"http://host:port\"]")
         doc = request("POST", base + "/documents/open", {"link": url}, timeout=10)
@@ -159,6 +159,11 @@ class HTTP(Backend):
 
     def saved(self):
         return {"session": self.session}
+
+
+def address(args):
+    """The agent's URL: the first agent argument, else MARGIN_HTTP_URL."""
+    return (args[0] if args else os.environ.get("MARGIN_HTTP_URL", "")).rstrip("/")
 
 
 def request(method, url, body=None, timeout=5):
