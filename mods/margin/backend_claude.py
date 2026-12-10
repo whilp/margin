@@ -24,6 +24,8 @@ from asks import question_title, render, short, system_prompt, unrender, unrende
 from backend import Process, margin_title
 
 EDIT_TOOLS = ("Edit", "MultiEdit", "Write")
+MODEL = ("model", "--model", "ANTHROPIC_MODEL")                   # setting()'s key, flag and variable
+EFFORT = ("effortLevel", "--effort", "CLAUDE_CODE_EFFORT_LEVEL")
 TITLE_KEYS = ("command", "file_path", "notebook_path", "pattern", "url", "query", "description", "skill", "prompt")
 
 
@@ -46,7 +48,7 @@ class Claude(Process):
         self.prompt = system_prompt(doc, script) + "\nLook at images with your Read tool." if doc else ""
         self.typed_effort = None   # set with /effort in the pane: this process only, as Claude says
         self.ids = 0             # control request ids
-        self.chosen_effort = None     # the effort chosen outside Margin (settings_effort), read at start
+        self.chosen_effort = None     # the effort chosen outside Margin (setting), read at start
         self.reset()
 
     def reset(self):
@@ -70,52 +72,29 @@ class Claude(Process):
         hits = glob.glob(os.path.join(config_dir(), "projects", "*", f"{session}.jsonl"))
         return hits[0] if hits else None
 
-    @staticmethod
-    def default_mode():
-        """The person's own permissions.defaultMode, if they set one."""
-        try:
-            with open(os.path.join(config_dir(), "settings.json"), encoding="utf-8") as f:
-                return (json.load(f).get("permissions") or {}).get("defaultMode")
-        except (OSError, ValueError, AttributeError):
-            return None
-
-    def settings_model(self):
-        """A model the person chose outside Margin: --model in the agent's
-        args, ANTHROPIC_MODEL, or "model" in their user or project settings."""
-        if any(a == "--model" or a.startswith("--model=") for a in self.args) or os.environ.get("ANTHROPIC_MODEL"):
-            return True
-        for path in (os.path.join(config_dir(), "settings.json"),
-                     os.path.join(self.cwd, ".claude", "settings.json"),
-                     os.path.join(self.cwd, ".claude", "settings.local.json")):
-            try:
-                with open(path, encoding="utf-8") as f:
-                    if json.load(f).get("model"):
-                        return True
-            except (OSError, ValueError, AttributeError):
-                pass
-        return False
-
-    def settings_effort(self):
-        """The effort the person chose outside Margin: --effort in the
-        agent's args, CLAUDE_CODE_EFFORT_LEVEL, or "effortLevel" in their
-        settings (project local, project, then user)."""
+    def setting(self, key, flag=None, env=None):
+        """What the person chose outside Margin: FLAG's value in the agent's
+        args, the variable ENV, or KEY ("a.b" for a nested one) in their
+        settings (project local, project, then user); None when nothing says."""
         for i, a in enumerate(self.args):
-            if a == "--effort" and i + 1 < len(self.args):
+            if flag and a == flag and i + 1 < len(self.args):
                 return self.args[i + 1]
-            if a.startswith("--effort="):
+            if flag and a.startswith(flag + "="):
                 return a.split("=", 1)[1]
-        if os.environ.get("CLAUDE_CODE_EFFORT_LEVEL"):
-            return os.environ["CLAUDE_CODE_EFFORT_LEVEL"]
+        if env and os.environ.get(env):
+            return os.environ[env]
         for path in (os.path.join(self.cwd, ".claude", "settings.local.json"),
                      os.path.join(self.cwd, ".claude", "settings.json"),
                      os.path.join(config_dir(), "settings.json")):
             try:
                 with open(path, encoding="utf-8") as f:
-                    level = json.load(f).get("effortLevel")
-                if isinstance(level, str) and level:
-                    return level
+                    v = json.load(f)
+                for k in key.split("."):
+                    v = v.get(k)
             except (OSError, ValueError, AttributeError):
-                pass
+                continue
+            if isinstance(v, str) and v:
+                return v
         return None
 
     def effort(self, model):
@@ -130,7 +109,7 @@ class Claude(Process):
         with no model picks a small one; interactive Claude uses Opus, so
         Margin asks for Opus too, unless the person chose a model elsewhere.
         A resumed session keeps the model it last used (/model changes it)."""
-        if self.settings_model():
+        if self.setting(*MODEL):
             return None
         path = self.transcript(session)
         if path:
@@ -162,7 +141,7 @@ class Claude(Process):
         # With no mode of Margin's own, the person's permissions.defaultMode
         # applies; with neither, auto: headless Claude would otherwise ask
         # before every edit, which the interactive Claude doesn't by default.
-        mode = ["--permission-mode", self.mode or ("" if self.default_mode() else "auto")]
+        mode = ["--permission-mode", self.mode or ("" if self.setting("permissions.defaultMode") else "auto")]
         mode = mode if mode[1] else []
         base = [self.program] if interactive else [self.program, "-p", "--input-format", "stream-json", "--output-format", "stream-json",
                                                 "--verbose", "--permission-prompt-tool", "stdio", "--replay-user-messages",
@@ -175,7 +154,7 @@ class Claude(Process):
     def start(self, session):
         """Starts or resumes SESSION. Raises OSError when claude can't run."""
         self.reset()
-        self.typed_effort, self.chosen_effort = None, self.settings_effort()
+        self.typed_effort, self.chosen_effort = None, self.setting(*EFFORT)
         self.spawn(self.argv(session))
 
     def tui(self, session):

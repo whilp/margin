@@ -19,7 +19,7 @@ sys.dont_write_bytecode = True
 import margin  # noqa: E402
 import screen  # noqa: E402
 import backend  # noqa: E402
-from backend_claude import Claude  # noqa: E402
+from backend_claude import EFFORT, Claude  # noqa: E402
 from driver import Driver, echo  # noqa: E402
 ORIGINAL_CODE_PATHS = Driver.code_paths
 from threads import Threads  # noqa: E402
@@ -162,7 +162,7 @@ class ClaudeStream(unittest.TestCase):
         env["CLAUDE_CONFIG_DIR"] = conf
         with unittest.mock.patch.dict(os.environ, env, clear=True):
             def effort(c, model="claude-opus-5-5"):
-                c.chosen_effort = c.settings_effort()      # what start() reads
+                c.chosen_effort = c.setting(*EFFORT)      # what start() reads
                 return c.effort(model)
             self.assertEqual(effort(Claude(cwd)), "medium")                       # Claude Code's own default
             self.assertIsNone(effort(Claude(cwd), "claude-haiku-5-5"))            # no effort Margin can tell
@@ -178,7 +178,7 @@ class ClaudeStream(unittest.TestCase):
                 json.dump({"effortLevel": "low"}, f)
             self.assertEqual(effort(Claude(cwd)), "low")                          # the project's settings win
             c = Claude(cwd)
-            c.chosen_effort = c.settings_effort()
+            c.chosen_effort = c.setting(*EFFORT)
             c.parse({"type": "result", "subtype": "success", "local_command": True,
                      "result": "Set effort level to xhigh (this session only): Deeper reasoning"})
             self.assertEqual(c.effort("claude-opus-5-5"), "xhigh")                # /effort typed in the pane
