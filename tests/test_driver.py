@@ -726,6 +726,17 @@ class Mapping(unittest.TestCase):
         self.end([self.be.last()], text="Fixed.")
         self.assertEqual(self.threads()["c1"]["thread"][-1]["edits"], 1)
 
+    def test_a_shell_edit_beside_a_running_command_counts_once(self):
+        self.d.pump()
+        self.d.on({"kind": "turn_start", "turn": self.be.last()})
+        self.d.on({"kind": "tool", "id": "b1", "name": "Bash", "title": "Bash(sed -i ...)"})
+        self.d.on({"kind": "tool", "id": "b2", "name": "Bash", "title": "Bash(ls)"})     # at the same time
+        open(self.doc, "w").write("The cat sat on the mat.\n")
+        self.d.on({"kind": "tool_done", "id": "b1", "ok": True, "output": ""})
+        self.d.on({"kind": "tool_done", "id": "b2", "ok": True, "output": ""})
+        self.end([self.be.last()], text="Fixed.")
+        self.assertEqual(self.threads()["c1"]["thread"][-1]["edits"], 1)
+
     def test_one_comment_the_agent_replied_to_keeps_its_reply(self):
         self.d.pump()
         tid = self.be.last()

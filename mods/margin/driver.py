@@ -328,6 +328,12 @@ class Driver(Pane):
                 after = self.doc_text()
                 pairs = line_pairs(before, after) if after is not None else []
                 if pairs:
+                    # Commands still running from the same text: this change
+                    # isn't theirs, so their diffs mustn't count it again.
+                    snaps = t["before"]
+                    for k in snaps:
+                        if snaps[k] == before:
+                            snaps[k] = after
                     self.landed(t, {"path": self.doc, "pairs": pairs, "whole": False, "diffed": True})
             self.chat.tool_done(ev["id"], ev["ok"], ev.get("output", ""))
         elif k == "permission":
