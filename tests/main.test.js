@@ -572,5 +572,14 @@ A last line here.
   eq("only the time that parses sits on the time wash", [washed.length, washed.some((w) => w.includes("later"))], [1, false]);
 }
 
+// a table cell's time is measured italic, as it is drawn
+{
+  const doc = '| What | When |\n|---|---|\n| a | at <time datetime="2026-12-09T15:00:00Z">then</time> |\n';
+  const { v, cx } = await mount(doc);
+  const probe = byId(v.render(cx), "tm-0-1-1");
+  const italic = [...walk(probe)].filter((x) => x.calls.some(([p]) => p === "italic"));
+  eq("the probe measures a time's label in italics", [italic.length, textOf(probe).startsWith("at ")], [1, true]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);

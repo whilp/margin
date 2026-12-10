@@ -39,10 +39,16 @@ export class DocView {
     const measured = timed ? every() : (tbl.measured ||= every());
     const w = (measured && !timed && tbl.w) || columnWidths(tbl, cw);
     if (measured) tbl.w = w;
+    // A time's label is drawn italic, so it is measured italic.
+    const pieces = (c) => {
+      const { md, segs } = shown(c);
+      if (!segs.some((g) => g.time && !g.plain)) return [plainCell(md) || " "];
+      return segs.map((g) => { const s = plainCell(md.slice(g.md, g.md + g.len)); return g.time && !g.plain ? div().italic().child(s) : s; });
+    };
     const probe = measured ? null : v_flex().items_start().absolute().top(0).left(0).w(4000).opacity(0).children(all.flatMap((row, r) => row.map((c, j) =>
       h_flex().id(`tm-${i}-${r}-${j}`).flex_none().whitespace_nowrap().when(r === 0, (el) => el.text_size(TABLE_TEXT - 1).font_weight(600))
         .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
-        .child(plainCell(shown(c).md) || " "))));
+        .children(pieces(c)))));
     // With no card beside it, a table may run on across the gutter.
     const g = columns(this.docW), avail = wide ? g.content : this.docW ? g.text : MEASURE;
     const sum = (a) => a.reduce((x, y) => x + y, 0), total = sum(w);
