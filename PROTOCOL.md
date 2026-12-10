@@ -25,8 +25,17 @@ backend name, so it resumes after restarts: `{"claude": "<uuid>", "codex":
 A comment:
 
 - `id`: `c<n>`, the next number after the highest in the file.
-- `quote`, `start`, `end`: the passage, as source text and offsets in
-  UTF-16 code units. The mod moves them as the document changes.
+- `at`, `before`, `after`: the comment's point, an offset in UTF-16 code
+  units, and up to 32 characters of the text each side of it. Nothing is
+  selected: what the comment is about is in its words (a quote is `> `
+  lines at their start). When the document changes, the mod moves `at`
+  through the change (text before a change keeps its offsets, text after
+  it moves by its size, a point inside it goes to its start), checks it
+  against `before` and `after`, else finds them (both, then the longest
+  end of either, nearest the old place), and saves the new place and
+  context. A point whose context is gone stays where it was and says so.
+  A thread from before points has `quote`, `start`, `end` instead; the
+  mod turns it into one the first time it reads it.
 - `point`: `{x, y}`, fractions of an image's size, for a comment on a
   point in an image.
 - `created`: milliseconds since the epoch.
@@ -67,15 +76,15 @@ A comment:
   the turn's end, a comment it answered is `answered` whatever ended the
   turn (its reply stays the last message, with `edits` added); one it did
   not answer gets the turn's final message (done) or is `interrupted` or
-  `error`. Each edit goes to the comment whose passage it changed (one
-  holds the other, or they overlap), else to the batch's first comment.
+  `error`. Each edit goes to the comment whose point it changed (it
+  overlaps the text just after or before the point), else to the batch's first comment.
   An agent's question during the turn is answered in the first comment's
   thread. Resolving one comment of a batch leaves the turn running for the
   others; queueing it again (Resend, a reply) drops its `batch`.
 - `seen`: true once the person opened a thread the agent started; until
   then the mod marks it unread. The mod writes it.
 - `follow`: the new text of each edit the turn made to the document, so
-  the mod can move the thread to the rewritten passage.
+  the mod can light what changed when you point at "Changed N passages".
 
 Who writes what:
 
@@ -102,10 +111,11 @@ Who writes what:
 ## The ask
 
 The comment as data, never worded for one agent (`protocol.js` `askOf`):
-`{kind: comment | reply, doc, id, line, text, quote?, image?, images?}`. `doc` is
-the file name, `line` the passage's first line, `quote` the passage (not on
-a reply), `image` `{path, w, h, point?}` (the image in the document the
-comment is on), `images` `[{path, w, h, name?}]` (pictures the person attached). Text and quote are whole, newlines
+`{kind: comment | reply, doc, id, line, text, before?, after?, image?, images?}`. `doc` is
+the file name, `line` the line of the point, `before` and `after` the words
+each side of the point, inside its block (not on a reply; the agent reads
+them as `before‸after`), `image` `{path, w, h, point?}` (the image in the document the
+comment is on), `images` `[{path, w, h, name?}]` (pictures the person attached). Text and context are whole, newlines
 and all; only the backend's wording shortens anything.
 
 ## The channel

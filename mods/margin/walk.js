@@ -66,7 +66,7 @@ export class Walk {
     if (!list.some((c) => c.id === this.open) && this.order === "doc" && this.blocks.length) {
       // Nothing open: doc order starts from the keyboard's block.
       const here = this.blocks[this.cursor].start;
-      next = dir > 0 ? (list.find((c) => c.start >= here) ?? list[0]) : ([...list].reverse().find((c) => c.start < here) ?? list.at(-1));
+      next = dir > 0 ? (list.find((c) => c.at >= here) ?? list[0]) : ([...list].reverse().find((c) => c.at < here) ?? list.at(-1));
     } else next = stepFrom(list, this.open, dir);
     this.goThread(next);
   }
@@ -75,7 +75,7 @@ export class Walk {
   goThread(c) {
     if (!c) return;
     this.open = c.id; this.hover = c.id; this.walked = c.id;
-    const i = this.blockAt(c.start);
+    const i = this.blockAt(c.at);
     this.reveal(i);
     this.go(i);
   }
@@ -124,10 +124,10 @@ export class Walk {
       .child(hint("⇧q", "order")).child(hint("⇧c", "list")).child(hint("esc", "done"));
   }
 
-  // The blocks the thread under review spans, to keep them bright.
+  // The block the thread under review is in, to keep it bright.
   reviewSpan() {
     const c = this.review && this.data.comments.find((x) => x.id === this.open);
-    return c ? [this.blockAt(c.start), this.blockAt(c.end)] : null;
+    return c ? [this.blockAt(c.at), this.blockAt(c.at)] : null;
   }
 
   // ---------------------------------------------------------- the threads view
@@ -181,7 +181,7 @@ export class Walk {
     if (!exs.length) return null;
     const ex = exs[0], b = this.blocks[ex.block];
     const from = Math.min(...exs.map((x) => x.from)), to = Math.max(...exs.map((x) => x.to));
-    const text = imageOf(b.text) || b.table ? cs.map((c) => oneLine(c.quote ?? "", 200)).join(" · ") : this.src.slice(from, to);
+    const text = imageOf(b.text) || b.table ? cs.map((c) => oneLine(c.after ?? "", 200)).join(" · ") : this.src.slice(from, to);
     // Keyed by its text too: a text view kept its old words when the same
     // key got new ones (the passage moved, or the thread's id was reused).
     let h = 0; for (let k = 0; k < text.length; k++) h = (Math.imul(h, 31) + text.charCodeAt(k)) | 0;
@@ -205,7 +205,7 @@ export class Walk {
     // on you, in the same group), share one excerpt: the paragraph once, each thread under it.
     const runs = [];
     for (const c of list) {
-      const g = groupOf(c, asking), blk = this.blockAt(c.start), last = runs.at(-1);
+      const g = groupOf(c, asking), blk = this.blockAt(c.at), last = runs.at(-1);
       if (last && last.blk === blk && (last.g === g || this.order !== "you")) last.cs.push(c); else runs.push({ g, blk, cs: [c] });
     }
     const bg = rgb(bgOf(t)), fg = rgb(t.muted), rule = bg && fg ? mix(bg, fg, 0.18) : t.border;

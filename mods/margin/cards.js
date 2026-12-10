@@ -3,7 +3,7 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { oneLine, asTyped, quoteParts } from "./doc.js";
-import { tintsOf, ownWords, threadFooter, newestAnswered, isFolded } from "./view.js";
+import { tintsOf, ownWords, threadFooter, newestAnswered, isFolded, hintOverlay } from "./view.js";
 import { fromAgent, authorOf, canReply, unread } from "./protocol.js";
 import { herdrZoom, link as linkOf, LONG_ANSWER, LONG_HEIGHT } from "./ui.js";
 
@@ -41,6 +41,19 @@ export class Cards {
   folded(c) {
     const newest = this.once("newest", () => newestAnswered(this.data.comments));
     return isFolded(c, { open: this.open, replyTo: this.replyTo, composing: Boolean(this.sel && this.composing) }, newest);
+  }
+
+  // The text views of thread C's messages you can point or select in, as
+  // card() draws them: [{key, md}]. Jump labels land on their words.
+  messageViews(c) {
+    if (this.folded(c)) return [];
+    const out = [];
+    c.thread.forEach((m, i) => {
+      if (m.picked || i === this.editingAt(c.id) || (i < c.thread.length - 2 && !this.expanded.has(c.id))) return;
+      if (fromAgent(m)) out.push({ key: `msg-${c.id}-${i}`, md: m.text ?? "" });
+      else quoteParts(m.text).forEach((p, k) => { if (!p.quote) out.push({ key: `msg-${c.id}-${i}-${k}`, md: asTyped(p.text) }); });
+    });
+    return out;
   }
 
   // The number on a thread's pin, matching the image's pins.
@@ -94,15 +107,27 @@ export class Cards {
       if (open) this.more.add(k); else this.more.delete(k);
       if (this.ch[c.id] !== undefined) this.ch[c.id] += open ? grow : -grow;
       // Show less from far down the answer: back to its passage, not an empty gutter.
-      if (!open && (this.cardTop[c.id] ?? 0) < Math.abs(this.scroll.offset().y)) this.scroll.scroll_to_item(this.blockAt(c.start));
+      if (!open && (this.cardTop[c.id] ?? 0) < Math.abs(this.scroll.offset().y)) this.scroll.scroll_to_item(this.blockAt(c.at));
       this.stay = { id: c.id, until: Date.now() + 500 }; }, t.muted);
     // Your answer to the agent's question: one quiet line in the thread.
     const pick = (m, i) => h_flex().gap(6).pt(i ? 8 : 0).text_size(13)
       .child(label(t, "You picked"))
       .child(div().flex_1().min_w(0).whitespace_normal().text_color(ink).child(m.text));
-    // Any message can be selected in: Reply (or r) then quotes the selection.
-    const selectable = (key, md) => TextView.markdown(key, md).selectable(true).raw_html(false)
-      .on_selection_change((s, cx) => this.quoteSelect(c, key, md, s, cx));
+    // Any message can be pointed or selected in: Reply (or r) then quotes
+    // it. The quote is lit; jump labels are painted over first letters.
+    const selectable = (key, md) => {
+      const q = this.quoteSel?.key === key && this.quoteSel.range, h = this.hints?.phase === "label" ? this.hints.list.filter((w) => w.key === key) : [];
+      const o = h.length ? hintOverlay(md, 0, md.length, h, this.hints.typed) : null;
+      if (o) {
+        let tv = TextView.markdown(`hint-${key}`, o.text).raw_html(false);
+        if (q) tv = tv.highlight_range(o.at(q[0]), o.at(q[1]), tintsOf(t).pending);
+        for (const [a, b] of o.marks) tv = tv.highlight_range(a, b, tintsOf(t).hint);
+        return tv;
+      }
+      const tv = TextView.markdown(key, md).selectable(true).raw_html(false)
+        .on_selection_change((s, cx) => this.quoteSelect(c, key, md, s, cx));
+      return q ? tv.highlight_range(q[0], q[1], tintsOf(t).pending) : tv;
+    };
     // Your words are drawn as typed (an address is a link); a quote you
     // replied to sits above them, small, grey and slanted, without its "> ".
     const typed = (m, i) => v_flex().gap(4).children(quoteParts(m.text).map((p, k) => p.quote
@@ -128,7 +153,7 @@ export class Cards {
       .on_hover(hovered)
       // No stop on mouse down here: it would keep a drag from selecting words in a message.
       .when(Boolean(badge), (el) => el.child(h_flex().pb(6).gap(6).items_center().text_size(12).text_color(t.dim).child(badge).child("Point on the image")))
-      .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(13).italic().text_color(t.dim).child(`“${oneLine(c.quote, 90)}”`)))
+      .when(Boolean(c.detached), (el) => el.child(div().pb(6).text_size(13).italic().text_color(t.dim).child(`“…${oneLine(c.before ?? "", 40)}‸${oneLine(c.after ?? "", 40)}…”`)))
       .children(c.thread.map((m, i) => (i === this.editingAt(c.id) ? null : msg(m, i))).filter(Boolean))
       .when(asks, (el) => el.child(div().pt(10).child(this.permCards(t, true))))
       .when(Boolean(footer), (el) => el.child(h_flex().pt(8).gap(6).items_center().text_size(13).text_color(footer.color)

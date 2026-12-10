@@ -44,7 +44,7 @@ import backend  # noqa: E402
 import log  # noqa: E402
 import margin  # noqa: E402
 import store  # noqa: E402
-from asks import short, tool_argv  # noqa: E402
+from asks import context, short, tool_argv  # noqa: E402
 from backend import command_title  # noqa: E402
 from pane import Pane, current_question  # noqa: E402
 from threads import SYNC, Threads  # noqa: E402
@@ -864,7 +864,8 @@ def echo(ask, passage=None):
     thread by its words, never by its id."""
     reply = ask.get("kind") == "reply"
     head = "reply" if reply else "comment"
-    img, quote = ask.get("image"), ask.get("quote")
+    img = ask.get("image")
+    quote = context(ask)
     if img:
         quote = os.path.basename(img.get("path", "")) or "the image"
         if img.get("point"):

@@ -50,10 +50,11 @@ const yours = (text, now, images) => {
 // the name it had (a pasted one has none).
 const imageOf = ({ path, w, h, name }) => ({ path, ...(w ? { w, h } : {}), ...(name ? { name } : {}) });
 
-// A new thread on SEL ({quote, start, end, point?}); ASK(c) makes its ask. Returns its id.
-// With ASK null, the thread is a draft: it waits, unsent, for sendDrafts.
+// A new thread at the point SEL ({at, before, after, point?}: doc.js
+// contextAt); ASK(c) makes its ask. Returns its id. With ASK null, the
+// thread is a draft: it waits, unsent, for sendDrafts.
 export function addComment(data, sel, text, ask, now = Date.now(), images = []) {
-  const c = { id: nextId(data), quote: sel.quote, start: sel.start, end: sel.end, created: now,
+  const c = { id: nextId(data), at: sel.at, before: sel.before ?? "", after: sel.after ?? "", created: now,
     thread: [yours(text, now, images)] };
   if (sel.point) c.point = { x: Math.round(sel.point.x * 1000) / 1000, y: Math.round(sel.point.y * 1000) / 1000 };
   if (ask) queue(c, ask(c));
@@ -186,13 +187,14 @@ export function channelOf(root, file) {
 // A comment as the driver hands it to the agent: data, never worded for one
 // agent. The backend (backend_claude.py for Claude) words it. The driver
 // maps the answer by turn id, not by text.
-// Text and quote stay whole: cutting or reflowing them is wording.
-// IMAGES are the pictures the person attached ([{path, w, h}]); IMAGE is
-// the image in the document the comment is on.
-export function askOf({ doc, id, line, text, reply, quote, image, images }) {
+// Text and context stay whole: cutting or reflowing them is wording.
+// BEFORE and AFTER are the document's words on each side of the comment's
+// point. IMAGES are the pictures the person attached ([{path, w, h}]);
+// IMAGE is the image in the document the comment is on.
+export function askOf({ doc, id, line, text, reply, before, after, image, images }) {
   const a = { kind: reply ? "reply" : "comment", doc, id, line, text };
   if (images?.length) a.images = images.map(imageOf);
-  if (!reply) a.quote = quote ?? "";
+  if (!reply) { a.before = before ?? ""; a.after = after ?? ""; }
   if (!reply && image) {
     a.image = { path: image.path };
     if (image.w) { a.image.w = image.w; a.image.h = image.h; }

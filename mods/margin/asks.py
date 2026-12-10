@@ -34,25 +34,27 @@ def system_prompt(doc, script=None):
         # Single quotes: the shell expands nothing in them ($, backticks), and
         # a backend that trusts margin.py (backend.allowed) takes them as plain.
         reply = f"{run} reply {d} <id> 'your answer'"
-        comment = f"{run} comment {d} 'exact passage' 'your note'"
+        comment = f"{run} comment {d} 'a few exact words' 'your note'"
         rest = (f"{run} list {d} shows the open threads; reply {d} <id> 'text' and resolve {d} <id> ['last word'] "
                 "answer or close one. Put your words in single quotes, so the shell leaves $ and backticks alone, "
-                "and write an apostrophe in your words as ’ (a passage you quote must match exactly: if it holds an apostrophe, put it in double quotes).")
+                "and write an apostrophe in your words as ’ (words you quote must match exactly: if they hold an apostrophe, put them in double quotes).")
     else:
         reply = 'your margin tool: {"command": "reply", "thread": "<id>", "text": "your answer"}'
-        comment = 'your margin tool: {"command": "comment", "quote": "exact passage", "text": "your note"}'
+        comment = 'your margin tool: {"command": "comment", "quote": "a few exact words", "text": "your note"}'
         rest = ('Its command "list" shows the open threads, "show" one thread; "reply" and "resolve" (a "text" is the last word, '
                 "if any) answer or close one.")
     return "\n".join([
         f"You are paired with a Markdown document the person has open in Herdr's margin view: {doc}",
-        "They read it rendered and comment on passages they select. A comment reaches you as:",
-        '[margin <doc> <id> · line <n>] on "<selected passage>": <their comment>',
+        "They read it rendered and comment at a point in it. A comment reaches you as:",
+        f'[margin <doc> <id> · line <n>] on "<words before>{POINT}<words after>": <their comment>',
+        f"{POINT} marks the exact point they commented at; the words around it are context, not a selection. "
+        "A comment about a longer passage quotes it in lines starting with \"> \".",
         "or, for a comment on an image or a point in it: [margin <doc> <id> · line <n>] on image <path> (<w>×<h>) at <x>% from the left, "
         "<y>% from the top: <their comment>. Look at the image itself.",
         "A comment or reply may end with lines like [attached image: <path> (<w>×<h>)]: pictures the person pasted with it. "
         "Look at each one.",
         "A reply in a thread reaches you as: [margin <doc> <id> · line <n>] reply: <their reply>. A comment may run over several lines. "
-        "In a comment or reply, lines starting with \"> \" quote the part of the thread they answer.",
+        "In a reply, lines starting with \"> \" quote the part of the thread they answer.",
         "Re-read the document first (they may have edited it), then do what the comment asks: answer it, or change the document. "
         "Change it with your Edit tool, never sed or another shell command: Margin follows Edit to show each thread what changed.",
         "Several comments may come in one message, after a line [margin batch · <n> comments]: the person wrote them together. "
@@ -62,7 +64,7 @@ def system_prompt(doc, script=None):
         "Your final message in the turn is shown to them in the margin next to the passage, so end with a short answer addressed to them: "
         "one to three sentences on what you changed or what you think. Light Markdown is fine. "
         "They read the document rendered, so name passages by their words, not by line numbers or thread ids.",
-        f"To start a thread of your own on a passage: {comment}.",
+        f"To start a thread of your own at a place in the document: {comment}.",
         rest + " Leave the thread you are answering open: your final message answers it and the person resolves it.",
     ] + generated(doc))
 
@@ -86,13 +88,13 @@ def generated(doc):
 TOOL = {
     "name": "margin",
     "description": "Read and write the threads in the margin of the document the person has open: list the open threads, "
-                   "show one, reply to or resolve one, or start one of your own on an exact passage.",
+                   "show one, reply to or resolve one, or start one of your own at a few exact words.",
     "input_schema": {
         "type": "object",
         "properties": {
             "command": {"type": "string", "enum": ["list", "show", "reply", "resolve", "comment"]},
             "thread": {"type": "string", "description": "the thread's id (show, reply, resolve)"},
-            "quote": {"type": "string", "description": "the exact passage to comment on (comment)"},
+            "quote": {"type": "string", "description": "a few words copied exactly from the document; the comment goes at their start (comment)"},
             "text": {"type": "string", "description": "what you say (reply, comment; optional for resolve)"},
         },
         "required": ["command"],
@@ -128,8 +130,19 @@ def render(ask):
         pt = img.get("point")
         where = f" at {round(pt['x'] * 100)}% from the left, {round(pt['y'] * 100)}% from the top" if pt else ""
         return f"{at} on image {img.get('path', '')}{size}{where}: {text}"
-    quote = short(ask.get("quote", ""), 400).replace("\\", "\\\\").replace('"', '\\"')
+    quote = short(ask["quote"] if "quote" in ask else context(ask), 400).replace("\\", "\\\\").replace('"', '\\"')
     return f'{at} on "{quote}": {text}'
+
+
+POINT = "‸"
+
+
+def context(ask):
+    """A comment ask's point in its words: the text before it, ‸, the text
+    after it (an ask from before points has its quote instead)."""
+    if "before" not in ask and "after" not in ask:
+        return ask.get("quote", "")
+    return f"{ask.get('before', '')}{POINT}{ask.get('after', '')}"
 
 
 BATCH = re.compile(r"\[margin batch · (\d+) comments?\]\n")

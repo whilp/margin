@@ -1,7 +1,7 @@
 // Margin's view, part: the keyboard: document keys, readline keys in fields, folds, jumps and selection.
 // Its methods join the Margin class (main.js, mixin in ui.js).
 import { readTextFile, writeTextFile, appHome, checking } from "herdr";
-import { sentences, words, imageOf, visibleWords, hintLabels, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, cells,
+import { sentences, words, markEnd, imageOf, visibleWords, hintLabels, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, cells,
   rows as tableRowSpans } from "./doc.js";
 import { blockTops, landOn } from "./view.js";
 import { blockAt, threadsAt, findText } from "./nav.js";
@@ -15,9 +15,10 @@ const past = (sel, dir) => (x) => (dir > 0 ? x.start >= sel.end : x.end <= sel.s
 // Several keys for one verb share an entry ("j down": ...), split here once.
 const keyTable = (t) => Object.fromEntries(Object.entries(t).flatMap(([ks, act]) => ks.split(" ").map((k) => [k, act])));
 
-// One key, one verb. Movement is j/k and the arrows; selection grows from a
-// sentence; c comments; / finds and selects; ] and [ walk the threads
-// (walk.js: q reviews them one at a time, ⇧c shows them each under its passage).
+// One key, one verb. Movement is j/k and the arrows; f w b h l put the
+// point on a word; shifted keys, v and + stretch it into a quote; c
+// comments at the point; / finds; ] and [ walk the threads (walk.js: q
+// reviews them one at a time, ⇧c shows them each under its passage).
 export const KEYS = keyTable({
   "j down ctrl-n": (v) => v.go(v.cursor + 1), "k up ctrl-p": (v) => v.go(v.cursor - 1),
   "space pagedown ctrl-d": (v) => v.page(1), "shift-space pageup ctrl-u alt-v": (v) => v.page(-1),
@@ -30,7 +31,7 @@ export const KEYS = keyTable({
   "shift-b alt-shift-left": (v) => v.grow(-1, "start"), "alt-shift-right": (v) => v.grow(1, "start"),
   "+ shift-= shift-+ = ctrl-=": (v) => v.expand(),
   "- ctrl--": (v) => v.shrink(),
-  "v": (v) => (imageOf(v.blocks[v.cursor].text) ? v.pointAt(v.cursor, 0.5, 0.5) : v.sentence(0)),
+  "v": (v) => (imageOf(v.blocks[v.cursor].text) ? v.pointAt(v.cursor, 0.5, 0.5) : v.sentenceHere()),
   "l right": (v) => v.sentence(1), "h left": (v) => v.sentence(-1),
   "shift-v": (v) => v.selectBlock(),
   "c enter": (v) => v.compose(),
@@ -68,13 +69,14 @@ export const rlAction = (k) => `margin_rl_${k.replace(/-/g, "_")}`;
 export const HELP = [
   ["Move"],
   ["j k", "next, previous block"], ["space ⇧space", "page down, up"], ["g G", "top, end"],
-  ["Select"],
-  ["f a ·", "jump to a word starting with a"], ["⇧f a ·", "stretch the selection to it"],
-  ["w b", "next, previous word"], ["v h l", "a sentence, previous, next"],
-  ["+ -", "grow to sentence, block; back"], ["⇧← ⇧→", "end in, out by a word"],
-  ["/ n N", "find, next, previous"],
+  ["Point"],
+  ["f a ·", "the point on a word starting with a (in threads too)"], ["w b", "next, previous word"],
+  ["h l", "previous, next sentence"], ["/ n N", "find, next, previous"],
+  ["Quote"],
+  ["⇧f a ·", "quote from the point to that word"], ["v ⇧v", "quote the sentence, the block"],
+  ["+ -", "quote more: sentence, block; back"], ["⇧← ⇧→", "end the quote in, out by a word"],
   ["Discuss"],
-  ["c ⏎", "comment on the selection"], ["⏎ in a comment", "keep it as a draft"], ["r on a draft", "add to it (Edit on its card changes it)"], ["⌃⏎", "send it now; elsewhere, send every draft"], ["⌘v", "comment with the image you copied"], ["r x o", "reply, resolve, fold"], ["select in a thread, r", "reply quoting it"],
+  ["c ⏎", "comment at the point (a quote opens it)"], ["⏎ in a comment", "keep it as a draft"], ["r on a draft", "add to it (Edit on its card changes it)"], ["⌃⏎", "send it now; elsewhere, send every draft"], ["⌘v", "comment with the image you copied"], ["r x o", "reply, resolve, fold"], ["f in a thread, r", "reply quoting that sentence"], ["select in a thread, r", "reply quoting it"],
   ["⇧r", "resend an interrupted message"], ["y a d", "allow, always allow, deny the first request"],
   ["1–9", "answer the first question"],
   ["Threads, one by one"],
@@ -214,7 +216,8 @@ export class Keys {
 
   setSel(start, end, keepStack) {
     if (!keepStack) this.grown = [];
-    this.sel = { start, end, quote: this.src.slice(start, end) };
+    this.sel = { start, end };
+    this.quoteSel = null;          // a point in the document drops a thread's quote
     this.composing = false;
     const i = this.blockAt(start);
     if (i >= 0) this.reveal(i);
@@ -237,17 +240,32 @@ export class Keys {
   hintsFor(mode, ch) {
     const vh = this.scroll.viewport_size().height, y = Math.abs(this.scroll.offset().y), tops = this.tops();
     const seen = [], { by } = this.foldInfo();
-    this.blocks.forEach((b, i) => { const top = tops[i], bot = top + (this.bh[i] ?? 0); if (bot > y && top < y + vh && by[i] < 0) seen.push(...visibleWords(b)); });
+    const inThread = mode === "extend" && this.quoteSel?.range;
+    if (!inThread) this.blocks.forEach((b, i) => { const top = tops[i], bot = top + (this.bh[i] ?? 0); if (bot > y && top < y + vh && by[i] < 0) seen.push(...visibleWords(b)); });
     const hits = seen.filter((w) => this.src[w.start].toLowerCase() === ch);
-    if (!hits.length) return null;
     const from = this.sel ? (mode === "extend" ? this.sel.end : this.sel.start) : this.blocks[this.cursor].start;
     const order = [...hits].sort((p, q) => Math.abs(p.start - from) - Math.abs(q.start - from));
+    // The words of the threads on screen: a point there quotes its sentence
+    // for a reply. Extending a quote in a thread labels only its message.
+    // The open thread's words come first.
+    const cards = this.data.comments.filter((c) => this.cardTop?.[c.id] !== undefined && this.cardTop[c.id] < y + vh && this.cardTop[c.id] + (this.ch[c.id] ?? 0) > y)
+      .sort((p, q) => (q.id === this.open) - (p.id === this.open));
+    for (const c of cards) for (const v of this.messageViews(c)) {
+      if (inThread && v.key !== this.quoteSel.key) continue;
+      for (const w of visibleWords({ text: v.md, start: 0 })) if (v.md[w.start].toLowerCase() === ch) order.push({ ...w, key: v.key, card: c.id });
+    }
+    if (!order.length) return null;
     const labels = hintLabels(order.length, ch);
     return { mode, phase: "label", ch, typed: "", list: order.slice(0, labels.length).map((w, i) => ({ ...w, label: labels[i] })).sort((p, q) => p.start - q.start) };
   }
 
   pickWord(mode, w) {
     this.hints = null;
+    if (w.key) {
+      const v = this.data.comments.flatMap((c) => (c.id === w.card ? this.messageViews(c) : [])).find((x) => x.key === w.key);
+      if (v) this.pickInThread(w, v.md, mode === "extend");
+      return;
+    }
     if (mode === "extend" && this.sel) this.setSel(Math.min(this.sel.start, w.start), Math.max(this.sel.end, w.end));
     else this.setSel(w.start, w.end);
   }
@@ -310,12 +328,23 @@ export class Keys {
   allSentences() { return this.blocks.flatMap((b) => (b.sentences ??= sentences(b))); }
   allWords() { return this.blocks.flatMap((b) => (b.words ??= words(b))); }
 
+  // h and l: the point on the first word of the next (DIR 1) or previous sentence.
   sentence(dir) {
     const all = this.allSentences();
     if (!all.length) return;
-    if (!this.sel) { const s = sentences(this.blocks[this.cursor])[0] ?? all.find((x) => x.start >= this.blocks[this.cursor].start) ?? all[0]; return this.setSel(s.start, s.end); }
-    const s = seek(all, dir, past(this.sel, dir));
-    if (s) this.setSel(s.start, s.end);
+    const b = this.blocks[this.cursor];
+    const s = !this.sel ? all.find((x) => x.start >= b.start) ?? all[0]
+      : dir > 0 ? all.find((x) => x.start > this.sel.start) : all.findLast((x) => x.start < this.sel.start);
+    if (s) this.setSel(s.start, markEnd(this.src, s.start));
+  }
+
+  // v: the whole sentence the point is in (the keyboard's block's first, with no point), as a quote.
+  sentenceHere() {
+    const all = this.allSentences();
+    if (!all.length) return;
+    const at = this.sel?.start ?? this.blocks[this.cursor].start;
+    const s = all.findLast((x) => x.start <= at && at < x.end) ?? all.find((x) => x.start >= at) ?? all.at(-1);
+    this.setSel(s.start, s.end);
   }
 
   // Moves the selection's END (or "start") a word in DIR, never onto or past its other end.
@@ -327,7 +356,7 @@ export class Keys {
   }
 
   // The threads beside block I, shown ones only (nav.js).
-  threadsAt(i) { return threadsAt(this.data.comments, this.blocks[i], this.showResolved); }
+  threadsAt(i) { return threadsAt(this.data.comments, this.blocks, i, this.showResolved); }
 
   // ] and [: the next thread, opened and brought on screen.
   // The thread keys act on: the open one, else the first beside the

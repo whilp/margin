@@ -1,6 +1,6 @@
 // Tests for the pure modules. tests/run.sh runs them in Node; they import
 // nothing from Herdr.
-import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, remap, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
+import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, shiftPoint, contextAt, markEnd, askContext, sentenceAround, plainMd, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
 import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, plainCell, shownText, tintRanges, snapWords, hintOverlay, ownWords,
   threadFooter, newestAnswered, timesIn, relTime, absTime, timeMarkdown, mdToSrc, srcToMd, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
@@ -18,13 +18,13 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 {
   const at = (t) => [{ who: "agent", text: "a", at: t }];
   const cs = [
-    { id: "c1", start: 50, status: "answered", seen: true, thread: [{ who: "you", text: "q", at: 1 }, ...at(30)] },
-    { id: "c2", start: 10, status: "queued", thread: [{ who: "you", text: "q", at: 40 }] },
-    { id: "c3", start: 30, status: "answered", thread: at(20) },
-    { id: "c4", start: 40, status: "interrupted", thread: [{ who: "you", text: "q", at: 10 }] },
-    { id: "c5", start: 20, status: "draft", thread: [{ who: "you", text: "d", at: 50 }] },
-    { id: "c6", start: 0, status: "resolved", thread: at(60) },
-    { id: "c7", start: 60, status: "sent", thread: [{ who: "you", text: "q", at: 5 }] },
+    { id: "c1", at: 50, status: "answered", seen: true, thread: [{ who: "you", text: "q", at: 1 }, ...at(30)] },
+    { id: "c2", at: 10, status: "queued", thread: [{ who: "you", text: "q", at: 40 }] },
+    { id: "c3", at: 30, status: "answered", thread: at(20) },
+    { id: "c4", at: 40, status: "interrupted", thread: [{ who: "you", text: "q", at: 10 }] },
+    { id: "c5", at: 20, status: "draft", thread: [{ who: "you", text: "d", at: 50 }] },
+    { id: "c6", at: 0, status: "resolved", thread: at(60) },
+    { id: "c7", at: 60, status: "sent", thread: [{ who: "you", text: "q", at: 5 }] },
   ];
   const ids = (xs) => xs.map((c) => c.id);
   eq("waiting on you: ended early, unread, answered, then with the agent", ids(walkOrder(cs, "you")), ["c4", "c3", "c1", "c2", "c7"]);
@@ -47,9 +47,9 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   const long = "One two. " + "Filler words here. ".repeat(20) + "Before it. The passage is here. After it. " + "More filler. ".repeat(10);
   const src = `# Top\n\n## Part\n\nShort one.\n\n${long}`;
   const bs = splitBlocks(src);
-  const at = (q) => { const s = src.indexOf(q); return { start: s, end: s + q.length }; };
+  const at = (q) => ({ at: src.indexOf(q) });
   const ex = excerptOf(bs, at("passage"));
-  eq("a long paragraph shows the sentences round the passage", src.slice(ex.from, ex.to), "Before it. The passage is here. After it.");
+  eq("a long paragraph shows the sentence round the point, one either side", src.slice(ex.from, ex.to), "Before it. The passage is here. After it.");
   eq("with the heading above it", ex.heading, "Part");
   const sh = excerptOf(bs, at("Short"));
   eq("a short paragraph shows whole", src.slice(sh.from, sh.to), "Short one.");
@@ -98,16 +98,18 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 // anchor says when it moved a thread, so the mod saves the new place
 {
   const src = "Intro.\n\nGoverned endpoints.";
-  const c = { quote: "Governed", start: 30, end: 38 };          // stale: rows above it were deleted
-  eq("anchor: a moved quote is found and reported", [anchor(src, c), c.start, c.end], [true, 8, 16]);
+  const c = { at: 30, before: "Intro.\n\n", after: "Governed endpoints." };          // stale: rows above it were deleted
+  eq("anchor: a moved point is found by its context and reported", [anchor(src, c), c.at], [true, 8]);
   eq("anchor: in place, nothing to save", anchor(src, c), false);
-  const gone = { quote: "Hadoop", start: 3, end: 9 };
-  eq("anchor: a lost quote detaches once", [anchor(src, gone), gone.detached, anchor(src, gone)], [true, true, false]);
+  const gone = { at: 3, before: "Hadoop is ", after: "on its way out" };
+  eq("anchor: a point whose context is gone detaches, and stays put (nothing to save)", [anchor(src, gone), gone.detached, gone.at], [false, true, 3]);
+  const old = { quote: "endpoints", start: 2, end: 11 };
+  eq("anchor: a thread from before points becomes one, at its quote", [anchor(src, old), old.at, old.after.slice(0, 9), "quote" in old, "start" in old], [true, 17, "endpoints", false, false]);
 }
 // drafts: kept unsent, then sent one or all, oldest first; a draft can be thrown away
 {
   const d = { version: 1, comments: [] };
-  const sel = (q) => ({ quote: q, start: 0, end: q.length });
+  const sel = (q) => ({ at: 0, before: "", after: q });
   const a = addComment(d, sel("one"), "first", null, 10), b = addComment(d, sel("two"), "second", null, 20), c = addComment(d, sel("three"), "third", null, 30);
   eq("draft: no ask, status draft", d.comments.map((x) => [x.status, "ask" in x]), [["draft", false], ["draft", false], ["draft", false]]);
   eq("draft: send one", sendDrafts(d, (x) => ({ id: x.id }), [b]), 1);
@@ -122,7 +124,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 // drafts: your own words change until they go, and all of them go as one
 {
   const d = { version: 1, comments: [] };
-  const id = addComment(d, { quote: "q", start: 0, end: 1 }, "first", null, 10);
+  const id = addComment(d, { at: 0, before: "", after: "q" }, "first", null, 10);
   eq("draft edit: changes the words", [editDraft(d, id, 0, "first, better"), d.comments[0].thread[0].text], [true, "first, better"]);
   eq("draft edit: no such message", editDraft(d, id, 3, "x"), false);
   eq("draft reply: stays a draft", [addToDraft(d, id, "and more", 20, [{ path: "/i.png", w: 2, h: 1 }]), d.comments[0].status, d.comments[0].thread.length], [true, "draft", 2]);
@@ -135,7 +137,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 // drafts sent together share a batch: one turn for all; one alone has none
 {
   const d = { version: 1, comments: [] };
-  const sel = (q) => ({ quote: q, start: 0, end: q.length });
+  const sel = (q) => ({ at: 0, before: "", after: q });
   const a = addComment(d, sel("one"), "first", null, 10), b = addComment(d, sel("two"), "second", null, 20), c = addComment(d, sel("three"), "third", null, 30);
   sendDrafts(d, (x) => ({ id: x.id }), [c]);
   eq("batch: a draft sent alone has none", "batch" in d.comments[2], false);
@@ -226,34 +228,37 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("parse: keeps fields", parse('{"session":"s","comments":[]}').session, "s");
   eq("parse: a comment without a thread gets an empty one", parse('{"comments":[{"id":"c1"}]}').comments[0].thread, []);
 }
-// anchors
+// anchors: a point and the text each side of it
 {
-  const c = { quote: "beta", start: 0, end: 4 };
+  const c = { at: 0, before: "alpha ", after: "beta" };
   anchor("alpha beta gamma beta", c);
-  eq("anchor: nearest exact quote", [c.start, c.end, c.detached], [6, 10, false]);
-  const d = { quote: "gone", start: 3, end: 7, follow: ["new text"] };
-  anchor("some new text here", d);
-  eq("anchor: follows Claude's edit", [d.quote, d.start, d.detached], ["new text", 5, false]);
-  const e = { quote: "gone", start: 50, end: 54 };
-  anchor("short", e);
-  eq("anchor: detaches, clamped", [e.detached, e.start, e.end], [true, 5, 5]);
-}
-// remap
-{
+  eq("anchor: both sides, nearest", [c.at, c.detached], [6, false]);
   const prev = "One. The old wording here. Three.", next = "One. The new wording, longer, here. Three.";
-  const c = { quote: "old wording", start: 9, end: 20 };
-  const moved = remap(prev, next, [c]);
-  eq("remap follows an in-place rewrite", [moved, next.slice(c.start, c.end)], [true, "new wording, longer,"]);
-  const d = { quote: "Three.", start: 27, end: 33 };
-  eq("remap leaves quotes that still exist to anchor()", remap(prev, next, [d]), false);
+  const d = { at: prev.indexOf("old"), ...contextAt(prev, prev.indexOf("old")) };
+  anchor(next, d, shiftPoint(prev, next, d.at));
+  eq("anchor: rewritten after the point, it stays at the change's start", [next.slice(d.at, d.at + 3), d.detached, d.after.slice(0, 3)], ["new", false, "new"]);
+  const e = { at: prev.indexOf("Three"), ...contextAt(prev, prev.indexOf("Three")) };
+  anchor(next, e, shiftPoint(prev, next, e.at));
+  eq("anchor: text after a change moves by its size", next.slice(e.at, e.at + 5), "Three");
+  const f = { at: 50, before: "nothing like ", after: "this at all" };
+  anchor("short", f);
+  eq("anchor: detaches, clamped", [f.detached, f.at], [true, 5]);
+  const g = { at: 4, before: "The cat sat on the ", after: "mat and purred all afternoon" };
+  anchor("The dog sat on the mat and slept", g);
+  eq("anchor: the text after the point, in part, first", [g.at, g.detached], [19, false]);
+  eq("shiftPoint: before, inside, after a change", [shiftPoint("abcdef", "abXYZef", 1), shiftPoint("abcdef", "abXYZef", 3), shiftPoint("abcdef", "abXYZef", 5)], [1, 2, 6]);
+  eq("markEnd: a word's end, or one on", [markEnd("say hello, world", 4), markEnd("a ** b", 2)], [9, 3]);
+  eq("askContext: inside the block, whole words", askContext({ start: 10, text: "one two three four five" }, 18, 6), { before: "two ", after: "three" });
+  eq("sentenceAround: on its line", sentenceAround("First one. Second one.\nNext line.", 14), [11, 22]);
+  eq("plainMd: what a reader sees", plainMd("**Bold** [link](http://x) `code` snake_case _em_ \\."), "Bold link code snake_case em .");
 }
 // messages
 {
-  eq("ask: comment as data", askOf({ doc: "d.md", id: "c1", line: 3, text: "why?\n- this\n- that", quote: "a\nb" }),
-    { kind: "comment", doc: "d.md", id: "c1", line: 3, text: "why?\n- this\n- that", quote: "a\nb" });
-  eq("ask: reply has no quote", askOf({ doc: "d.md", id: "c1", line: 3, text: "ok", reply: true, quote: "x" }),
+  eq("ask: comment as data", askOf({ doc: "d.md", id: "c1", line: 3, text: "why?\n- this\n- that", before: "a\n", after: "b" }),
+    { kind: "comment", doc: "d.md", id: "c1", line: 3, text: "why?\n- this\n- that", before: "a\n", after: "b" });
+  eq("ask: reply has no context", askOf({ doc: "d.md", id: "c1", line: 3, text: "ok", reply: true, before: "x", after: "y" }),
     { kind: "reply", doc: "d.md", id: "c1", line: 3, text: "ok" });
-  eq("ask: image point", askOf({ doc: "d.md", id: "c2", line: 5, text: "this?", quote: "![](p.png)", image: { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } } }).image,
+  eq("ask: image point", askOf({ doc: "d.md", id: "c2", line: 5, text: "this?", before: "", after: "![](p.png)", image: { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } } }).image,
     { path: "/p.png", w: 10, h: 20, point: { x: 0.25, y: 0.5 } });
   eq("preview: diff, whole file, command", [previewLines({ preview: { kind: "diff", pairs: [["a", "b"]] } }),
     previewLines({ preview: { kind: "diff", whole: true, pairs: [["", "x\ny"]] } }), previewLines({ preview: { kind: "command", text: "ls" } }), previewLines({})],
@@ -273,11 +278,11 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   const ask = (c) => ({ kind: "comment", id: c.id });
   {
     const d2 = { comments: [] }, im = [{ path: "/i/a.png", w: 3, h: 4, extra: 1 }];
-    addComment(d2, { quote: "q", start: 0, end: 1 }, "", (c) => ({ images: c.thread[0].images }), 9, im);
+    addComment(d2, { at: 0, before: "", after: "q" }, "", (c) => ({ images: c.thread[0].images }), 9, im);
     eq("comment: pasted images ride on the message and the ask", [d2.comments[0].thread[0].images, d2.comments[0].ask.images], [[{ path: "/i/a.png", w: 3, h: 4 }], [{ path: "/i/a.png", w: 3, h: 4 }]]);
-    eq("comment: no images, no field", "images" in (addComment(d2, { quote: "q", start: 0, end: 1 }, "x", () => ({}), 9), d2.comments[1].thread[0]), false);
+    eq("comment: no images, no field", "images" in (addComment(d2, { at: 0, before: "", after: "q" }, "x", () => ({}), 9), d2.comments[1].thread[0]), false);
   }
-  const id = addComment(d, { quote: "q", start: 0, end: 1, point: { x: 0.12345, y: 0.5 } }, "why?", ask, 7);
+  const id = addComment(d, { at: 0, before: "", after: "q", point: { x: 0.12345, y: 0.5 } }, "why?", ask, 7);
   const c = d.comments[0];
   eq("next id: only ids shaped c<n> count, as in margin.py", nextId({ comments: [{ id: "c2x" }, { id: "r9" }, { id: "c3" }] }), "c4");
   eq("add: next id, queued with its ask, point rounded", [id, c.status, c.ask, c.point, nextId(d)], ["c1", "queued", { kind: "comment", id: "c1" }, { x: 0.123, y: 0.5 }, "c2"]);
@@ -299,7 +304,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("reopen: brings back interrupted (and so Resend)", [setResolved(d, "c1", false), c.status], [null, "interrupted"]);
   {
     const dd = parse("");
-    addComment(dd, { quote: "q", start: 0, end: 1 }, "later", null, 1);
+    addComment(dd, { at: 0, before: "", after: "q" }, "later", null, 1);
     const draft = dd.comments[0];
     eq("draft: no reply and no resolve, it stays a draft", [queueReply(dd, draft.id, "more", ask), setResolved(dd, draft.id, true), draft.status, draft.thread.length], [false, null, "draft", 1]);
   }
@@ -314,14 +319,6 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   }
   eq("parse: unreadable shapes are null, like margin.py", ["[]", '{"comments": 3}', '{"comments": [1]}', "{}"].map((r) => parse(r)?.comments ?? null), [null, null, null, []]);
 }
-// following a rewrite
-{
-  const src = "sits here. A long way off. The cat sits on the mat.";
-  const c = { quote: "lies", start: 40, end: 44, follow: ["sits"] };
-  anchor(src, c);
-  eq("follow: the occurrence nearest the old place", [c.start, nearest(src, "sits", 0)], [src.lastIndexOf("sits"), 0]);
-}
-
 // the contract with the driver (tests/fixtures/contract.json; test_contract.py reads the same file)
 {
   const url = new URL("./fixtures/contract.json", import.meta.url);
@@ -335,7 +332,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("contract: the threads file parses", parse(JSON.stringify(C.threads))?.comments.length, C.threads.comments.length);
   eq("contract: authors", byId.c6.thread.map(authorOf), ["Codex", "Claude", "jdoe"]);
   eq("contract: drafts", drafts(C.threads).map((c) => c.id), ["c9"]);
-  eq("contract: a reply ask", askOf({ doc: "doc.md", id: "c11", line: 1, text: "two", quote: "the", reply: true }), byId.c11.ask);   // a reply has no quote
+  eq("contract: a reply ask", askOf({ doc: "doc.md", id: "c11", line: 1, text: "two", before: "x", after: "the", reply: true }), byId.c11.ask);   // a reply has no context
   eq("contract: seen, picked and was", [unread(byId.c12), authorOf(byId.c12.thread[1]), setResolved(structuredClone(C.threads), "c12", false)], [false, "You", null]);
   eq("contract: permission previews", C.state.permissions.map((p) => previewLines(p)), [["- teh", "+ the"], []]);
 }
@@ -461,14 +458,14 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("keepCursor: its block gone, where it would have moved, in range", [keepCursor(t(["a", "b", "c"]), t(["a", "c"]), 1), keepCursor(t(["a", "b", "c"]), t(["x", "a", "y", "c"]), 1), keepCursor(t(["a", "b"]), t(["a"]), 5)], [0, 2, 0]);
   eq("carryBy: heights follow their keys; unmeasured stay so", carryBy(["a", undefined, "c"], [10, 20, 30], 3, (i) => ["c", "b", "a"][i]), [[30, undefined, 10], ["c", undefined, "a"]]);
   const cs = [
-    { id: "c1", start: 0, end: 3, status: "answered" }, { id: "c2", start: 8, end: 10, status: "resolved" },
-    { id: "c3", start: 15, end: 16, status: "sent" }, { id: "c4", start: 7, end: 7, status: "answered", detached: true },
+    { id: "c1", at: 0, status: "answered" }, { id: "c2", at: 8, status: "resolved" },
+    { id: "c3", at: 15, status: "sent" }, { id: "c4", at: 6, status: "answered", detached: true },
   ];
-  eq("threadsAt: touching the block; resolved only when shown; detached where it started", [threadsAt(cs, bs[1]).map((c) => c.id), threadsAt(cs, bs[1], true).map((c) => c.id)], [["c4"], ["c2", "c4"]]);
+  eq("threadsAt: the point in the block (or the gap before it); resolved only when shown", [threadsAt(cs, bs, 1).map((c) => c.id), threadsAt(cs, bs, 1, true).map((c) => c.id)], [["c4"], ["c2", "c4"]]);
   eq("nextThread: from the open one, round the end", [nextThread(cs, 0, "c3", 1).id, nextThread(cs, 0, "c1", -1).id], ["c1", "c3"]);
-  eq("nextThread: none open, from the keyboard's block", [nextThread(cs, 7, null, 1).id, nextThread(cs, 7, null, -1).id, nextThread([], 0, null, 1)], ["c4", "c1", null]);
+  eq("nextThread: none open, from the keyboard's block", [nextThread(cs, 6, null, 1).id, nextThread(cs, 6, null, -1).id, nextThread([], 0, null, 1)], ["c4", "c1", null]);
   eq("findText: forward, back, round, any case, missing", [findText("Ab ab AB", "ab", 1, 1), findText("Ab ab AB", "ab", 2, -1), findText("Ab ab AB", "ab", 7, 1), findText("x", "y", 0, 1), findText("x", "", 0, 1)], [3, 0, 0, -1, -1]);
-  const pts = [{ id: "p1", quote: "![](a)", point: {} }, { id: "p2", quote: "![](b)", point: {} }, { id: "p3", quote: "![](a)", point: {}, status: "resolved" }, { id: "p4", quote: "![](a)", point: {} }, { id: "n", quote: "x" }];
+  const pts = [{ id: "p1", at: 0, point: {} }, { id: "p2", at: 9, point: {} }, { id: "p3", at: 0, point: {}, status: "resolved" }, { id: "p4", at: 0, point: {} }, { id: "n", at: 3 }];
   eq("pinNumbers: by image, in order, resolved only when shown", [[...pinNumbers(pts)], [...pinNumbers(pts, true)]], [[["p1", 1], ["p2", 1], ["p4", 2]], [["p1", 1], ["p2", 1], ["p3", 2], ["p4", 3]]]);
 }
 

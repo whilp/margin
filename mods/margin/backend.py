@@ -99,12 +99,14 @@ the document, margin.py's path, the permission mode (None: the agent's
 own default), commands the agent may run without asking (python3 margin.py
 is always among them), and extra arguments for the agent.
 
-An ask: {kind: comment | reply, doc, id, line, quote, text,
+An ask: {kind: comment | reply, doc, id, line, before, after, text,
 image?: {path, w, h, point?: {x, y}}, images?: [{path, w, h, name?}]}. doc is the
-file name, id the thread, line the passage's first line, quote the passage,
-text what the person wrote, image the document's image the comment is on,
-images the pictures the person pasted or dropped with it (absolute paths).
-Text and quote are whole; shortening them is wording.
+file name, id the thread, line the line of its point; a comment is at a
+point, and before and after are the document's words each side of it (a
+reply has neither); text what the person wrote, image the document's image
+the comment is on, images the pictures the person pasted or dropped with it
+(absolute paths). asks.context(ask) gives the point as words: before‸after.
+Text and context are whole; shortening them is wording.
 
 Events are dicts with a "kind":
   ready {session, model, mode?, commands?}
@@ -149,8 +151,8 @@ Events are dicts with a "kind":
                                       threads as this agent, shows it like a tool, and
                                       answers with margin_done(id, ...)
   thread {ref, quote, messages, status?}
-                                      a thread started elsewhere, on the first exact match
-                                      of QUOTE; REF (required) is the other side's id for
+                                      a thread started elsewhere, at the point where QUOTE
+                                      (a few exact words) first appears; REF (required) is the other side's id for
                                       it; status answered (default) or resolved. A thread
                                       the agent started with the margin tool already has
                                       a Margin id: name it by id (with its ref) instead

@@ -380,7 +380,7 @@ export function threadFooter(c, { driver: d, agent: n, pane, asking, data }) {
   const changed = c.changed ? ` · changed ${c.changed === 1 ? "1 passage" : `${c.changed} passages`}` : "";
   if (c.status === "interrupted") return { text: `Interrupted before answering${changed}`, tone: "dim", action: ["Resend", "resend"] };
   if (c.status === "error") return { text: (c.error || `${n} couldn’t answer`) + changed, tone: "blocked", action: ["Resend", "resend"] };
-  if (c.detached) return { text: "The passage was rewritten", tone: "dim" };
+  if (c.detached) return { text: "The text around this point was rewritten", tone: "dim" };
   // A thread someone started elsewhere that no agent has answered.
   if (unanswered(c)) return { text: "Not answered yet", tone: "dim", action: ["Reply", "reply"] };
   return null;

@@ -2,9 +2,10 @@
 
 A Herdr app mod for working on a Markdown document with Claude Code. The
 document is rendered, close to just its text, in Pierre dark (colorblind,
-protanopia/deuteranopia). Select any passage, or click a point in an image,
-and comment; Claude answers in the right gutter and edits the file when
-asked, and the thread follows the rewritten text. Claude can start threads of
+protanopia/deuteranopia). Put the point on any word (double-click it, or
+`f` and a label), or click a point in an image, and comment; Claude answers
+in the right gutter and edits the file when asked, and the thread keeps its
+place as the text is rewritten. Claude can start threads of
 its own.
 
 This design drives Claude **headlessly**: a small Python driver runs in the
@@ -55,15 +56,15 @@ tucks it away; `t` shows it.
 | `j` `k` `↑` `↓` (`ctrl-n` `ctrl-p`) | move between blocks (a faint rule marks where you are) |
 | `space` `⇧space` (`ctrl-d` `ctrl-u`, `ctrl-v` `alt-v`) | page down, up |
 | `g` `G` (`alt-<` `alt->`) | top, end |
-| `f`, a letter, a label | jump: words on screen starting with that letter get one-key labels; the label selects the word |
-| `⇧f`, a letter, a label | stretch the selection to that word |
-| `w` `b` (`alt-f` `alt-b`) | select the next, previous word |
-| `+` `-` | grow the selection to the sentence, then the block; walk it back |
-| `v`, then `h` `l` / `←` `→` | select a sentence, move to the previous or next one; on an image, put a point in its middle |
-| `⇧←` `⇧→` (`alt-⇧←` `alt-⇧→`) | shrink or grow the selection's end (start) by a word |
-| `⇧v` | select the whole block |
-| `/` text `⏎`, `n` `N` | find and select a passage, next, previous |
-| `c` or `⏎` | comment on the selection (or the block); `⏎` keeps it as a draft, `⌃⏎` (`⌘⏎`) sends it now, `⇧⏎` newline |
+| `f`, a letter, a label | jump: words on screen starting with that letter, in the document and in the threads, get one-key labels; the label puts the point on the word |
+| `w` `b` (`alt-f` `alt-b`) | the point on the next, previous word |
+| `h` `l` / `←` `→` | the point on the previous, next sentence |
+| `⇧f`, a letter, a label | quote from the point to that word |
+| `v` `⇧v` | quote the sentence the point is in, the whole block; on an image, `v` puts a point in its middle |
+| `+` `-` | quote more: the sentence, then the block; walk it back |
+| `⇧←` `⇧→` (`alt-⇧←` `alt-⇧→`) | end the quote (its start) in or out by a word |
+| `/` text `⏎`, `n` `N` | find, next, previous |
+| `c` or `⏎` | comment at the point (or the block's first word); a quote opens the comment as `> ` lines. `⏎` keeps it as a draft, `⌃⏎` (`⌘⏎`) sends it now, `⇧⏎` newline |
 | `⌃⏎` (`⌘⏎`) | send every draft as one turn: the agent reads them together and answers each in its own thread; **Stop all N** stops the batch (also **Send N drafts** in the title bar, **Send** on a draft) |
 | `r` on a draft | add to it; **Edit** on its card changes your last message. `⏎` keeps it a draft, `⌃⏎` sends it now; the agent gets all its messages as one comment |
 | `]` `[` | next, previous thread: opens it beside its passage |
@@ -71,7 +72,7 @@ tucks it away; `t` shows it.
 | `q` | review: one thread at a time, the rest of the page faded; `x` resolves and goes on, `esc` ends |
 | `⇧c` | the threads view: every open thread under the lines of the document it is about; `j` `k` pick, `x` resolve, `⏎` show it in the page |
 | `r` `x` `o` | reply, resolve (stops Claude if it is answering it), fold the thread here |
-| select in a thread, `r` | reply quoting the words you selected (or click "Reply to selection"; "Quote selection" when the reply box is open) |
+| a point in a thread, `r` | reply quoting its sentence: double-click a word, or `f` and its label (`⇧f` stretches the quote); a drag quotes just what you dragged over (or click "Reply to selection"; "Quote selection" when the reply box is open) |
 | `⇧r` | resend a message that was interrupted or failed |
 | `y` `a` `d` | allow, always allow (this session), deny the first thing Claude asks to do |
 | `1`–`9` | answer Claude's question: an option, Other… (type an answer), or Done on a multi-choice one |
@@ -246,8 +247,8 @@ here (Opus 5.5), until Claude names its own.
 
 - **`.<name>.comments.json`**, beside the document, is the queue and the
   record. The mod adds a comment with status `queued` and an `ask`: the
-  comment as data (`kind` comment or reply, `doc`, `id`, `line`, `quote`,
-  `text`, and `image` with its path, size and point). The driver takes the
+  comment as data (`kind` comment or reply, `doc`, `id`, `line`, `before`
+  and `after` (the words each side of its point), `text`, and `image` with its path, size and point). The driver takes the
   oldest, marks it `sent` with a fresh `turn` id (and sends nothing if that
   write fails), and the backend words the ask for its agent. The turn that
   names that id writes back the final message (`answered`, with `edits`

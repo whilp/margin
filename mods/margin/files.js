@@ -1,7 +1,7 @@
 // Margin's view, part: the document, its threads file and folds: loading, watching, and safe read-modify-write.
 // Its methods join the Margin class (main.js, mixin in ui.js).
 import { readTextFile, writeTextFile, watchFolder, checking, run, pickFiles, exec, props } from "herdr";
-import { splitBlocks, anchor, remap, tableOf, headingKeys } from "./doc.js";
+import { splitBlocks, anchor, shiftPoint, tableOf, headingKeys } from "./doc.js";
 import { parse } from "./protocol.js";
 import { carryBy, followFolds } from "./nav.js";
 import { MOD } from "./ui.js";
@@ -86,12 +86,12 @@ export class Files {
     this.tx ??= [];               // how far each wide table has scrolled sideways, by its place among the tables
     let tables = 0;
     for (const b of this.blocks) if ((b.table = tableOf(b.text))) b.tix = tables++;
-    if (prev !== null && remap(prev, src, this.data.comments)) this.persistAnchors = true;
+    // Each point moves through the change, then its context checks it (reanchor).
+    if (prev !== null) for (const c of this.data.comments) if (c.at !== undefined) c.at = shiftPoint(prev, src, c.at);
     if (prev !== null && this.sel) {
-      // The selection follows its text like a thread; labels and the grow stack were for the old text.
-      const s = { start: this.sel.start, end: this.sel.end, quote: this.sel.quote ?? prev.slice(this.sel.start, this.sel.end) };
-      remap(prev, src, [s]); anchor(src, s);
-      this.sel = { ...this.sel, start: s.start, end: s.end, quote: s.quote };
+      // The selection follows its text the same way; labels and the grow stack were for the old text.
+      const start = shiftPoint(prev, src, this.sel.start), end = Math.max(start, shiftPoint(prev, src, this.sel.end));
+      this.sel = { ...this.sel, start, end };
     }
     this.hints = null; this.grown = [];
     this.reanchor();
@@ -102,19 +102,19 @@ export class Files {
     }
   }
 
-  // Keeps anchors this view followed through a rewrite when the threads
+  // Keeps anchors this view followed through a change when the threads
   // file is read again before they were saved.
   adopt(data) {
     for (const c of data.comments) {
       const m = this.data.comments.find((x) => x.id === c.id);
-      if (m && m.quote !== c.quote && this.src?.slice(m.start, m.end) === m.quote) { c.quote = m.quote; c.start = m.start; c.end = m.end; }
+      if (m && m.at !== undefined && !m.detached && (m.at !== c.at || m.before !== c.before || m.after !== c.after)) { c.at = m.at; c.before = m.before; c.after = m.after; delete c.quote; delete c.start; delete c.end; }
     }
     return data;
   }
 
-  // Each thread back on its quote. One that moved (text above it changed,
+  // Each thread back on its point. One that moved (text above it changed,
   // here or outside) is saved on the next tick, so the file never keeps
-  // stale offsets for the driver, a backend or a later remap to trust.
+  // stale offsets for the driver or a backend to trust.
   reanchor() {
     if (this.src === null) return;
     let moved = false;

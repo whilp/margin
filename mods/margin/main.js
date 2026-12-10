@@ -32,12 +32,12 @@ export default class Margin extends View {
     this.src = null;
     this.blocks = [];
     this.data = { version: 1, comments: [] };
-    this.sel = null;               // { start, end, quote } awaiting a comment
+    this.sel = null;               // { start, end, point? }: the point (start) a comment goes at; wider than its word, a quote
     this.replyTo = null;           // thread id with an open reply box
     this.editMsg = null;           // {id, i}: the reply box edits that draft's message i instead
     this.hover = null;
     this.hoverChanged = null;   // the thread whose "Changed N passages" is under the mouse
-    this.quoteSel = null;       // { id, key, text }: words selected in a thread's message, for a quote-reply
+    this.quoteSel = null;       // { id, key, text, range }: a point or words in a thread's message, for a quote-reply
     this.editing = false;
     this.showResolved = false;
     this.bh = []; this.bhKey = []; this.rh = {}; this.ch = {}; this.expanded = new Set(); this.more = new Set();

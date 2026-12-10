@@ -39,21 +39,22 @@ export function carryBy(keys, vals, n, key) {
 
 const shown = (c, all) => all || c.status !== "resolved";
 
-// The threads beside block B: those whose passage touches it (a detached
-// one sits where its passage started). Resolved ones only with ALL.
-export function threadsAt(comments, b, all = false) {
-  return comments.filter((c) => shown(c, all) && c.start < b.end + 1 && (c.end > b.start || (c.detached && c.start >= b.start)));
+// The threads beside block I of BLOCKS: those whose point is in it, as
+// blockAt counts (the gap after a block goes with the next one). Resolved
+// ones only with ALL.
+export function threadsAt(comments, blocks, i, all = false) {
+  return comments.filter((c) => shown(c, all) && blockAt(blocks, c.at) === i);
 }
 
 // The thread ] (DIR 1) or [ (-1) goes to: after OPEN in document order,
 // else the first one at or after HERE (the keyboard's block start), going
 // round at the ends. Null when there are none.
 export function nextThread(comments, here, open, dir, all = false) {
-  const live = comments.filter((c) => shown(c, all)).sort((p, q) => p.start - q.start);
+  const live = comments.filter((c) => shown(c, all)).sort((p, q) => p.at - q.at);
   if (!live.length) return null;
   const cur = live.findIndex((c) => c.id === open);
   if (cur >= 0) return live[(cur + dir + live.length) % live.length];
-  return dir > 0 ? (live.find((c) => c.start >= here) ?? live[0]) : ([...live].reverse().find((c) => c.start < here) ?? live.at(-1));
+  return dir > 0 ? (live.find((c) => c.at >= here) ?? live[0]) : ([...live].reverse().find((c) => c.at < here) ?? live.at(-1));
 }
 
 // The orders ] and [, review (q) and the list (⇧c) go through threads in,
@@ -82,7 +83,7 @@ export function groupOf(c, asking) {
 // when asked for (DRAFTS, RESOLVED); doc order breaks every tie.
 export function walkOrder(comments, order, { asking = null, drafts = false, resolved = false } = {}) {
   const keep = comments.filter((c) => (drafts || c.status !== "draft") && (resolved || c.status !== "resolved"));
-  const doc = (p, q) => p.start - q.start;
+  const doc = (p, q) => p.at - q.at;
   const by = {
     // The thread the agent asks in leads: its turn waits on you.
     you: (p, q) => groupOf(p, asking) - groupOf(q, asking) || (q.id === asking) - (p.id === asking) || doc(p, q),
@@ -113,18 +114,18 @@ export function ago(at, now) {
 
 // A few lines of the document around thread C, for the threads view:
 // {block, from, to} source offsets (a short paragraph whole; a long one
-// the sentences holding the passage, with one either side), and heading,
+// the sentence holding its point, with one either side), and heading,
 // the text of the heading above it ("" at the top).
 export function excerptOf(blocks, c, max = 320) {
-  const i = blockAt(blocks, c.start);
+  const i = blockAt(blocks, c.at);
   if (i < 0) return null;
   const b = blocks[i], h = headingsAbove(blocks, i)[0];
   const heading = h === undefined ? "" : blocks[h].text.replace(/^#+\s*/, "").trim();
   let from = b.start, to = b.end;
   if (b.text.length > max && !b.table) {
     const ss = sentences(b);
-    const a = ss.findIndex((x) => x.end > c.start), z = ss.findIndex((x) => x.end >= c.end);
-    if (a >= 0) { from = ss[Math.max(0, a - 1)].start; to = ss[Math.min(ss.length - 1, (z < 0 ? ss.length - 1 : z) + 1)].end; }
+    const a = ss.findIndex((x) => x.end > c.at);
+    if (a >= 0) { from = ss[Math.max(0, a - 1)].start; to = ss[Math.min(ss.length - 1, a + 1)].end; }
   }
   return { block: i, from, to, heading: headingLevel(b.text) ? "" : heading };
 }
@@ -139,14 +140,14 @@ export function findText(src, q, from, dir) {
 }
 
 // The number on each point thread's pin (id -> 1, 2, ...): its place among
-// the shown point threads on the same image (the same quote), as the
+// the shown point threads on the same image (the same point), as the
 // image draws them.
 export function pinNumbers(comments, all = false) {
   const count = new Map(), out = new Map();
   for (const c of comments) {
     if (!c.point || !shown(c, all)) continue;
-    const n = (count.get(c.quote) ?? 0) + 1;
-    count.set(c.quote, n);
+    const n = (count.get(c.at) ?? 0) + 1;
+    count.set(c.at, n);
     out.set(c.id, n);
   }
   return out;

@@ -2,7 +2,7 @@
 // Its methods join the Margin class (main.js, mixin in ui.js).
 import { div, Background } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { imageOf, nearest, headingLevel, cellPrefix } from "./doc.js";
+import { imageOf, nearest, markEnd, headingLevel, cellPrefix } from "./doc.js";
 import { MEASURE, TOP, LEADING, BLOCK_PAD, blockPadTop, columns, bgOf, tintsOf, focusIndex, stackCards, blockTops, rowTop, TABLE_TEXT, TABLE_ROW,
   TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, tintRanges, hintOverlay, timesIn, shownText, mdToSrc, srcToMd } from "./view.js";
 import { SANS, fillPath, herdrZoom } from "./ui.js";
@@ -121,12 +121,12 @@ export class DocView {
     // Folded sections take no room; their threads wait on the folded heading.
     const { keys, by } = this.foldInfo();
     // Each thread's block, looked up once (the gutter, folds and tints all need it).
-    const at = new Map(live.map((c) => [c.id, this.blockAt(c.start)]));
+    const at = new Map(live.map((c) => [c.id, this.blockAt(c.at)]));
     const shown = live.filter((c) => by[at.get(c.id)] < 0);
     // The tints each block draws: only the threads that touch it, and the
     // changed passages only of the thread whose "Changed" is pointed at.
     const tintsAt = this.blocks.map(() => []);
-    for (const c of tinted) for (let k = Math.max(0, at.get(c.id)), e = this.blockAt(c.end); k <= e; k++) tintsAt[k].push(c);
+    for (const c of tinted) if (at.get(c.id) >= 0) tintsAt[at.get(c.id)].push(c);
     const hotChanged = live.filter((c) => c.id === this.hoverChanged && c.follow);
     const win = (this.win = this.window());
     const hs = this.blocks.map((_b, i) => this.hgt(i, by)), tops = blockTops(hs);
@@ -139,7 +139,7 @@ export class DocView {
     const near = (i) => !win || pin.has(i) || !this.measured(i) || inside(i, win.lo, win.hi) || inside(i, cy - win.vh, cb + win.vh);
     // The gutter: each card beside its passage, pushed down past the one above.
     const y = tops.length ? tops.at(-1) + hs.at(-1) : TOP;
-    const items = shown.map((c) => ({ key: c.id, at: c.start, block: at.get(c.id), el: () => this.card(c, t) }));
+    const items = shown.map((c) => ({ key: c.id, at: c.at, block: at.get(c.id), el: () => this.card(c, t) }));
     // A folded section's threads: a grey count in the gutter beside its heading.
     const inFold = new Map();
     for (const c of live) { const h = by[at.get(c.id)]; if (h >= 0) inFold.set(h, (inFold.get(h) ?? 0) + 1); }
@@ -170,7 +170,7 @@ export class DocView {
       const img = imageOf(b.text);
       if (img) return this.imageRow(b, i, img, t);
       // A table shows as columns, unless jump labels land on its words (they need Herdr's own table).
-      const labelled = this.hints?.phase === "label" && this.hints.list.some((w) => w.start >= b.start && w.start <= b.end);
+      const labelled = this.hints?.phase === "label" && this.hints.list.some((w) => !w.key && w.start >= b.start && w.start <= b.end);
       if (b.table && !labelled) return this.tableRow(b, i, b.table, t, tintsAt[i], hotChanged, !pos.some((p, k) => p < tops[i] + hs[i] && p + h(items[k]) > tops[i]));
       const hinted = this.hints?.phase === "label" && this.hintedBlock(b, t);
       if (hinted) return div().id(`bw-${i}`).w_full().py(BLOCK_PAD).line_height(LEADING)
@@ -250,11 +250,11 @@ export class DocView {
     // A range never covers source that isn't drawn (tintRanges).
     const lit = (s, e, color) => { for (const [a, b] of tintRanges(this.src, from, to, s, e)) text = text.highlight_range(a, b, color); };
     for (const c of this.hints ? [] : tinted) {
-      if (!c.detached) lit(c.start, c.end, c.id === this.hover || c.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
+      if (!c.detached) lit(c.at, markEnd(this.src, c.at), c.id === this.hover || c.id === this.replyTo ? tintsOf(t).markHot : tintsOf(t).mark);
     }
     for (const c of live ?? []) {
       if (c.id !== this.hoverChanged || !c.follow) continue;
-      for (const f of c.follow) { const at = nearest(this.src, f, c.start); if (at >= 0) lit(at, at + f.length, tintsOf(t).changed); }
+      for (const f of c.follow) { const at = nearest(this.src, f, c.at); if (at >= 0) lit(at, at + f.length, tintsOf(t).changed); }
     }
     if (this.sel) lit(this.sel.start, this.sel.end, tintsOf(t).pending);
     return text;
@@ -324,7 +324,7 @@ export class DocView {
     const h = this.hints, { md, segs } = this.shown(b, b.text, 0, b);
     // The source's [s, e) in the shown text (labels skip time tags, so a word is one stretch).
     const toMd = (s, e) => { const r = srcToMd(segs, s - b.start, e - b.start); return r.length ? [r[0][0], r.at(-1)[1]] : null; };
-    const list = h.list.filter((w) => w.start >= b.start && w.end <= b.end).map((w) => { const [s, e] = toMd(w.start, w.end); return { ...w, start: s, end: e }; });
+    const list = h.list.filter((w) => !w.key && w.start >= b.start && w.end <= b.end).map((w) => { const [s, e] = toMd(w.start, w.end); return { ...w, start: s, end: e }; });
     const o = hintOverlay(md, 0, md.length, list, h.typed);
     if (!o) return null;
     const { marks, at } = o;

@@ -234,7 +234,7 @@ def find(data, cid):
 
 
 def fmt(c, full=False):
-    quote = " ".join(c.get("quote", "").split())
+    quote = " ".join(passage(c).split())
     if not full and len(quote) > 80:
         quote = quote[:77] + "..."
     lines = [f"{c['id']} [{c.get('status', 'answered')}] on \"{quote}\""]
@@ -410,15 +410,27 @@ class Usage(Exception):
     """A command with the wrong arguments."""
 
 
+CTX = 32   # characters of context kept each side of a thread's point (doc.js CTX)
+
+
 def anchor(src, quote):
-    """Where QUOTE first appears in SRC (the document's text), as the
-    mod's offsets: (start, end) in UTF-16 code units. None when it
-    doesn't."""
+    """A thread's point at the first exact match of QUOTE in SRC (the
+    document's text): {at, before, after}, AT in the mod's offsets (UTF-16
+    code units), BEFORE and AFTER the text each side of it. None when SRC
+    doesn't hold QUOTE."""
     at = src.find(quote) if quote else -1
     if at < 0:
         return None
-    u16 = lambda s: len(s.encode("utf-16-le")) // 2
-    return u16(src[:at]), u16(src[:at]) + u16(quote)
+    u16 = len(src[:at].encode("utf-16-le")) // 2
+    return {"at": u16, "before": src[max(0, at - CTX):at], "after": src[at:at + CTX]}
+
+
+def passage(c):
+    """A few words that say where thread C is: the text after its point
+    (what it is on), else before it; a thread from before points has its quote."""
+    if "at" not in c:
+        return c.get("quote") or ""
+    return c.get("after", "").strip() or c.get("before", "").strip()
 
 
 def set_resolved(c, on):
@@ -436,14 +448,13 @@ def set_resolved(c, on):
 
 
 def new_thread(data, src, quote, **fields):
-    """A thread the agent starts on the first exact match of QUOTE in SRC
-    (the document's text), with FIELDS, added to DATA. None when SRC
+    """A thread the agent starts at the point where QUOTE first appears in
+    SRC (the document's text), with FIELDS, added to DATA. None when SRC
     doesn't hold QUOTE."""
     at = anchor(src, quote) if isinstance(src, str) else None
     if not at:
         return None
-    c = dict({"id": next_id(data), "quote": quote, "start": at[0], "end": at[1], "status": "answered",
-              "created": now(), "thread": []}, **fields)
+    c = dict({"id": next_id(data), **at, "status": "answered", "created": now(), "thread": []}, **fields)
     data["comments"].append(c)
     return c
 
@@ -573,8 +584,8 @@ def thread_verb(verb):
 
 
 for _name, _args, _summary, _more in (
-        ("comment", "DOC QUOTE TEXT", "start a thread on the first exact match of QUOTE",
-         "QUOTE is copied from the document as it is now; TEXT is your note. Prints the new thread's id."),
+        ("comment", "DOC QUOTE TEXT", "start a thread where QUOTE first appears",
+         "QUOTE is a few words copied exactly from the document as it is now; the thread goes at their start. TEXT is your note. Prints the new thread's id."),
         ("list", "DOC", "the open threads, oldest first", "Each one's id, status and passage, then its messages."),
         ("show", "DOC ID", "one thread in full", ""),
         ("reply", "DOC ID TEXT", "answer a thread", "A thread the agent is answering right now takes the reply after the turn."),

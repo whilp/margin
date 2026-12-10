@@ -57,10 +57,12 @@ function layout(v, cx) {
   return v.render(cx);
 }
 const threadsIn = (side) => JSON.parse(fs.get(side));
-const comment = (id, src, quote, status, extra = {}) => {
-  const start = src.indexOf(quote);
-  return { id, quote, start, end: start + quote.length, status, created: 1, thread: [{ who: "you", text: `on ${quote}`, at: 1 }], ...extra };
+// A thread at the point where WORD starts in SRC.
+const comment = (id, src, word, status, extra = {}) => {
+  const at = src.indexOf(word);
+  return { id, at, before: src.slice(Math.max(0, at - 32), at), after: src.slice(at, at + 32), status, created: 1, thread: [{ who: "you", text: `on ${word}`, at: 1 }], ...extra };
 };
+const selText = (v) => v.sel && v.src.slice(v.sel.start, v.sel.end);
 
 const DOC = `# Title
 
@@ -82,7 +84,7 @@ A last line here.
 {
   const threads = { version: 1, comments: [
     comment("c1", DOC, "cat sat", "answered", { thread: [{ who: "you", text: "why?", at: 1 }, { who: "agent", agent: "Claude", text: "Reads well.", at: 2 }] }),
-    comment("c2", DOC, "warm", "queued", { ask: { kind: "comment", doc: "doc.md", id: "c2", line: 3, text: "hot?", quote: "warm" } }),
+    comment("c2", DOC, "warm", "queued", { ask: { kind: "comment", doc: "doc.md", id: "c2", line: 3, text: "hot?", before: "sat on the mat. It was ", after: "warm." } }),
     comment("c3", DOC, "beta", "interrupted", { changed: 1 }),
     comment("c4", DOC, "last line", "draft"),
     comment("c5", DOC, "mat", "resolved"),
@@ -141,24 +143,25 @@ A last line here.
   layout(v, cx);
   v.cursor = 1;
   key(v, cx, "v");
-  eq("v selects the block's first sentence", v.sel?.quote, "The cat sat on the mat.");
+  eq("v selects the block's first sentence, as a quote", [selText(v), v.selQuote()], ["The cat sat on the mat.", "The cat sat on the mat."]);
   key(v, cx, "f");
   key(v, cx, "w");
   eq("f and a letter labels the words that start with it", v.hints?.phase === "label" && v.hints.list.map((w) => DOC.slice(w.start, w.end)), ["was", "warm"]);
   const tree = v.render(cx);
   eq("the labels are painted over the words", textOf(tree).includes("Fas") || textOf(tree).includes("F"), true);
   key(v, cx, v.hints.list[1].label);
-  eq("typing a label selects its word", v.sel?.quote, "warm");
+  eq("typing a label puts the point on its word, no quote", [selText(v), v.selQuote()], ["warm", ""]);
   key(v, cx, "c");
+  eq("the comment box opens empty on a point", v.draft.value(), "");
   v.draft.set_value("too hot?");
   v.submitComment(cx);
   await settle();
   const d = threadsIn(side);
-  eq("a comment is kept as a draft on the selection", d.comments.map((c) => [c.quote, c.status, c.thread[0].text]), [["warm", "draft", "too hot?"]]);
+  eq("a comment is kept as a draft at the point, with its context", d.comments.map((c) => [DOC.slice(c.at, c.at + 4), c.before.slice(-7), c.after.slice(0, 5), c.status, c.thread[0].text, "quote" in c]), [["warm", "It was ", "warm.", "draft", "too hot?", false]]);
   v.sendDrafts(cx);
   await settle();
   const c = threadsIn(side).comments[0];
-  eq("send queues it with its ask", [c.status, c.ask?.quote, c.ask?.text], ["queued", "warm", "too hot?"]);
+  eq("send queues it with its ask: the words each side of the point", [c.status, c.ask?.before, c.ask?.after, c.ask?.text], ["queued", "The cat sat on the mat. It was ", "warm.", "too hot?"]);
 }
 
 // resolving, reopening and the driver's inbox
@@ -482,7 +485,7 @@ A last line here.
   eq("and another goes back", blk(layout(v, cx)).args[1].includes("[*5m ago*]"), true);
   const l = "Changed [*".length;
   blk(layout(v, cx)).on.on_selection_change({ text: "5m", range: { start: l, end: l + 2 } }, cx);
-  eq("a selection on it quotes the whole tag", v.sel?.quote, tag);
+  eq("a selection on it quotes the whole tag", selText(v), tag);
   v.composing = false;      // the stubs draw no comment box
   const hl = blk(layout(v, cx)).calls.filter(([p]) => p === "highlight_range").map(([, a]) => [a[0], a[1]]);
   eq("the label sits on its wash, and a tint lights it, never the link target", hl, [[l, l + 6], [l, l + 6]]);
@@ -532,7 +535,7 @@ A last line here.
   eq("a click in a column shows that time in full, and only that one",
     [col.args[1].includes("ago"), md(layout(v, cx), "blk-1-0-0").args[1].includes("3h ago")], [false, true]);
   md(layout(v, cx), "blk-1-0-0").on.on_selection_change({ text: "3h", range: { start: 2, end: 4 } }, cx);
-  eq("a selection on a header's time quotes its tag", v.sel?.quote, tag);
+  eq("a selection on a header's time quotes its tag", selText(v), tag);
   v.composing = false; v.sel = null;
 }
 
@@ -658,7 +661,7 @@ A last line here.
   const { v, cx } = await mount(DOC);
   layout(v, cx);
   v.cursor = 1;
-  const sel = (k) => { key(v, cx, k); return v.sel?.quote; };
+  const sel = (k) => { key(v, cx, k); return selText(v); };
   eq("w takes the block's first word", sel("w"), "The");
   eq("w again the next", sel("w"), "cat");
   eq("b goes back", sel("b"), "The");
@@ -666,8 +669,73 @@ A last line here.
   eq("shift-h shrinks it, never past the start", [sel("shift-h"), sel("shift-h"), sel("shift-h")], ["The cat", "The", "The"]);
   eq("alt-shift-right moves the start in", [sel("shift-l"), sel("alt-shift-right")], ["The cat", "cat"]);
   eq("alt-shift-left moves it out", sel("alt-shift-left"), "The cat");
-  eq("l takes the next sentence", sel("l"), "It was warm.");
-  eq("h the one before", sel("h"), "The cat sat on the mat.");
+  eq("l puts the point on the next sentence", sel("l"), "It");
+  eq("h on the one before", sel("h"), "The");
+  eq("v takes the sentence the point is in", sel("v"), "The cat sat on the mat.");
+}
+
+// a wider selection opens the comment with its quote; a point opens it empty
+{
+  const { v, cx, side } = await mount(DOC);
+  layout(v, cx);
+  v.cursor = 1;
+  key(v, cx, "w"); key(v, cx, "shift-l");
+  key(v, cx, "c");
+  eq("a quote fills the comment box", v.draft.value(), "> The cat\n\n");
+  v.draft.set_value("> The cat\n\nwhich cat?");
+  v.submitComment(cx);
+  await settle();
+  const c = threadsIn(side).comments[0];
+  eq("the thread is at the quote's start; the quote is in its words", [DOC.slice(c.at, c.at + 3), c.thread[0].text], ["The", "> The cat\n\nwhich cat?"]);
+  key(v, cx, "escape");
+  key(v, cx, "w");
+  key(v, cx, "c");
+  eq("a point opens it empty", v.draft.value(), "");
+}
+
+// a thread keeps its point through edits: the text before it, or the text at it, rewritten
+{
+  const { v, cx, side } = await mount(DOC, { version: 1, comments: [comment("c1", DOC, "warm", "answered")] });
+  layout(v, cx);
+  const next = DOC.replace("The cat sat on the mat.", "A dog.");
+  v.setSource(next, cx);
+  const c = v.data.comments[0];
+  eq("an edit above moves it by its size", [next.slice(c.at, c.at + 4), c.detached], ["warm", false]);
+  const next2 = next.replace("It was warm.", "It was very warm indeed.");
+  v.setSource(next2, cx);
+  eq("an edit at the point keeps it at the change's start", [next2.slice(c.at, c.at + 4), c.detached], ["very", false]);
+  eq("its context follows it", [c.after.slice(0, 9), c.before.slice(-7)], ["very warm", "It was "]);
+}
+
+// a point in a thread: one word quotes its sentence, by mouse or by f and a label
+{
+  const ans = "Add shade cloth. It cools the **afternoon** sun.";
+  const c1 = comment("c1", DOC, "warm", "answered", { thread: [{ who: "you", text: "too hot?", at: 1 }, { who: "agent", agent: "Claude", text: ans, at: 2 }] });
+  const { v, cx } = await mount(DOC, { version: 1, comments: [c1] });
+  const md = (tree) => [...walk(tree)].find((x) => x.kind === "markdown" && x.args[0] === "msg-c1-1");
+  const at = ans.indexOf("cools");
+  md(layout(v, cx)).on.on_selection_change({ text: "cools", range: { start: at, end: at + 5 } }, cx);
+  eq("a word clicked in an answer quotes its sentence", v.quoteSel?.text, "It cools the afternoon sun.");
+  const hl = md(layout(v, cx)).calls.filter(([p]) => p === "highlight_range").map(([, a]) => [a[0], a[1]]);
+  eq("and lights it", hl, [[ans.indexOf("It"), ans.length]]);
+  key(v, cx, "r");
+  eq("r replies quoting it", [v.replyTo, v.reply.value()], ["c1", "> It cools the afternoon sun.\n\n"]);
+  key(v, cx, "escape");
+  v.quoteSel = null;
+  v.open = "c1";
+  layout(v, cx);
+  key(v, cx, "f"); key(v, cx, "s");
+  const hit = v.hints?.list.find((w) => w.key === "msg-c1-1");
+  eq("f labels words in the open thread too", [hit?.card, ans.slice(hit?.start, hit?.end)], ["c1", "shade"]);
+  const tree = layout(v, cx);
+  eq("the label is painted over the word in the thread", [...walk(tree)].some((x) => x.kind === "markdown" && x.args[0] === "hint-msg-c1-1"), true);
+  key(v, cx, hit.label);
+  eq("its label puts a point there: the sentence is the quote", [v.quoteSel?.id, v.quoteSel?.text], ["c1", "Add shade cloth."]);
+  key(v, cx, "shift-f"); key(v, cx, "s");
+  const sun = v.hints?.list.find((w) => ans.slice(w.start, w.end) === "sun");
+  eq("shift-f in a thread labels only that message", v.hints?.list.every((w) => w.key === "msg-c1-1"), true);
+  key(v, cx, sun.label);
+  eq("and stretches the quote to the word", v.quoteSel?.text, "Add shade cloth. It cools the afternoon sun");
 }
 
 // Take theirs when the file was deleted keeps your text and says the file is gone

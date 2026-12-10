@@ -153,8 +153,7 @@ export function quoteParts(text) {
 
 export const lineOf = (src, at) => src.slice(0, at).split("\n").length;
 export const oneLine = (s, n) => { const t = s.replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1) + "…" : t; };
-// Keeps each comment on its passage as the text moves: the exact quote
-// nearest its last place, or detached when the quote is gone.
+
 // Where TEXT occurs in SRC nearest to AT, or -1.
 export function nearest(src, text, at) {
   let best = -1;
@@ -163,44 +162,102 @@ export function nearest(src, text, at) {
   return best;
 }
 
-// Puts thread C on its quote in SRC. True when that moved it (its start,
-// end or quote changed), so the threads file needs the new place.
-export function anchor(src, c) {
-  const was = [c.start, c.end, c.quote];
-  place(src, c);
-  return c.start !== was[0] || c.end !== was[1] || c.quote !== was[2];
-}
-function place(src, c) {
-  if (src.slice(c.start, c.end) === c.quote) { c.detached = false; return; }
-  const best = nearest(src, c.quote, c.start);
-  if (best >= 0) { c.start = best; c.end = best + c.quote.length; c.detached = false; return; }
-  // The passage was rewritten: follow the text the agent put there, if
-  // known, where it lands nearest the old place (a short phrase can recur).
-  for (const f of c.follow ?? []) {
-    const i = nearest(src, f, c.start);
-    if (i >= 0) { c.start = i; c.end = i + f.length; c.quote = f; c.detached = false; return; }
-  }
-  c.detached = true; c.start = Math.min(c.start, src.length); c.end = c.start;
-}
+// A thread is anchored at a point: AT, a source offset, and the text just
+// BEFORE and AFTER it (CTX characters each), which find the point again
+// when the text moves. Nothing is selected: what the comment is about is in
+// its words, or in a "> " quote at their start.
+export const CTX = 32;
+export const contextAt = (src, at) => ({ before: src.slice(Math.max(0, at - CTX), at), after: src.slice(at, at + CTX) });
+const fits = (src, at, before, after) => src.slice(at - before.length, at) === before && src.slice(at, at + after.length) === after;
 
-// When a passage is rewritten in place (Claude acting on its comment),
-// follow it to the new text instead of detaching the thread.
-export function remap(prev, next, comments) {
-  let p = 0; const max = Math.min(prev.length, next.length);
+// Where the point AT in PREV lands in NEXT: the text before a change keeps
+// its offsets, the text after it moves by the change's size, and a point
+// inside the change goes to its start.
+export function shiftPoint(prev, next, at) {
+  if (prev === next) return at;
+  const max = Math.min(prev.length, next.length);
+  let p = 0;
   while (p < max && prev[p] === next[p]) p++;
   let q = 0;
   while (q < max - p && prev[prev.length - 1 - q] === next[next.length - 1 - q]) q++;
-  const oldEnd = prev.length - q, newEnd = next.length - q, delta = next.length - prev.length;
+  if (at <= p) return at;
+  if (at >= prev.length - q) return at + next.length - prev.length;
+  return p;
+}
+
+// The end of the word that starts at AT (what the view marks for a
+// thread), or one character on when no word starts there.
+export function markEnd(src, at) {
+  const m = /[\p{L}\p{N}][^\s[\]()]*/uy;
+  m.lastIndex = at;
+  const w = m.exec(src);
+  return w ? at + (w[0].replace(/[*_`.,;:!?"'”’)\]]+$/, "") || w[0]).length : Math.min(src.length, at + 1);
+}
+
+// Puts thread C back on its point in SRC. HINT is where it most likely is
+// (its old offset moved through the change: shiftPoint). True when that
+// moved it (its at, before or after changed), so the threads file needs
+// the new place. A thread from before points (quote, start, end) becomes one.
+export function anchor(src, c, hint = c.at) {
   let moved = false;
-  for (const c of comments) {
-    if (next.includes(c.quote)) continue;   // still there: anchor() finds it
-    if (c.end <= p) continue;
-    if (c.start >= oldEnd) { c.start += delta; c.end += delta; moved = true; continue; }
-    const start = Math.min(c.start, p), end = c.end >= oldEnd ? c.end + delta : newEnd;
-    if (end <= start || end - start > c.quote.length * 3 + 240) continue;
-    c.start = start; c.end = end; c.quote = next.slice(start, end); moved = true;
+  if (c.at === undefined) {
+    const q = c.quote ?? "", s = Math.min(c.start ?? 0, src.length), i = q ? nearest(src, q, s) : -1;
+    hint = i >= 0 ? i : s;
+    Object.assign(c, { at: hint }, contextAt(src, hint));
+    delete c.quote; delete c.start; delete c.end;
+    moved = true;
   }
-  return moved;
+  const was = [c.at, c.before, c.after];
+  const at = place(src, c.before ?? "", c.after ?? "", Math.max(0, Math.min(hint ?? 0, src.length)));
+  if (at === null) { c.detached = true; c.at = Math.max(0, Math.min(hint ?? 0, src.length)); }
+  else { c.detached = false; c.at = at; Object.assign(c, contextAt(src, at)); }
+  return moved || c.at !== was[0] || c.before !== was[1] || c.after !== was[2];
+}
+
+// The point with BEFORE and AFTER around it in SRC nearest HINT: both
+// whole, else the longest end of either (the text after the point first:
+// it is what the comment is on). Null when neither is found.
+function place(src, before, after, hint) {
+  if (!before && !after) return hint;
+  if (fits(src, hint, before, after)) return hint;
+  const both = nearest(src, before + after, hint);
+  if (both >= 0) return both + before.length;
+  // A piece too short to mean anything (a space, "a.") isn't looked for.
+  const ok = (s) => s.trim().length >= 4;
+  for (const n of [CTX, 16, 8]) {
+    const head = after.slice(0, n), a = ok(head) ? nearest(src, head, hint) : -1;
+    if (a >= 0) return a;
+    const tail = before.slice(-n), b = ok(tail) ? nearest(src, tail, hint - tail.length) : -1;
+    if (b >= 0) return b + tail.length;
+  }
+  return null;
+}
+
+// What the agent is shown around the point AT of block B: up to N
+// characters each side, inside the block, cut at a space so no word is
+// split.
+export function askContext(b, at, n = 120) {
+  const i = Math.max(0, Math.min(at - b.start, b.text.length));
+  let before = b.text.slice(Math.max(0, i - n), i), after = b.text.slice(i, i + n);
+  if (i - n > 0) before = before.replace(/^\S*\s/, "");
+  if (i + n < b.text.length) after = after.replace(/\s\S*$/, "");
+  return { before, after };
+}
+
+// The sentence (on one line) around offset AT in TEXT: [start, end).
+export function sentenceAround(text, at) {
+  const ls = text.lastIndexOf("\n", at - 1) + 1, le = (text.indexOf("\n", at) + 1 || text.length + 1) - 1;
+  const ss = sentences({ text: text.slice(ls, le), start: ls });
+  const s = ss.find((x) => at >= x.start && at < x.end) ?? ss.find((x) => x.start >= at) ?? ss.at(-1);
+  return s ? [s.start, s.end] : [ls, le];
+}
+
+// Markdown as the words a reader sees, for a quote: links keep their
+// label, emphasis and code marks and escapes go.
+export function plainMd(md) {
+  return String(md ?? "").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/<(https?:[^>]+)>/g, "$1")
+    .replace(/\\(.)/g, "$1").replace(/`+/g, "").replace(/\*\*|__|(?<![\p{L}\p{N}])[*_]|[*_](?![\p{L}\p{N}])/gu, "")
+    .replace(/^\s*(?:#{1,6}|[-*+]|\d+[.)])\s+/gm, "").trim();
 }
 
 // TEXT to put in place of SRC[start, end] as a paragraph of its own: blank

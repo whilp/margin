@@ -1,7 +1,7 @@
 // Margin's view, part: pairing with the agent: its pane, the driver's state.json, the inbox, permission requests and questions.
 // Its methods join the Margin class (main.js, mixin in ui.js).
 import { props, panes, spaces, focused, run, exec, writeTextFile, shared, setShared } from "herdr";
-import { imageOf, lineOf } from "./doc.js";
+import { imageOf, lineOf, askContext } from "./doc.js";
 import { openQuestion, pick, pickTyped, numberKey } from "./view.js";
 import { askOf, unread, markSeen } from "./protocol.js";
 import { findSelf, findAgentPane, liveFiles } from "./panes.js";
@@ -336,8 +336,9 @@ export class Agent {
   // What the driver hands the agent: the comment as data. The backend
   // words it for its agent.
   message(c, text, reply, images) {
-    const img = !reply && imageOf(c.quote), it = img && this.imageFor(img.src);
-    return askOf({ doc: this.name, id: c.id, line: lineOf(this.src ?? "", c.start), text, reply, quote: c.quote, images,
+    const b = this.blocks?.[this.blockAt(c.at)] ?? { start: 0, text: this.src ?? "" };
+    const img = !reply && imageOf(b.text), it = img && this.imageFor(img.src);
+    return askOf({ doc: this.name, id: c.id, line: lineOf(this.src ?? "", c.at), text, reply, ...(reply ? {} : askContext(b, c.at)), images,
       image: img && { path: it.abs ?? img.src, w: it.w, h: it.h, point: c.point } });
   }
 }

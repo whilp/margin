@@ -160,8 +160,8 @@ class Remote(unittest.TestCase):
             self.assertEqual((th[cid]["status"], th[cid]["thread"][-1]["text"], th[cid]["thread"][-1]["agent"]),
                              ("answered", f"Answer to {cid}.", "Remote"))
         # Its own thread, through the tool.
-        own = next(c for c in th.values() if c["quote"] == "on the mat")
-        self.assertEqual((own["status"], own["start"], own["end"], own["thread"][0]["text"]), ("answered", 12, 22, "Is the mat needed?"))
+        own = next(c for c in th.values() if c.get("after", "").startswith("on the mat"))
+        self.assertEqual((own["status"], own["at"], own["thread"][0]["text"]), ("answered", 12, "Is the mat needed?"))
         # The person's thread on its side, synced: Dana's message, the agent's answer, resolved.
         synced = next(c for c in th.values() if c.get("ref") == "T1")
         self.assertEqual(synced["status"], "resolved")
@@ -277,7 +277,7 @@ class Events(unittest.TestCase):
         on({"kind": "thread", "ref": "X", "quote": "lines", "messages": [{"who": "you", "name": "kim", "text": "Plural?", "at": 1}],
             "status": "resolved"})
         x = next(c for c in self.threads().values() if c.get("ref") == "X")
-        self.assertEqual((x["id"], x["start"], x["end"], x["status"]), ("c3", 19, 24, "resolved"))
+        self.assertEqual((x["id"], x["at"], x["after"][:5], x["status"]), ("c3", 19, "lines", "resolved"))
         on({"kind": "reopen", "ref": "X"})
         self.assertEqual(self.threads()["c3"]["status"], "answered")
         # A draft is never touched, and what can't apply is said, not written.

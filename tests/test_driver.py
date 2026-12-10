@@ -407,6 +407,11 @@ class Loading(unittest.TestCase):
         from asks import render, unrender, system_prompt
         a = {"doc": "My Notes.md", "id": "c3", "line": 2, "text": "why: x", "quote": 'a "q"'}
         self.assertEqual(unrender(render(a))["quote"], 'a "q"')
+        # A comment at a point: the words each side of it, ‸ between.
+        p = {"kind": "comment", "doc": "d.md", "id": "c4", "line": 1, "text": "hm", "before": 'He said "no', "after": '": done'}
+        self.assertEqual(render(p), '[margin d.md c4 · line 1] on "He said \\"no‸\\": done": hm')
+        self.assertEqual(unrender(render(p))["quote"], 'He said "no‸": done')
+        self.assertEqual(echo(p)[2], 'He said "no‸": done')
         img = dict(a, quote=None, image={"path": "/a b/c.png", "w": 1, "h": 2, "point": {"x": 0.5, "y": 0.5}})
         self.assertEqual((unrender(render(img))["quote"], unrender(render(img))["text"]), ("/a b/c.png", "why: x"))
         self.assertIn("python3 '/s p/margin.py' list '/d/My Notes.md'", system_prompt("/d/My Notes.md", "/s p/margin.py"))

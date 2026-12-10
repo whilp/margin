@@ -59,9 +59,9 @@ class Threads:
             self.unwritten = [fn for fn in self.unwritten if self.change(fn, warn=False) is None]
 
     def quote(self, cid):
-        """Comment CID's passage, or None."""
+        """A few words that say where comment CID is (margin.passage), or None."""
         d = self.read() if cid else None
-        return next((c.get("quote") for c in d["comments"] if c.get("id") == cid), None) if d else None
+        return next((margin.passage(c) for c in d["comments"] if c.get("id") == cid), None) if d else None
 
     def next_batch(self):
         """The comments the next turn carries: the oldest queued one, and
@@ -351,11 +351,17 @@ def end(c, status):
 
 
 def touches(c, old):
-    """An edit that replaced OLD changed comment C's passage: one holds the
-    other, or they overlap at an end, by 3 characters or more (a 1-letter
-    quote is in almost any edit)."""
-    q = (c.get("quote") or (c.get("asked") or {}).get("quote") or "").strip()
+    """An edit that replaced OLD changed the text at comment C's point: it
+    overlaps the words just after the point or just before it (one holds
+    the other, or they overlap at an end, by 3 characters or more: a short
+    piece is in almost any edit)."""
+    asked = c.get("asked") or {}
     old = (old or "").strip()
-    if not (q and old):
+    sides = [c.get("quote"), c.get("after"), asked.get("after"), c.get("before"), asked.get("before"), asked.get("quote")]
+    return bool(old) and any(overlaps((q or "").strip(), old) for q in sides)
+
+
+def overlaps(q, old):
+    if not q:
         return False
     return (len(q) >= 3 and q in old) or (len(old) >= 3 and old in q) or any(old.endswith(q[:k]) or q.endswith(old[:k]) for k in range(3, min(len(q), len(old)) + 1))

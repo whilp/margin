@@ -115,7 +115,7 @@ export class Panels {
     const c = this.askingThread();
     if (!c || this.editing || this.fieldOpen()) return;
     this.open = c.id;
-    const i = this.blockAt(c.start);
+    const i = this.blockAt(c.at);
     if (i < 0) return;
     this.reveal(i);
     this.go(i);

@@ -29,7 +29,9 @@ class Threads(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         c = json.load(open(margin.sidecar(self.doc)))["comments"][0]
         src = open(self.doc).read()
-        self.assertEqual((c["id"], c["start"]), ("c1", src.index("the passage")))
+        at = len(src[:src.index("the passage")].encode("utf-16-le")) // 2
+        self.assertEqual((c["id"], c["at"], c["after"][:11], "quote" in c), ("c1", at, "the passage", False))
+        self.assertTrue(src[:src.index("the passage")].endswith(c["before"]))
 
     def test_prune_removes_old_pictures_no_thread_names(self):
         pics = os.path.join(self.dir, ".doc.md.margin", "images")

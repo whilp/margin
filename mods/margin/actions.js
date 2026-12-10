@@ -2,7 +2,7 @@
 // Its methods join the Margin class (main.js, mixin in ui.js).
 import { EditorState } from "gpui-base";
 import { readTextFile, writeTextFile, theme } from "herdr";
-import { ownParagraph, readline, quoteOf } from "./doc.js";
+import { ownParagraph, readline, quoteOf, contextAt, markEnd, sentenceAround, plainMd } from "./doc.js";
 import { tintsOf, snapWords } from "./view.js";
 import { fromAgent, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, canReply, resend, setResolved } from "./protocol.js";
 import { KEYS, FOLD_KEYS } from "./keys.js";
@@ -10,20 +10,41 @@ import { REVIEW_KEYS, LIST_KEYS } from "./walk.js";
 
 export class Actions {
 
+  // A settled selection in block BLOCK of the document. One word is a
+  // point: the comment goes there. More is a point at its start and a
+  // quote of the rest, which opens the comment.
   select(block, s, cx) {
     if (!s?.range) return;
     // A drag that starts or ends inside a word takes the whole word. (A
     // table's cells pass ranges already offset into the block.)
     const [start, end] = snapWords(this.src, block.start + s.range.start, block.start + s.range.end, block.start, block.end);
-    const quote = this.src.slice(start, end);
-    if (!quote.trim()) return;
-    this.sel = { start, end, quote };
+    if (!this.src.slice(start, end).trim()) return;
+    this.sel = { start, end };
     this.quoteSel = null;
     this.cursor = this.blocks.indexOf(block);
+    this.startComposer();
+    cx.notify();
+  }
+
+  // The quote a selection in the document carries: its words when it is
+  // wider than the one word at its point, else none.
+  selQuote(sel = this.sel) {
+    if (!sel || sel.point || sel.end <= markEnd(this.src, sel.start)) return "";
+    return plainMd(this.src.slice(sel.start, sel.end));
+  }
+
+  // Opens the comment box on this.sel. A wider selection's quote fills the
+  // box, unless you have typed in it: then your words stay.
+  startComposer() {
     this.closeReply();
     this.composing = true;
+    const q = this.selQuote(), v = this.draft.value();
+    if (!v || v === this.autoQuote) {
+      this.autoQuote = q ? quoteOf(q) : "";
+      this.draft.set_value(this.autoQuote);
+      this.draft.set_selected_range({ start: this.autoQuote.length, end: this.autoQuote.length });
+    }
     this.draft.focus();
-    cx.notify();
   }
 
   // NOW: send it to the agent at once; else it waits as a draft, so you
@@ -31,11 +52,11 @@ export class Actions {
   submitComment(cx, now = false) {
     const { text, images } = this.boxContent("draft");
     if ((!text && !images.length) || !this.sel) return;
-    const sel = this.sel;
+    const sel = this.sel, at = { at: sel.start, ...contextAt(this.src, sel.start), point: sel.point };
     this.closeComposer();
     this.handle.focus();
     let id = null;
-    this.change((d) => { id = addComment(d, sel, text, now ? (c) => this.message(c, text, false, images) : null, Date.now(), images); }, cx, (ok) => {
+    this.change((d) => { id = addComment(d, at, text, now ? (c) => this.message(c, text, false, images) : null, Date.now(), images); }, cx, (ok) => {
       // The new thread is the one you're working with: it sits beside its
       // passage and the others fold, so it never lands below the fold.
       // A reply box opened while it saved stays, with its thread.
@@ -55,7 +76,7 @@ export class Actions {
     this.draft.focus();
   }
 
-  closeComposer() { this.sel = null; this.composing = false; this.draft.set_value(""); this.attach.draft = []; }
+  closeComposer() { this.sel = null; this.composing = false; this.autoQuote = null; this.draft.set_value(""); this.attach.draft = []; }
 
   // AT: the box edits that draft message instead of adding one.
   openReply(id, text = "", images = [], at = null) {
@@ -126,20 +147,32 @@ export class Actions {
   // A settled selection in a thread's message (KEY names the view, MD is
   // its Markdown): kept so Reply or r quotes it.
   quoteSelect(c, key, md, s, cx) {
-    let text = s?.text?.trim();
-    // A drag that starts or ends inside a word takes the whole word, as in the document.
+    let text = s?.text?.trim(), range = null;
     if (text && s.range) {
-      // The drag's text is trimmed; the word snap adds only what lies beyond its ends.
       const [a, b] = snapWords(md, s.range.start, s.range.end);
-      text = md.slice(a, s.range.start) + text + md.slice(s.range.end, b);
+      // One word is a point: the quote is the sentence around it.
+      if (markEnd(md, a) >= b) { range = sentenceAround(md, a); text = plainMd(md.slice(range[0], range[1])) || text; }
+      // A drag that starts or ends inside a word takes the whole word, as in
+      // the document. The drag's text is trimmed; the snap adds only what lies beyond its ends.
+      else { range = [a, b]; text = md.slice(a, s.range.start) + text + md.slice(s.range.end, b); }
     }
     // A cleared selection (null) is not news: any mouse down clears it,
     // even the one on "Reply to selection", before that click lands. The
     // quote goes with the selection you see: on a mouse down anywhere but
     // the quote links (render's root), a selection in the document, or its use.
     if (!text || ["resolved", "queued", "sent"].includes(c.status)) return;
-    this.quoteSel = { id: c.id, key, text };
+    this.quoteSel = { id: c.id, key, text, range };
     cx.notify();
+  }
+
+  // A jump label picked in a thread's message (W: {key, card, start, end}
+  // in its Markdown MD). A point quotes the sentence around it; EXTEND
+  // stretches a quote already in that message to the word.
+  pickInThread(w, md, extend) {
+    const q = this.quoteSel;
+    const range = extend && q?.key === w.key && q.range ? [Math.min(q.range[0], w.start), Math.max(q.range[1], w.end)] : sentenceAround(md, w.start);
+    this.quoteSel = { id: w.card, key: w.key, text: plainMd(md.slice(range[0], range[1])), range };
+    this.open = w.card;
   }
 
   // Edits your last message on a draft, in the reply box.

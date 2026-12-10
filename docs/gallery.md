@@ -16,11 +16,12 @@ Edit. A `<time>` tag shows as time from now ("6h ago", "in 2d").
 
 ![A document just opened](gallery/open.png)
 
-## Comment on a passage
+## Comment at a point
 
-Select text with the mouse, or from the keyboard: `/` finds a passage, and
-`+` grows the selection to the sentence, then the block. `c` opens a comment
-box beside it. `⏎` (Add) keeps the comment as a draft. `⌃⏎` (Send now) sends
+A comment sits at a point, not on a selection. Double-click a word, or from
+the keyboard press `f`, the word's first letter and its label (`w` `b` `h`
+`l` step by word and sentence). `c` opens a comment box beside it. A drag,
+or `v`, `+` and the shifted keys, quotes more: the quote opens the comment. `⏎` (Add) keeps the comment as a draft. `⌃⏎` (Send now) sends
 it at once.
 
 ![Writing a comment](gallery/compose.png)
@@ -33,7 +34,7 @@ The title bar says "Claude is working".
 ## Claude answers, and edits
 
 The answer shows in the thread. Here Claude rewrote the paragraph with its
-Edit tool, and the thread follows the new text. Hover "Changed 1 passage" to
+Edit tool, and the thread keeps its place at the new text. Hover "Changed 1 passage" to
 see the text Claude changed.
 
 ![The answer, with the changed text lit](gallery/answered.png)
@@ -96,8 +97,9 @@ to Claude Code's own screen.
 
 ## Reply to part of an answer
 
-Select words in a thread and press `r` (or click "Reply to selection"). The
-reply starts with those words quoted.
+Double-click a word in a thread (or `f` and its label) and press `r`: the
+reply starts with that sentence quoted. Drag over words to quote just
+those (or click "Reply to selection").
 
 ![A reply that quotes the answer](gallery/quote-reply.png)
 
@@ -142,7 +144,7 @@ fold or open it; `zR` opens everything.
 ## Jump with labels
 
 `f` and a letter puts a one-key label on each word on screen that starts
-with that letter. Type the label to select the word.
+with that letter, in the document and in the threads. Type the label to put the point on the word.
 
 ![Jump labels on words starting with s](gallery/jump.png)
 
@@ -170,7 +172,7 @@ talks JSON lines: Margin sends `start` and `send`, the program sends back
 events such as `ready`, `turn_start` and `turn_end`. The protocol is in
 `mods/margin/cli.py`; `examples/margin-echo` is a fuller example.
 
-This one has no model. It answers each comment with how hard the passage is
+This one has no model. It answers each comment with how hard the text after its point is
 to read:
 
 ```python
@@ -204,7 +206,7 @@ def main(cmd):
         elif msg.get("call") == "send":
             m = msg["msg"]
             emit(kind="turn_start", turn=m["turn"])
-            text = check((m.get("ask") or {}).get("quote") or m.get("text", ""))
+            text = check((m.get("ask") or {}).get("after") or m.get("text", ""))
             emit(kind="turn_end", turns=[m["turn"]], reason="done", text=text)
 
 main(sys.argv[1] if len(sys.argv) > 1 else "")

@@ -3,7 +3,7 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Textarea } from "gpui-base";
 import { exec, appHome } from "herdr";
-import { imageOf, ownParagraph, imagePathSpans, cutRanges } from "./doc.js";
+import { imageOf, ownParagraph, imagePathSpans, cutRanges, visibleWords, markEnd } from "./doc.js";
 import { GUTTER, MEASURE, columns, tintsOf } from "./view.js";
 import { fromAgent } from "./protocol.js";
 import { pinNumbers } from "./nav.js";
@@ -207,11 +207,11 @@ export class Images {
       .when(Boolean(open), (el) => el.child(this.preview(`tok-${open?.token.id}`, this.chipImages.get(open?.token.id), t)));
   }
 
-  // A point on an image is a selection of the whole image plus where, as
-  // fractions of its width and height from the top left.
+  // A point on an image is the image's own point in the text plus where on
+  // it, as fractions of its width and height from the top left.
   pointAt(i, x, y) {
     const b = this.blocks[i], lead = b.text.length - b.text.trimStart().length;
-    this.setSel(b.start + lead, b.start + b.text.trimEnd().length);
+    this.setSel(b.start + lead, markEnd(this.src, b.start + lead));
     this.sel.point = { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
     this.cursor = i;
   }
@@ -238,7 +238,7 @@ export class Images {
     const W = this.docW ? columns(this.docW).text : MEASURE;
     const w = it.w ? Math.min(W, it.w) : W, h = it.w ? Math.round(w * it.h / it.w) : 120;
     const nums = this.pins();
-    const live = this.data.comments.filter((c) => nums.has(c.id) && c.start >= b.start && c.start <= b.end);
+    const live = this.data.comments.filter((c) => nums.has(c.id) && c.at >= b.start && c.at <= b.end);
     const pin = (key, p, n, hot, color) => div().absolute().left(p.x * w - 11).top(p.y * h - 11).size(22).rounded(11)
       .flex().items_center().justify_center().text_size(12).text_color("#0a0a0a").bg(color).border_2().border_color(hot ? "#fafafa" : "#0a0a0a")
       .id(`pin-${key}`).cursor_pointer().on_mouse_down("left", (_e, cx) => { cx.stop_propagation(); if (key !== "new") { this.open = key; this.hover = key; cx.notify(); } })
@@ -263,9 +263,8 @@ export class Images {
   compose() {
     if (!this.blocks.length) return;           // an empty document has nothing to comment on
     if (!this.sel && imageOf(this.blocks[this.cursor].text)) { this.pointAt(this.cursor, 0.5, 0.5); this.sel.point = null; }
-    if (!this.sel) this.selectBlock();
-    this.closeReply();
-    this.composing = true;
-    this.draft.focus();
+    // With no point, the comment goes at the keyboard's block's first word.
+    if (!this.sel) { const b = this.blocks[this.cursor], w = visibleWords(b)[0]; this.setSel(w?.start ?? b.start, w?.end ?? markEnd(this.src, b.start)); }
+    this.startComposer();
   }
 }
