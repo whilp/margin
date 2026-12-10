@@ -541,7 +541,8 @@ class Loading(unittest.TestCase):
         c = backend.load("claude", cwd="/w", doc="/w/d.md", script="/m/margin.py")
         argv = c.argv("s")
         self.assertIn("Bash(python3 /m/margin.py:*)", argv)
-        self.assertEqual(c.label("claude-opus-5-5"), "opus 5.5")
+        self.assertEqual(c.label("claude-opus-5-5"), "Opus 5.5")
+        self.assertEqual(c.resolve("claude-sonnet-5-5"), "claude-sonnet-5-5")
 
 
 class FakeBackend(backend.Backend):

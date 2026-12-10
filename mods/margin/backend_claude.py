@@ -156,6 +156,32 @@ class Claude(Process):
         self.reset()
         self.typed_effort, self.chosen_effort = None, self.setting(*EFFORT)
         self.spawn(self.argv(session))
+        # Claude names its model only in the init of the first turn; until then, the one asked for.
+        want = self.resolve(self.setting(*MODEL) or self.default_model(session))
+        self.expect = [{"kind": "ready", "model": want}] if want else []
+
+    def read(self):
+        out, self.expect = getattr(self, "expect", []) + super().read(), []
+        return out
+
+    @staticmethod
+    def resolve(model):
+        """An alias (opus, sonnet[1m]) as the model id it last meant in a
+        transcript here (claude-opus-5-5); a model id as it is."""
+        alias = re.sub(r"\[.*\]$", "", model or "")
+        if not re.fullmatch(r"opus|sonnet|haiku", alias):
+            return model
+        files = sorted(glob.glob(os.path.join(config_dir(), "projects", "*", "*.jsonl")), key=lambda f: -os.path.getmtime(f))
+        for path in files[:20]:
+            try:
+                with open(path, "rb") as f:
+                    f.seek(max(0, os.path.getsize(path) - 262144))
+                    hits = re.findall(rf'"model":\s*"(claude-{alias}-[\w.-]+)"'.encode(), f.read())
+            except OSError:
+                continue
+            if hits:
+                return hits[-1].decode()
+        return model
 
     def tui(self, session):
         """The interactive program for the same conversation (the escape hatch)."""
@@ -168,8 +194,9 @@ class Claude(Process):
         return "manual" if mode == "default" else mode     # Claude reports manual as "default"
 
     def label(self, model):
-        """claude-opus-5-5 -> opus 5.5"""
-        return re.sub(r"-(\d+)-(\d+)$", r" \1.\2", (model or "").replace("claude-", ""))
+        """claude-opus-5-5 -> Opus 5.5"""
+        name = re.sub(r"-(\d+)-(\d+)$", r" \1.\2", (model or "").replace("claude-", ""))
+        return name[:1].upper() + name[1:]
 
     # ---------------------------------------------------------- talking
 

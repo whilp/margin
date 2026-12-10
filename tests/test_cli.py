@@ -156,6 +156,22 @@ esac
         be = backend.load("odd", cwd=self.data, doc=os.path.join(self.data, "d.md"))
         self.assertEqual(be.recall("s1", "t1"), {"done": True})
 
+    def test_answer_sends_the_request_as_the_program_sent_it(self):
+        log = os.path.join(self.data, "said")
+        self.program("ans", f"""case "$1" in
+describe) echo '{{"name": "Ans"}}';;
+run) cat >> {log};;
+esac
+""")
+        be = backend.load("ans", cwd=self.data, doc=os.path.join(self.data, "a.md"))
+        be.start("")
+        # As the pane holds it: its choices so far ride along, a set among them.
+        self.assertTrue(be.answer({"id": "p1", "tool": "Sync", "title": "Sync", "chosen": [], "picked": {"x"}}, "allow"))
+        be.stop()
+        with open(log) as f:
+            said = [json.loads(line) for line in f]
+        self.assertEqual(said[-1], {"call": "answer", "request": {"id": "p1", "tool": "Sync", "title": "Sync"}, "decision": "allow"})
+
     def test_moved_tells_the_running_program(self):
         log = os.path.join(self.data, "said")
         self.program("mov", f"""case "$1" in

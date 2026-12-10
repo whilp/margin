@@ -30,7 +30,8 @@ this protocol, version PROTOCOL; each answer is JSON on stdout:
         send       {msg, text}: MSG as backend.py's send has it ({turn,
                    text|ask|asks}), TEXT the same worded for a chat agent
         interrupt  {}
-        answer     {request, decision, message?, answers?}
+        answer     {request, decision, message?, answers?}: REQUEST the
+                   permission event as the program sent it
         margin_done {id, ok, output}: the result of its margin event
         set_mode   {mode}
         moved      {old, new}: Margin renamed the document (the path it
@@ -191,6 +192,8 @@ class CLI(Process):
         return self.write({"call": "interrupt"})
 
     def answer(self, req, decision, message=None, answers=None):
+        # The pane keeps its own working state on the request (chosen, picked: a set).
+        req = {k: v for k, v in req.items() if k not in ("chosen", "picked")}
         out = {"call": "answer", "request": req, "decision": decision}
         if message is not None:
             out["message"] = message
