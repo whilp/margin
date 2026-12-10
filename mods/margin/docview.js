@@ -44,8 +44,7 @@ export class DocView {
         .on_size_change((size, cx) => { const k = key(r, j), v = size.width / zoom; if (Math.abs((this.tw[k] ?? 0) - v) > 0.5) { this.tw[k] = v; cx.notify(); } })
         .child(plainCell(shown(c).md) || " "))));
     // With no card beside it, a table may run on across the gutter.
-    const W = this.docW ?? 1000, g = columns(this.docW), content = Math.min(W - 2 * g.pad, MEASURE + g.gutter + g.gap);
-    const avail = wide ? content : this.docW ? g.text : MEASURE;
+    const g = columns(this.docW), avail = wide ? g.content : this.docW ? g.text : MEASURE;
     const sum = (a) => a.reduce((x, y) => x + y, 0), total = sum(w);
     const scroll = total > avail;
     const box = (j, el) => {
@@ -181,8 +180,7 @@ export class DocView {
       return div().id(`slot-${it.key}`).absolute().top(top).left(0).w(cols.gutter)
         .on_size_change((size, cx) => this.measure(this.ch, it.key, size.height / zoom, cx)).child(it.el());
     }).filter(Boolean);
-    const W = this.docW ?? 1000, contentW = Math.min(W - 2 * cols.pad, MEASURE + cols.gutter + cols.gap);
-    const gutterX = (W - contentW) / 2 + contentW - cols.gutter;
+    const W = this.docW ?? 1000, gutterX = (W - cols.content) / 2 + cols.content - cols.gutter;
     const row = (id, body, extra) => h_flex().id(id).w_full().justify_center().px(cols.pad)
       .child(h_flex().flex_1().min_w(0).max_w(MEASURE + cols.gutter + cols.gap).gap(cols.gap).child(body).child(div().w(cols.gutter).flex_none())).when(Boolean(extra), extra);
     const docRows = rows.map((r, i) => !r ? row(`row-${i}`, div().flex_1().h(0)) : r.spacer !== undefined ? div().h(r.spacer + (i === 0 ? TOP : 0)) : row(`row-${i}`, div().id(`bd-${i}`).relative().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)

@@ -26,7 +26,8 @@ export function columns(docW) {
   const W = docW ?? 1000, tight = W < 900;
   const pad = tight ? 20 : PAD, gap = tight ? 24 : GAP, inner = W - 2 * pad - gap;
   const gutter = Math.min(GUTTER, Math.max(inner - MIN_TEXT, Math.round(inner * 0.4)));
-  return { pad, gap, gutter, text: Math.min(MEASURE, inner - gutter) };
+  // CONTENT: the text, the gap and the gutter together, centred in the pane.
+  return { pad, gap, gutter, text: Math.min(MEASURE, inner - gutter), content: Math.min(W - 2 * pad, MEASURE + gutter + gap) };
 }
 
 // ------------------------------------------------------------ colours

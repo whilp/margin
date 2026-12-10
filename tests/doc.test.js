@@ -317,7 +317,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 
 // view.js: the page
 {
-  eq("columns: a wide pane keeps the measure and the full gutter", columns(1400), { pad: 48, gap: 48, gutter: 320, text: 640 });
+  eq("columns: a wide pane keeps the measure and the full gutter", columns(1400), { pad: 48, gap: 48, gutter: 320, text: 640, content: 1008 });
   const n = columns(700);
   eq("columns: a narrow pane tightens, and the text keeps 60%", [n.pad, n.gap, n.text >= 0.6 * (700 - 40 - 24) - 1, n.gutter + n.text], [20, 24, true, 700 - 40 - 24]);
   eq("colours: a dark theme gets Margin's own", [bgOf({ background: "#1e1e1e" }), tintsOf({ background: "#1e1e1e", accent: "#0088ff" }) === DARK], ["#121212", true]);
