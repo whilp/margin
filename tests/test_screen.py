@@ -484,5 +484,17 @@ class PaneKeys(unittest.TestCase):
             self.assertEqual(p.editor.text, "a long draft", k)
 
 
+    def test_a_request_asked_again_replaces_the_first(self):
+        p = FakePane()
+        p.add_perm({"id": "r1", "title": "Bash(ls)"})
+        p.add_perm({"id": "r1", "title": "Bash(ls -a)"})
+        first, second = [bare("\n".join(b.lines(60, p.chat))) for b in p.chat.blocks]
+        self.assertNotIn("Waiting for your answer", first)
+        self.assertIn("Waiting for your answer", second)
+        self.assertEqual(p.perm_focus()["title"], "Bash(ls -a)")
+        p.resolve("r1", "Allowed.")
+        self.assertNotIn("Waiting", bare("\n".join(p.chat.blocks[1].lines(60, p.chat))))
+
+
 if __name__ == "__main__":
     unittest.main()

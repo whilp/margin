@@ -63,11 +63,13 @@ class Pane:
 
     def add_perm(self, ev):
         """A permission request: it waits in line, and shows in the conversation."""
-        first = not self.perms
+        shown = self.perm_focus()
         ev = dict(ev, title=ev.get("title") or ev.get("tool") or "something", chosen=[], picked=set())
+        if ev["id"] in self.perms:        # asked again under the same id: the new one takes the old one's place
+            self.resolve(ev["id"], "Asked again.")
         self.perms[ev["id"]] = ev
         self.asks[ev["id"]] = self.chat.ask(ev, self.backend.name, lambda w, ev=ev: self.perm_detail(ev, w))
-        if first:
+        if not shown or shown["id"] == ev["id"]:
             self.show_perm()
 
     def cancel_perm(self, rid):
