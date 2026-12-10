@@ -77,7 +77,7 @@ class Markdown(unittest.TestCase):
 
     def test_table_fits_or_falls_back(self):
         md = "| a | b |\n|---|---|\n| 1 | two |"
-        self.assertEqual([bare(r) for r in markdown(md, 40)], ["a │ b  ", "──┼────", "1 │ two"])
+        self.assertEqual([bare(r) for r in markdown(md, 40)], ["a │ b", "──┼────", "1 │ two"])
         narrow = [bare(r) for r in markdown("| name | description |\n|--|--|\n| x | " + "long " * 10 + "|", 20)]
         self.assertTrue(all(cells(r) <= 20 for r in narrow))
         self.assertTrue(narrow[0].startswith("name: x"))

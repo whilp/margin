@@ -238,7 +238,7 @@ def table(rows, width):
     ws = [max(cells(r[i]) for r in styled) for i in range(n)]
     if sum(ws) + 3 * (n - 1) <= width:
         sep = f" {GREY}│{RESET} "
-        out = [sep.join(f"{BOLD}{align(c, ws[i], how[i])}{RESET}" for i, c in enumerate(styled[0])).rstrip(),
+        out = [_rstrip(sep.join(f"{BOLD}{align(c, ws[i], how[i])}{RESET}" for i, c in enumerate(styled[0]))),
                f"{GREY}" + "─┼─".join("─" * w for w in ws) + RESET]
         out += [sep.join(align(c, ws[i], how[i]) for i, c in enumerate(r)).rstrip() for r in styled[1:]]
         return out
