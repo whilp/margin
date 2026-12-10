@@ -217,13 +217,13 @@ export class DocView {
 
   // A text view of SHOWN ({md, segs}: shown or columnMarkdown, src offsets
   // in block B). Selections and tints map through the segments to the
-  // source; a time's label sits on a faint wash (Herdr draws every link
+  // source; a time's label sits on a faint wash (one that doesn't parse shows plainly) (Herdr draws every link
   // alike), and a click on it shows its absolute time, or back.
   textView(id, b, { md, segs }, t, live, tinted) {
     let tv = TextView.markdown(id, md || " ").selectable(true).raw_html(false)
       .on_link_click((url, cx) => this.clickLink(b, url, cx))
       .on_selection_change((s, cx) => this.select(b, s?.range && segs.length ? { ...s, range: { start: mdToSrc(segs, s.range.start), end: mdToSrc(segs, s.range.end, true) } } : s, cx));
-    for (const g of segs) if (g.time) tv = tv.highlight_range(g.md, g.md + g.len, tintsOf(t).time);
+    for (const g of segs) if (g.time && !g.plain) tv = tv.highlight_range(g.md, g.md + g.len, tintsOf(t).time);
     // paint() lights source offsets from the block's start; this moves them into the Markdown.
     const view = { highlight_range: (a, e, color) => { for (const [x, y] of srcToMd(segs, a, e)) tv = tv.highlight_range(x, y, color); return view; } };
     this.paint(view, b.start, b.end, t, live, tinted);
@@ -328,7 +328,7 @@ export class DocView {
     if (!o) return null;
     const { marks, at } = o;
     let text = TextView.markdown(`hint-${b.start}`, o.text).raw_html(false);
-    for (const g of segs) if (g.time) text = text.highlight_range(at(g.md), at(g.md + g.len), tintsOf(t).time);
+    for (const g of segs) if (g.time && !g.plain) text = text.highlight_range(at(g.md), at(g.md + g.len), tintsOf(t).time);
     if (this.sel && h.mode === "extend") {
       const r = toMd(Math.max(this.sel.start, b.start), Math.min(this.sel.end, b.end));
       if (r && r[1] > r[0]) text = text.highlight_range(at(r[0]), at(r[1]), tintsOf(t).pending);

@@ -563,5 +563,14 @@ A last line here.
   eq("a labelled block draws its time as a label, not raw", [md.includes("<time"), /\[\*[^*]+\*\]\(margin-time:5\)/.test(md), /[A-Z]as [A-Z]arm/.test(md)], [false, true, true]);
 }
 
+// a time whose datetime doesn't parse shows plainly: no wash, as it isn't a link
+{
+  const doc = 'At <time datetime="soon">later</time> and <time datetime="2026-12-09T15:00:00Z">then</time>.\n';
+  const { v, cx } = await mount(doc);
+  const tv = [...walk(layout(v, cx))].find((x) => x.kind === "markdown" && x.args[0] === "blk-0");
+  const washed = tv.calls.filter(([p, a]) => p === "highlight_range" && a[2] === "#68cdf21c").map(([, a]) => tv.args[1].slice(a[0], a[1]));
+  eq("only the time that parses sits on the time wash", [washed.length, washed.some((w) => w.includes("later"))], [1, false]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);

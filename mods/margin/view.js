@@ -236,7 +236,7 @@ export function absTime(ms, day = false) {
 // map the two texts: {md, src, len, srcLen}, md the offset in the Markdown
 // and src in TEXT. A plain stretch has len === srcLen; a time's label (len,
 // marked time) stands for its whole tag (srcLen). A time that doesn't parse shows its
-// own text, as plain words.
+// own text, as plain words (marked plain: it isn't a link, so it gets no wash).
 export function timeMarkdown(text, times, now, abs = () => false, base = 0) {
   let md = "", last = 0;
   const segs = [];
@@ -246,7 +246,7 @@ export function timeMarkdown(text, times, now, abs = () => false, base = 0) {
     const ok = !Number.isNaN(t.at);
     const label = ok ? (abs(base + t.start) ? absTime(t.at, t.day) : relTime(t.at, now, t.day)) : t.own.replace(/[\\`*_[\]<>]/g, "\\$&");
     if (ok) md += "[*";
-    segs.push({ md: md.length, src: t.start, len: label.length, srcLen: t.end - t.start, time: true });
+    segs.push({ md: md.length, src: t.start, len: label.length, srcLen: t.end - t.start, time: true, ...(ok ? {} : { plain: true }) });
     md += label;
     if (ok) md += `*](margin-time:${base + t.start})`;
     last = t.end;

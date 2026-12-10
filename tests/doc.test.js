@@ -483,7 +483,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
     [mdToSrc(segs, 3), mdToSrc(segs, l + 1), mdToSrc(segs, l + 1, true), mdToSrc(segs, r)], [3, 8, 58, 58]);
   eq("a source range lights the whole label, never the link target", srcToMd(segs, 4, 20), [[4, 8], [l, l + 6]]);
   const bad = 'At <time datetime="soon">*later*</time>.', bt = timesIn(bad);
-  eq("a time that doesn't parse shows its own text, plainly", timeMarkdown(bad, bt, now).md, "At \\*later\\*.");
+  eq("a time that doesn't parse shows its own text, plainly", [timeMarkdown(bad, bt, now).md, timeMarkdown(bad, bt, now).segs.filter((g) => g.time).map((g) => g.plain)], ["At \\*later\\*.", [true]]);
   eq("a label marks itself, even one as long as its tag", segs.filter((g) => g.time).length, 1);
   const day = timesIn('<time datetime="2026-12-07">Mon</time>')[0];
   eq("a date alone is that local day, in calendar days", [day.day, new Date(day.at).getHours(), relTime(day.at, now, true), relTime(day.at, day.at + 3600000, true), absTime(day.at, true)],
