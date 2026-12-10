@@ -895,13 +895,11 @@ def mode_file(channel, key):
 
 
 def saved_mode(channel, key):
-    for path in (mode_file(channel, key), os.path.join(channel, "mode")):   # mode: before modes were per backend
-        try:
-            with open(path) as f:
-                return f.read().strip() or None
-        except OSError:
-            pass
-    return None
+    try:
+        with open(mode_file(channel, key)) as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
 
 
 def main(argv):
