@@ -26,9 +26,9 @@ Claude is the default agent. The tab's `backend` prop picks another:
 ```
 
 It installs everything under the name `margin`, beside any other
-Margin: `mods/margin-toast` (the layout's notifications), `mods/margin` (`main.js` and its parts, `doc.js`, `view.js`, `nav.js`, `panes.js`, `protocol.js`,
-`driver.py`, `threads.py`, `pane.py`, `backend.py`, `asks.py`, `backend_claude.py`, `backend_codex.py`, `screen.py`,
-`views.py`, `links.py`, `cli.py`, `margin.py`, `mod.json`, and `fonts/`: IBM Plex Sans and Mono),
+Margin: `mods/margin-toast` (the layout's notifications), `mods/margin`
+(every `.js` and `.py` file listed under Code below, `mod.json`, and
+`fonts/`: IBM Plex Sans and Mono),
 `layouts/margin.json` and `margin.svg`, `themes/pierre-dark-colorblind.json`
 (a layout or theme you changed is kept as `.bak`), `data/margin/` (image
 copies), and its keys merged into `keys.json` (it never replaces a key you
@@ -75,6 +75,7 @@ tucks it away; `t` shows it.
 | `e` (ctrl-e) | edit the Markdown source; saves as you type; `esc` returns |
 | `t` (ctrl-`) | show or hide Claude's terminal |
 | `⇧t` (F2) | hand the conversation to Claude Code's own TUI in that terminal |
+| `⇧o` | reopen: as if you closed the tab and opened it again |
 | `?` | this list; `esc` cancels anything |
 
 Generated documents. `foo.md.py` (or `foo.md.sh`) beside `foo.md` makes
@@ -312,8 +313,9 @@ a fake agent.
   pane, `state.json`, the inbox, permissions), `actions.js` (thread
   actions, the editor), `keys.js` (keys, folds, jumps, selection),
   `images.js` (images, paste, chips), `panels.js` (bars, help, permission
-  cards), `docview.js` (the document column, tables, windowing) and
-  `cards.js` (thread cards, the comment box).
+  cards), `docview.js` (the document column, tables, windowing),
+  `cards.js` (thread cards, the comment box) and `views.js` (generated
+  documents, links to other documents).
 - `tests/main.test.js` drives the real view in Node: `tests/stubs` stand
   in for Herdr's modules (files in memory, elements as plain trees). Draw
   a document, press keys, act on threads, and check what it drew and wrote.
@@ -335,14 +337,13 @@ a fake agent.
 - `mods/margin/margin.py`: the command line: the commands the agent
   uses to start, reply to and resolve threads, and the mod's (generators,
   links, image copies). `margin.py` with no arguments lists them.
+- `mods/margin/views.py`: generated documents (`foo.md.py` makes `foo.md`).
 - `mods/margin/links.py`: link interceptors (rules in `links.json`).
 - `mods/margin/cli.py`: command-line backends (`margin-<name>` programs) and their protocol.
 - `mods/margin-toast`: the layout's notifications, quiet about the agent
   of the Margin tab you are in.
 - `examples/backend_http.py`: an example remote backend (an agent
   behind HTTP), not installed.
-- `tests/run.sh`: python tests (the driver, both backends, the remote
-  example, the screen,
-  margin.py, the file contract) and the JS modules in Node, which it
-  needs. It fails when either side fails. No test starts a real
+- `tests/run.sh`: the python tests (`tests/test_*.py`) and the JS tests
+  in Node, which it needs. It fails when either side fails. No test starts a real
   agent by default; `--live` adds the live tests (`MARGIN_LIVE=1`).
