@@ -168,6 +168,12 @@ class CLI(Process):
         if not self.write(msg):
             raise RuntimeError(f"{self.name} stopped as it started")
 
+    def start_error(self, e):
+        # The program is there (programs() found it): what is missing is what its #! line names.
+        if isinstance(e, FileNotFoundError) and os.path.exists(self.exe):
+            return f"{self.name} can't start: {self.exe} names a program on its #! line that isn't installed here."
+        return super().start_error(e)
+
     def send(self, msg):
         return self.write({"call": "send", "msg": msg, "text": wording(msg)})
 

@@ -159,6 +159,15 @@ esac
         self.assertFalse(os.path.exists(log))        # without resume there is no conversation to take back up
         self.assertEqual(backend.load("both", cwd=self.data).history("s1"), [{"kind": "user", "text": "hi"}])
 
+    def test_a_missing_interpreter_is_named_as_such(self):
+        path = self.program("nointerp", """echo '{"name": "N"}'\n""")
+        be = backend.load("nointerp", cwd=self.data)
+        with open(path, "w") as f:                       # described, then its #! line points nowhere
+            f.write("#!/nonexistent/interpreter\n")
+        with self.assertRaises(FileNotFoundError) as e:
+            be.start("")
+        self.assertEqual(be.start_error(e.exception), f"N can't start: {path} names a program on its #! line that isn't installed here.")
+
     def test_recall_keeps_only_what_the_protocol_has(self):
         # The driver counts a recall's edits and stores its text: a program's
         # odd answer is done and words, never something that stops the driver.
