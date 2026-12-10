@@ -98,5 +98,11 @@ class Store(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(self.dir, "backends.json")))
 
 
+    def test_a_log_rows_detail_is_capped(self):
+        log.Log(self.doc, "claude").write("trace", "in", "line", "x" * (log.MAX_DETAIL + 10))
+        got = log.rows(self.doc)[-1]["detail"]
+        self.assertEqual((len(got.split("\n")[0]), got.split("\n")[1]), (log.MAX_DETAIL, "... (10 more characters)"))
+
+
 if __name__ == "__main__":
     unittest.main()

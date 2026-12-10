@@ -13,7 +13,8 @@ shows it.
   every few seconds, so `margin.py debug --trace on` reaches running tabs)
 
 Writing never fails the caller: a log that can't be written is no reason to
-stop. Old rows go (KEEP_DAYS, KEEP_ROWS) as new ones come."""
+stop. Old rows go (KEEP_DAYS, KEEP_ROWS) as new ones come, and a detail
+keeps its first MAX_DETAIL characters."""
 import os
 import sqlite3
 import threading
@@ -21,6 +22,7 @@ import time
 import traceback
 
 KEEP_DAYS, KEEP_ROWS = 14, 200_000
+MAX_DETAIL = 100_000        # characters of a row's detail kept
 SCHEMA = """
 create table if not exists log (id integer primary key, at real not null, pid integer, doc text, backend text,
                                 source text not null, level text not null, what text not null, detail text);
@@ -156,6 +158,8 @@ class Log:
         self.wrote = 0
 
     def write(self, level, source, what, detail=None):
+        if detail is not None and len(detail) > MAX_DETAIL:      # a protocol line can hold a whole file
+            detail = detail[:MAX_DETAIL] + f"\n... ({len(detail) - MAX_DETAIL} more characters)"
         trim = []
         self.wrote += 1
         if self.wrote % 500 == 1:
