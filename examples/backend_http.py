@@ -57,11 +57,7 @@ class HTTP(Backend):
         self.after = 0             # the agent's event cursor: kept across a reconnect, so nothing replays
 
     def call(self, method, path, body=None):
-        req = urllib.request.Request(self.url + path, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                     headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=5) as r:
-            raw = r.read()
-        return json.loads(raw) if raw.strip() else {}
+        return request(method, self.url + path, body)
 
     @classmethod
     def open_link(cls, url, match, args, work):
@@ -70,10 +66,7 @@ class HTTP(Backend):
         base = (args[0] if args else os.environ.get("MARGIN_HTTP_URL", "")).rstrip("/")
         if not base:
             raise LookupError("no agent address: give the rule \"args\": [\"http://host:port\"]")
-        req = urllib.request.Request(base + "/documents/open", method="POST", data=json.dumps({"link": url}).encode(),
-                                     headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=10) as r:
-            doc = json.loads(r.read())
+        doc = request("POST", base + "/documents/open", {"link": url}, timeout=10)
         # The name as the agent gives it, plus a short hash of the link, so
         # two links whose names clean up alike keep their own copies.
         name = re.sub(r"[^\w.-]+", "-", str(doc.get("name") or "document")).strip(".-") or "document"
@@ -166,6 +159,15 @@ class HTTP(Backend):
 
     def saved(self):
         return {"session": self.session}
+
+
+def request(method, url, body=None, timeout=5):
+    """One call to the agent's API: BODY as JSON, its JSON answer ({} for none)."""
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read()
+    return json.loads(raw) if raw.strip() else {}
 
 
 def translate(ev):
