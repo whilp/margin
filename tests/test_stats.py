@@ -79,9 +79,11 @@ class Stats(unittest.TestCase):
         self.assertEqual(stats._run("select at from events"), [(at,)])
 
     def test_ingest_takes_only_the_mods_kinds(self):
-        self.put([{"kind": "turn", "action": "turn", "detail": {"out_tokens": "many"}}, {"kind": "perf", "action": "open", "ms": 3}])
-        self.assertEqual(stats.ingest(), 1)
+        p = self.put([{"kind": "turn", "action": "turn", "detail": {"out_tokens": "many"}}, {"kind": "perf", "action": "open", "ms": 3},
+                      {"kind": "ui", "action": "x", "doc": {"no": 1}, "source": ["key"], "at": True}])
+        self.assertEqual((stats.ingest(), os.path.exists(p)), (2, False))
         self.assertIn("| open | 1 |", stats.report_markdown(30))
+        self.assertEqual(stats._run("select doc, source from events where action = 'x'"), [(None, None)])
 
     def test_a_file_whose_events_cant_be_written_stays(self):
         p = self.put([{"kind": "ui", "action": "help"}])

@@ -148,10 +148,14 @@ def _event(line):
         return None
     if not isinstance(e, dict) or e.get("kind") not in MOD_KINDS or not isinstance(e.get("action"), str):
         return None
-    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None     # noqa: E731
+    def num(k):
+        return e[k] if isinstance(e.get(k), (int, float)) and not isinstance(e[k], bool) else None
+
+    def text(k):          # a column SQLite can't take would keep the whole file from going in, every time
+        return e[k] if isinstance(e.get(k), str) else None
     detail = e.get("detail") if isinstance(e.get("detail"), dict) else {}
-    return row(e["kind"], e["action"], doc=e.get("doc"), backend=e.get("backend"), source=e.get("source"),
-               ms=num(e.get("ms")), at=num(e.get("at")), pid=0, detail=detail)
+    return row(e["kind"], e["action"], doc=text("doc"), backend=text("backend"), source=text("source"),
+               ms=num("ms"), at=num("at"), pid=0, detail=detail)
 
 
 # ---- the report
