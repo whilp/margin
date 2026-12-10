@@ -6,7 +6,7 @@
 // Its methods join the Margin class (main.js, mixin in ui.js).
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { columns, MEASURE, LEADING, rgb, mix, bgOf } from "./view.js";
+import { columns, MEASURE, LEADING, rgb, mix, bgOf, shownText } from "./view.js";
 import { ORDERS, ORDER_NAMES, GROUPS, nextOrder, walkOrder, stepFrom, fromHere, groupOf, lastAt, ago, excerptOf } from "./nav.js";
 import { oneLine, imageOf } from "./doc.js";
 import { MONO } from "./ui.js";
@@ -190,8 +190,10 @@ export class Walk {
     const text = imageOf(b.text) || b.table ? cs.map((c) => oneLine(c.after ?? "", 200)).join(" · ") : this.src.slice(from, to);
     // Keyed by its text too: a text view kept its old words when the same
     // key got new ones (the passage moved, or the thread's id was reused).
-    let h = 0; for (let k = 0; k < text.length; k++) h = (Math.imul(h, 31) + text.charCodeAt(k)) | 0;
-    const tv = this.paint(TextView.markdown(`ex-${cs[0].id}-${from}-${(h >>> 0).toString(36)}`, text).selectable(true).raw_html(false), from, to, t, null, cs);
+    // Times show as they do in the page (⸤2m ago⸥), not as raw tags.
+    const { md, segs } = shownText(text);
+    let h = 0; for (let k = 0; k < md.length; k++) h = (Math.imul(h, 31) + md.charCodeAt(k)) | 0;
+    const tv = this.paintShown(TextView.markdown(`ex-${cs[0].id}-${from}-${(h >>> 0).toString(36)}`, md).selectable(true).raw_html(false), segs, from, to, t, null, cs);
     return v_flex().gap(4)
       // Where it is and how long ago it changed, on one quiet line.
       .child(div().text_size(12).text_color(t.dim).child([ex.heading, when].filter(Boolean).join(" · ")))

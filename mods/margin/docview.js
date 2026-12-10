@@ -217,9 +217,14 @@ export class DocView {
     let tv = TextView.markdown(id, md || " ").selectable(true).raw_html(false)
       .on_link_click((url, cx) => this.clickLink(url, cx))
       .on_selection_change((s, cx) => this.select(b, s?.range && segs.length ? { ...s, range: { start: mdToSrc(segs, s.range.start), end: mdToSrc(segs, s.range.end, true) } } : s, cx));
-    // paint() lights source offsets from the block's start; this moves them into the Markdown.
+    return this.paintShown(tv, segs, b.start, b.end, t, live, tinted);
+  }
+
+  // paint() on TV, a text view of shown text whose SEGS map it back to the
+  // source [FROM, TO): paint lights source offsets, this moves them into the Markdown.
+  paintShown(tv, segs, from, to, t, live, tinted) {
     const view = { highlight_range: (a, e, color) => { for (const [x, y] of srcToMd(segs, a, e)) tv = tv.highlight_range(x, y, color); return view; } };
-    this.paint(view, b.start, b.end, t, live, tinted);
+    this.paint(view, from, to, t, live, tinted);
     return tv;
   }
 

@@ -388,6 +388,16 @@ A last line here.
   eq("j still steps thread by thread", v.open, "c2");
 }
 
+// the threads view: an excerpt shows a time as the page does, not as its raw tag
+{
+  const doc = '# T\n\nSeen <time datetime="2026-12-09T15:00:00Z">Dec 9</time> was warm.\n';
+  const { v, cx } = await mount(doc, { version: 1, comments: [comment("c1", doc, "warm", "answered")] });
+  layout(v, cx);
+  key(v, cx, "shift-c");
+  const ex = [...walk(layout(v, cx))].find((x) => x.kind === "markdown" && String(x.args[0]).startsWith("ex-"));
+  eq("the excerpt's time is a label", [ex.args[1].includes("<time"), /⸤[^⸥]+⸥/.test(ex.args[1])], [false, true]);
+}
+
 // the threads view: a thread read while the order holds stays under its group's heading
 {
   const agent = { thread: [{ who: "agent", text: "a question", at: 1 }] };
