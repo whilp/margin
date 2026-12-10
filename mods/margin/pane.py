@@ -85,8 +85,12 @@ class Pane:
         if done:
             done(said)
         if self.why == rid:           # its words were being typed: the draft comes back
-            self.why = None
-            self.editor.set(self.why_draft)
+            self.drop_why()
+
+    def drop_why(self):
+        """Stop typing words for a request: the draft set aside comes back."""
+        self.why = None
+        self.editor.set(self.why_draft)
 
     def clear_perms(self, said):
         for rid in list(self.perms):
@@ -180,17 +184,14 @@ class Pane:
             return
         if self.why:
             if kind == "key" and k == "escape":
-                self.why = None
-                self.editor.set(self.why_draft)
-                return
+                return self.drop_why()
             if kind == "key" and k == "enter":
                 typed, rid = self.editor.text.strip(), self.why
                 if self.why_kind == "answer":
                     p = self.perms.get(rid)
                     if not typed or not p:
                         return
-                    self.why = None
-                    self.editor.set(self.why_draft)
+                    self.drop_why()
                     return self.answer_question(p, typed)
                 self.decide("deny", "pane", message=typed or None, rid=rid)   # resolve() brings the draft back
                 return
