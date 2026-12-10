@@ -187,7 +187,7 @@ export function columnMarkdown(tbl, j, prefix, show = (c) => shownText(c.text)) 
 // day, own}, AT the time in ms (NaN when datetime doesn't parse; it shows
 // OWN, its own text), DAY when datetime is a date alone (2026-12-09).
 export function timesIn(text) {
-  if (!text.includes("<time") || /^\s*(```|~~~)/.test(text)) return [];
+  if (!/<time/i.test(text) || /^\s*(```|~~~)/.test(text)) return [];
   const code = [...text.matchAll(/(`+)[\s\S]*?\1/g)].map((m) => [m.index, m.index + m[0].length]);
   const out = [];
   for (const m of text.matchAll(/<time\s[^>]*?\bdatetime\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]*>([^<]*)<\/time>/gi)) {

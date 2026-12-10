@@ -515,5 +515,10 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("and its cells still join a row", rows({ start: 0, text }).map((r) => text.slice(r.start, r.end)), ["a | b", "x", "y | z"]);
 }
 
+// a <time> tag in capitals is a time too (HTML ignores case)
+{
+  eq("timesIn: <TIME DATETIME>", timesIn('Seen <TIME DATETIME="2026-12-09">Wed</TIME>.').map((x) => [x.start, x.own, x.day]), [[5, "Wed", true]]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 if (typeof document !== "undefined") document.body.textContent = out; else console.log(out);
