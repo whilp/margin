@@ -84,9 +84,9 @@ def programs(path=True):
             continue
         for f in names:
             name = f[len("margin-"):] if f.startswith("margin-") else ""
-            path = os.path.join(d, f)
-            if NAME.fullmatch(name) and name not in found and os.path.isfile(path) and os.access(path, os.X_OK):
-                found[name] = path
+            exe = os.path.join(d, f)
+            if NAME.fullmatch(name) and name not in found and os.path.isfile(exe) and os.access(exe, os.X_OK):
+                found[name] = exe
     return found
 
 
@@ -104,7 +104,7 @@ def call(path, *args, secs=20, cwd=None, env=None):
     try:
         return json.loads(out)
     except ValueError:
-        raise RuntimeError(f"{os.path.basename(path)} {args[0]} didn't answer JSON") from None
+        raise RuntimeError(f"{what} didn't answer JSON") from None
 
 
 def describe(path):
@@ -200,7 +200,7 @@ class CLI(Process):
             out["message"] = message
         if answers is not None:
             out["answers"] = answers
-        self.write(out)
+        return self.write(out)
 
     def margin_done(self, id, ok, output):
         self.write({"call": "margin_done", "id": id, "ok": ok, "output": output})
@@ -247,6 +247,6 @@ class CLI(Process):
         if "open-link" not in cls.features:
             raise LookupError(f"{cls.name} can't open links")
         got = call(cls.exe, "open", url, work, *args, cwd=work)
-        if not isinstance(got, dict) or not got.get("path"):
+        if not isinstance(got, dict) or not isinstance(got.get("path"), str) or not got["path"]:
             raise RuntimeError(f"{cls.name} open gave no path")
         return os.path.join(work, got["path"])     # a relative path is in WORKDIR

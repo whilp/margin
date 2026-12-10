@@ -134,6 +134,15 @@ esac
         got = links.resolve("rel:x", os.path.join(self.data, "d.md"), None, backend.find_class, claimers=backend.claimers)
         self.assertEqual(got, {"path": os.path.join(self.data, "links", "rel", "doc.md"), "backend": "rel"})
 
+    def test_an_answer_with_no_path_is_said(self):
+        self.program("nopath", """case "$1" in
+describe) echo '{"name": "NoPath", "links": ["^np:"], "features": ["open-link"]}';;
+open) echo '{"path": 5}';;
+esac
+""")
+        got = links.resolve("np:x", os.path.join(self.data, "d.md"), None, backend.find_class, claimers=backend.claimers)
+        self.assertEqual(got, {"error": "nopath couldn't open np:x: NoPath open gave no path"})
+
     def test_recall_asks_the_program(self):
         log = os.path.join(self.data, "asked")
         self.program("rec", f"""case "$1" in
