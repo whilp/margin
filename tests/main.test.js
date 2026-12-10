@@ -528,5 +528,13 @@ A last line here.
   eq("and then Show less", textOf(layout(v, cx)).includes("Show less"), true);
 }
 
+// a hand-edited message with no text draws
+{
+  const c1 = comment("c1", DOC, "warm", "answered", { thread: [{ who: "you", at: 1 }, { who: "agent", agent: "Claude", at: 2 }] });
+  const { v, cx } = await mount(DOC, { version: 1, comments: [c1] });
+  v.open = "c1";
+  throwsNot("messages with no text draw", () => layout(v, cx));
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);

@@ -85,7 +85,7 @@ export class Cards {
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(oneLine(ownWords(m).replace(/[*_`#>]/g, ""), 160)));
     // A long answer shows its first lines and "Show more", so one card
     // doesn't push the other threads far down the gutter.
-    const isLong = (m) => fromAgent(m) && m.text.length > LONG_ANSWER;
+    const isLong = (m) => fromAgent(m) && (m.text?.length ?? 0) > LONG_ANSWER;
     const long = (m, i) => isLong(m) && !this.more.has(`${c.id}-${i}`);
     // The card's new height is known before the frame (the answer's whole
     // height is measured even while folded), so the cards below move in the
@@ -115,7 +115,7 @@ export class Cards {
         .when(long(m, i), (el) => el.max_h(LONG_HEIGHT).overflow_hidden())
         // Markdown draws in the theme's foreground whatever colour it is given, so at rest it fades instead.
         .when(fromAgent(m) && !active, (el) => el.opacity(0.62))
-        .child(!fromAgent(m) ? typed(m, i) : m.text.length <= LONG_ANSWER ? selectable(`msg-${c.id}-${i}`, m.text)
+        .child(!fromAgent(m) ? typed(m, i) : !isLong(m) ? selectable(`msg-${c.id}-${i}`, m.text ?? "")
           : div().id(`full-${c.id}-${i}`).flex_none().on_size_change((size, _cx) => { this.full[`${c.id}-${i}`] = size.height / herdrZoom(); })
             .child(selectable(`msg-${c.id}-${i}`, m.text))))
       .when(Boolean(m.images?.length), (el) => el.child(div().pt(4).child(this.chips(`${c.id}-${i}`, m.images, t))))
