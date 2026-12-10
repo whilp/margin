@@ -151,11 +151,9 @@ The pane shows the rest (mode, cost, queue); the mod does not need it.
 order (a file that doesn't parse yet is left for 2 s, in case it is
 still being written):
 
-- `{type: "permission", id, decision: allow | always | deny, answers?, message?}`.
+- `{type: "permission", id, decision: allow | always | deny, answers?}`.
   Any other decision, or `always` where the request doesn't offer it, is
-  ignored. `message` is what the agent should do instead (with deny; the
-  mod doesn't send it today, the pane does).
-  `answers` maps each question to a label (or a list for a multi-choice
+  ignored. `answers` maps each question to a label (or a list for a multi-choice
   question).
 - `{type: "interrupt", turn?}`: stop the turn. With `turn`, only that
   turn: the driver ignores a stop for a turn that already ended.

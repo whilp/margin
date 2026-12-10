@@ -548,7 +548,7 @@ class Driver(Pane):
             if msg is None:
                 continue
             if msg.get("type") == "permission" and msg.get("id") in self.perms:
-                self.decide(msg.get("decision", "deny"), "margin", answers=msg.get("answers"), message=msg.get("message"), rid=msg["id"])
+                self.decide(msg.get("decision", "deny"), "margin", answers=msg.get("answers"), rid=msg["id"])
             elif msg.get("type") == "interrupt":
                 # Only the turn it names: the mod may have seen an older state.json.
                 if not msg.get("turn") or (self.turn and self.turn["id"] == msg["turn"]):
