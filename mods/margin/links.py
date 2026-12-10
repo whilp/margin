@@ -15,7 +15,9 @@ RULES tries another file), a list tried in order; the first whose `match`
             are what it caught
   path      a local file to open instead (~ and relative paths, from the
             rules file's folder, are expanded; what a group caught is
-            %-decoded, so %20 is a space); it must exist
+            %-decoded, so %20 is a space); it must exist, and stay in
+            the folder the path's fixed start names (~/notes for
+            "~/notes/{1}", the rules file's folder for "{1}")
   backend   the agent the new tab runs (backend_<name>.py); without `path`,
             that backend opens the link itself (Backend.open_link: a remote
             agent fetches the document into a working copy under
@@ -81,20 +83,28 @@ def read_rules(path):
 
 def fill(template, m):
     """TEMPLATE with {1}, {name}... replaced by what match M caught, with
-    %XX escapes decoded (a link's %20 or %23 names a file's space or #).
-    ValueError when what was caught climbs out with a .. part (so a link
-    can't name ../../anything through a rule's folder)."""
+    %XX escapes decoded (a link's %20 or %23 names a file's space or #)."""
     def one(g):
         key = g[1]
         try:
             v = m.group(int(key) if key.isdigit() else key)
         except IndexError:
             return g[0]
-        v = urllib.parse.unquote(v) if v is not None else ""
-        if ".." in re.split(r"[/\\]", v):
-            raise ValueError(f"{v!r} climbs out of the rule's folder")
-        return v
+        return urllib.parse.unquote(v) if v is not None else ""
     return re.sub(r"\{(\w+)\}", one, template)
+
+
+def rule_path(template, m, folder):
+    """A rule's path for match M: TEMPLATE filled, ~ expanded, relative to
+    FOLDER (the rules file's). ValueError when the result leaves the
+    folder TEMPLATE's fixed start names ("~/notes/{1}": ~/notes), so a
+    link can't name /etc/passwd, ~other or ../../anything through a group."""
+    where = lambda t: os.path.normpath(os.path.join(folder, os.path.expanduser(t)))
+    base = where(os.path.dirname(re.split(r"\{\w+\}", template)[0]) or ".")
+    p = where(fill(template, m))
+    if os.path.commonpath([base, p]) != base:
+        raise ValueError(f"{p} climbs out of {base}")
+    return p
 
 
 def local(url, doc_dir):
@@ -150,10 +160,9 @@ def resolve(url, doc=None, rules_path=None, find_class=None):
         out = {k: r[k] for k in ("backend", "args") if r.get(k)}
         if r.get("path"):
             try:
-                p = os.path.expanduser(fill(r["path"], m))
+                p = rule_path(r["path"], m, work_root)
             except ValueError as e:
                 return {"error": f"{url} matches a rule, but {e}"}
-            p = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(rules_path)), p))
             if not os.path.isfile(p):
                 return {"error": f"{url} matches a rule, but {p} isn't there"}
             return {"path": p, **out}

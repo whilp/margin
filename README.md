@@ -114,7 +114,8 @@ working copy) and runs the new tab:
 ]
 ```
 
-The first rule that matches wins. With none, a backend that claims the
+The first rule that matches wins. What a group caught (`{1}`) can't take a
+path out of the folder its fixed start names (`~/notes` here). With none, a backend that claims the
 link opens it (see below); with none of those, a Markdown file opens in
 Margin, a picture or PDF in the system's viewer, any other local file shows
 in its folder (never run), and a web link in the browser. `margin.py link URL DOC` shows

@@ -78,6 +78,14 @@ class Resolve(unittest.TestCase):
         self.assertIn("climbs out", got["error"])
         self.assertEqual(self.go("https://gh/notes/blob/main/plan.md"), {"path": os.path.join(self.root, "notes", "plan.md")})
 
+    def test_a_group_at_a_rule_paths_start_stays_in_the_rules_folder(self):
+        # "{1}" alone would otherwise name any file: an absolute path, or ~
+        write(os.path.join(self.root, "data", "kept.md"), "# Kept\n")
+        self.rule({"match": r"^x:(.+)$", "path": "{1}"}, {"match": r"^h:(.+)$", "path": "~{1}"})
+        self.assertEqual(self.go("x:kept.md"), {"path": os.path.join(self.root, "data", "kept.md")})
+        for url in ("x:" + os.path.join(self.root, "secret.md"), "x:%2Fetc%2Fpasswd", "x:~/.ssh/id_rsa", "h:root/.bashrc"):
+            self.assertIn("climbs out", self.go(url)["error"], url)
+
     def test_a_rule_of_the_wrong_shape_is_said(self):
         for bad, why in (({"match": "^x:", "path": 1}, '"path" must be a string'),
                          ({"match": "^x:", "backend": ["fake"]}, '"backend" must be a string'),
