@@ -227,6 +227,8 @@ export class Actions {
   discardEdits(cx) {
     cx.spawn(async (cx) => {
       const src = await readTextFile(this.file);
+      // The file is gone: there is nothing to take, so your text stays.
+      if (src === null) { this.banner = `${this.name} is gone from disk; your edits are still here.`; return cx.notify(); }
       this.dirty = false; this.banner = null; this.conflict = false;
       this.src = null; this.setSource(src, cx);
       this.base = this.src; this.editor?.set_value(this.src ?? ""); this.editor?.focus();

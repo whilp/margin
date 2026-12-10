@@ -598,5 +598,17 @@ A last line here.
   eq("h the one before", sel("h"), "The cat sat on the mat.");
 }
 
+// Take theirs when the file was deleted keeps your text and says the file is gone
+{
+  const { v, cx, file } = await mount(DOC);
+  v.edit(true, cx);
+  v.editor.set_value("mine");
+  fs.delete(file);
+  v.discardEdits(cx);
+  await settle();
+  eq("the editor keeps your text", [v.editor.value(), v.missing], ["mine", false]);
+  eq("and says the file is gone", /gone/.test(v.banner ?? ""), true);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);
