@@ -126,8 +126,9 @@ class Driver(Pane):
             ours = c.get("backend") in (None, self.backend_key)
             r = self.safe(self.backend.recall, None, self.session, c["turn"]) if c.get("turn") and ours else None
             t = self.new_turn(c.get("turn"), c["id"], batch or None)
-            for edit in (r or {}).get("edits", []):
-                self.landed(t, edit)
+            edits = (r or {}).get("edits")
+            for edit in edits if isinstance(edits, list) else []:
+                self.safe(self.landed, None, t, edit)     # a malformed edit is skipped, not a dead driver
             done = bool(r and r.get("done"))
             self.record.answer(t, "done" if done else "interrupted", (r or {}).get("text", ""))
 

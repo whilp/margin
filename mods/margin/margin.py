@@ -420,9 +420,10 @@ def anchor(src, quote):
 
 
 def resolve_comment(c):
-    """Comment C resolved, as the mod resolves it: an interrupted or failed
-    status is kept in was, so a reopen brings back its Resend."""
-    if c.get("status") in ("interrupted", "error"):
+    """Comment C resolved, as the mod resolves it (protocol.js setResolved):
+    an interrupted or failed status is kept in was, so a reopen brings back
+    its Resend, and so is sent, so the turn's end still lands there."""
+    if c.get("status") in ("interrupted", "error", "sent"):
         c["was"] = c["status"]
     c["status"] = "resolved"
 

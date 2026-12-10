@@ -162,18 +162,18 @@ class Threads:
             got["s"] = make()
             if not got["s"]:
                 return False
-            d.setdefault("sessions", {})[key] = got["s"]
+            sessions_of(d)[key] = got["s"]
             return True
         self.change(go)
         return got.get("s")
 
     def keep_session(self, key, session):
         def go(d):
-            if (d.get("sessions") or {}).get(key) == session and "session" not in d:
+            if saved_session(d, key) == session and "session" not in d:
                 return False
-            d.setdefault("sessions", {})[key] = session
+            sessions_of(d)[key] = session
             if "session" in d:            # an older file's: Claude's
-                d["sessions"].setdefault("claude", d.pop("session"))
+                sessions_of(d).setdefault("claude", d.pop("session"))
             return True
         self.change(go, retry=True)
 
@@ -198,7 +198,8 @@ class Threads:
 def saved_session(d, key):
     """Backend KEY's conversation in the threads D (the top-level session
     of older files was Claude's)."""
-    return (d.get("sessions") or {}).get(key) or (d.get("session") if key == "claude" else None)
+    sessions = d.get("sessions")
+    return (sessions if isinstance(sessions, dict) else {}).get(key) or (d.get("session") if key == "claude" else None)
 
 
 SYNC = ("thread", "message", "resolve", "reopen")
@@ -340,6 +341,13 @@ def settle(d, t, ids, reason, text, error, agent):
             if error and c.get("status") != "resolved":
                 c["error"] = error
     return True
+
+
+def sessions_of(d):
+    """D's sessions object, made anew when it is missing or not an object."""
+    if not isinstance(d.get("sessions"), dict):
+        d["sessions"] = {}
+    return d["sessions"]
 
 
 def end(c, status):

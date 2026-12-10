@@ -1236,6 +1236,18 @@ class Mapping(unittest.TestCase):
         self.assertEqual((th["c2"]["status"], th["c3"]["status"]), ("interrupted", "interrupted"))
         self.assertEqual(th["c4"]["status"], "interrupted")          # another backend's turn: not ours to ask about
 
+    def test_recover_skips_a_malformed_edit(self):
+        self.write({"version": 1, "comments": [self.comment("c1", "sent", asked={}, turn="T1")]})
+        self.be.recalled = {"T1": {"done": True, "text": "Done.", "edits": ["oops", {"path": self.doc}]}}
+        self.d.recover()
+        self.assertEqual(self.threads()["c1"]["status"], "answered")
+
+    def test_sessions_that_are_not_an_object_are_replaced(self):
+        self.d.record.change(lambda d: d.update(sessions=None) or True)
+        self.assertIsNone(self.d.record.session("fake"))
+        self.d.on({"kind": "ready", "session": "s2", "model": "m"})
+        self.assertEqual(json.load(open(self.side))["sessions"], {"claude": "s1", "fake": "s2"})
+
     def test_new_session_id_is_kept(self):
         self.d.on({"kind": "ready", "session": "s2", "model": "m"})
         self.assertEqual(json.load(open(self.side))["sessions"], {"claude": "s1", "fake": "s2"})   # the old top-level one was Claude's

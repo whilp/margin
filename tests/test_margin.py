@@ -157,6 +157,12 @@ class AgentReplies(unittest.TestCase):
         c = json.load(open(margin.sidecar(doc)))["comments"][0]
         self.assertEqual((c["status"], c["was"]), ("resolved", "interrupted"))
 
+    def test_resolving_a_sent_thread_keeps_it_in_flight(self):
+        # As protocol.js setResolved: a remote agent's resolve mid-turn keeps was, so the turn's end (or recovery) still lands.
+        c = {"id": "c1", "status": "sent"}
+        margin.resolve_comment(c)
+        self.assertEqual((c["status"], c["was"]), ("resolved", "sent"))
+
 class Move(unittest.TestCase):
     """margin.move renames a document with what Margin keeps beside it."""
 
