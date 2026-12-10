@@ -244,15 +244,15 @@ class EditorKeys(unittest.TestCase):
         e.key("down")
         self.assertEqual(e.text, "draft")
 
-    def test_history_file_keeps_backslashes(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            path = os.path.join(d, "history")
-            e = Editor(path)
-            for t in ("print('a\\nb')", "two\nlines", "C:\\temp\\"):
-                e.set(t)
-                e.take()
-            self.assertEqual(Editor(path).history, ["print('a\\nb')", "two\nlines", "C:\\temp\\"])
+    def test_history_keeps_what_was_sent_once(self):
+        class Kept(list):
+            load, add = list.copy, list.append
+        kept = Kept(["old"])
+        e = Editor(kept)
+        for t in ("two\nlines", "two\nlines", " "):
+            e.set(t)
+            e.take()
+        self.assertEqual((e.history, kept), (["old", "two\nlines"], ["old", "two\nlines"]))
 
     def test_layout_scrolls_around_caret(self):
         e = Editor()

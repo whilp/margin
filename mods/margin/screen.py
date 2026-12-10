@@ -356,33 +356,6 @@ def diff_stat(pairs, whole=False):
 
 # ------------------------------------------------------------------ input
 
-def _unescape(line):
-    """A history line back to its text: \\n is a newline, \\\\ a backslash.
-    Any other backslash is kept (older files wrote them bare)."""
-    return re.sub(r"\\([n\\])", lambda m: "\n" if m.group(1) == "n" else "\\", line)
-
-
-class FileHistory:
-    """History in a file, one line per message (\\n for a newline)."""
-
-    def __init__(self, path):
-        self.path = path
-
-    def load(self):
-        try:
-            with open(self.path, encoding="utf-8") as f:
-                return [_unescape(l.rstrip("\n")) for l in f]
-        except OSError:
-            return []
-
-    def add(self, text):
-        try:
-            with open(self.path, "a", encoding="utf-8") as f:
-                f.write(text.replace("\\", "\\\\").replace("\n", "\\n") + "\n")
-        except OSError:
-            pass
-
-
 class Editor:
     """A readline-style multi-line input: ⏎ sends; ctrl-j, alt-⏎, ⇧⏎ or a
     trailing backslash make a newline; ↑ ↓ move between lines and then
@@ -390,14 +363,12 @@ class Editor:
 
     def __init__(self, history=None):
         """HISTORY keeps what was sent: an object with load() -> [text]
-        and add(text) (the driver's: store.History), or a file's path."""
-        self.text, self.pos = "", 0
-        self.history, self.hpos, self.saved = [], 0, ""
-        self.hstore = FileHistory(history) if isinstance(history, str) else history
-        self.killed, self.undos, self.last = "", [], None
-        if self.hstore:
-            self.history = self.hstore.load()[-500:]
+        and add(text), the driver's store.History."""
+        self.text, self.pos, self.saved = "", 0, ""
+        self.hstore = history
+        self.history = history.load()[-500:] if history else []
         self.hpos = len(self.history)
+        self.killed, self.undos, self.last = "", [], None
 
     def set(self, text, pos=None):
         """A new draft: typing after it is a new undo step."""
