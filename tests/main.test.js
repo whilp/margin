@@ -507,5 +507,14 @@ A last line here.
   state.exec = null; state.panes = []; state.spaces = [];
 }
 
+// an image's path is read as a URL, absolute or relative
+{
+  state.exec = async () => ({ code: 1, stdout: "" });
+  const { v } = await mount("# Pics\n");
+  eq("%20 in an image path is a space, absolute or relative", [v.imageFor("/x/my%20pic.png").abs, v.imageFor("my%20pic.png").abs], ["/x/my pic.png", `${v.dir}/my pic.png`]);
+  await settle();
+  state.exec = null;
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);

@@ -17,7 +17,7 @@ export class Images {
     if (/^[a-z]+:/i.test(src)) return { remote: true };
     let path = src;
     try { path = decodeURI(src); } catch { /* a bare % (100%.png): the name as written */ }
-    const abs = src.startsWith("/") ? src : `${this.dir}/${path}`;
+    const abs = path.startsWith("/") ? path : `${this.dir}/${path}`;
     let it = this.images.get(abs);
     if (!it) {
       it = { abs, loading: true };
