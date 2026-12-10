@@ -130,7 +130,7 @@ def render(ask):
         pt = img.get("point")
         where = f" at {round(pt['x'] * 100)}% from the left, {round(pt['y'] * 100)}% from the top" if pt else ""
         return f"{at} on image {img.get('path', '')}{size}{where}: {text}"
-    quote = short(ask["quote"] if "quote" in ask else context(ask), 400).replace("\\", "\\\\").replace('"', '\\"')
+    quote = short(context(ask), 400).replace("\\", "\\\\").replace('"', '\\"')
     return f'{at} on "{quote}": {text}'
 
 
