@@ -209,4 +209,9 @@ export class Files {
     this.banner = "Couldn’t save the comment thread; try again.";
     return false;
   }
+
+  // Saves a change to the threads (mutate), then THEN(ok) and a redraw.
+  change(fn, cx, then) {
+    cx.spawn(async (cx) => { const ok = await this.mutate(fn, cx); then?.(ok); cx.notify(); });
+  }
 }

@@ -230,9 +230,9 @@ export class Agent {
     const seen = this.open && this.data.comments.find((c) => c.id === this.open);
     if (unread(seen) && !this.folded(seen) && !this.marking) {
       this.marking = true;
-      cx.spawn(async (cx) => { await this.mutate((d) => markSeen(d, seen.id), cx); this.marking = false; cx.notify(); });
+      this.change((d) => markSeen(d, seen.id), cx, () => { this.marking = false; });
     }
-    if (this.persistAnchors) { this.persistAnchors = false; cx.spawn(async (cx) => { await this.mutate(() => {}, cx); cx.notify(); }); }
+    if (this.persistAnchors) { this.persistAnchors = false; this.change(() => {}, cx); }
   }
 
   // Reopen: the same as closing this tab and opening the document again. A

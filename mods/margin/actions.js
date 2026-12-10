@@ -33,15 +33,13 @@ export class Actions {
     const sel = this.sel;
     this.closeComposer();
     this.handle.focus();
-    cx.spawn(async (cx) => {
-      let id = null;
-      const ok = await this.mutate((d) => { id = addComment(d, sel, text, now ? (c) => this.message(c, text, false, images) : null, Date.now(), images); }, cx);
+    let id = null;
+    this.change((d) => { id = addComment(d, sel, text, now ? (c) => this.message(c, text, false, images) : null, Date.now(), images); }, cx, (ok) => {
       // The new thread is the one you're working with: it sits beside its
       // passage and the others fold, so it never lands below the fold.
       // A reply box opened while it saved stays, with its thread.
       if (ok) { if (!this.boxOpen()) this.open = id; }
       else if (!this.boxOpen()) this.openComposer(sel, text, images);   // not saved: the words come back
-      cx.notify();
     });
     cx.notify();
   }
@@ -82,33 +80,25 @@ export class Actions {
     this.handle.focus();
     // Not saved: the words come back, unless another box opened meanwhile.
     const giveBack = (at) => { if (!this.boxOpen() && this.data.comments.some((x) => x.id === id)) this.openReply(id, text, images, at); };
+    let kept = false;
     if (draft) {
-      cx.spawn(async (cx) => {
-        let kept = false;
-        const ok = await this.mutate((d) => {
-          kept = at !== null ? editDraft(d, id, at, text, images) : addToDraft(d, id, text, Date.now(), images);
-          if (kept && now) sendDrafts(d, (c, a) => this.message(c, a.text, false, a.images), [id]);
-          return kept;
-        }, cx);
-        if (!(ok && kept)) giveBack(at);
-        cx.notify();
-      });
+      this.change((d) => {
+        kept = at !== null ? editDraft(d, id, at, text, images) : addToDraft(d, id, text, Date.now(), images);
+        if (kept && now) sendDrafts(d, (c, a) => this.message(c, a.text, false, a.images), [id]);
+        return kept;
+      }, cx, (ok) => { if (!(ok && kept)) giveBack(at); });
       return;
     }
-    cx.spawn(async (cx) => {
-      let kept = false;
-      // A retry runs this again on fresh data. The thread may have changed
-      // since the box opened (the agent took it, it was resolved): then
-      // queueReply refuses, and the words come back.
-      const ok = await this.mutate((d) => { kept = queueReply(d, id, text, (c) => this.message(c, text, true, images), Date.now(), images); return kept; }, cx);
-      if (!(ok && kept)) giveBack(null);
-      cx.notify();
-    });
+    // A retry runs this again on fresh data. The thread may have changed
+    // since the box opened (the agent took it, it was resolved): then
+    // queueReply refuses, and the words come back.
+    this.change((d) => { kept = queueReply(d, id, text, (c) => this.message(c, text, true, images), Date.now(), images); return kept; }, cx,
+      (ok) => { if (!(ok && kept)) giveBack(null); });
   }
 
   // Puts an interrupted or failed message back in the queue.
   resend(id, cx) {
-    cx.spawn(async (cx) => { await this.mutate((d) => resend(d, id), cx); cx.notify(); });
+    this.change((d) => resend(d, id), cx);
   }
 
   // On a draft the box adds to it (submitReply), as r does in the README.
@@ -164,28 +154,19 @@ export class Actions {
   // Drafts go to the agent: one (ID) or all, oldest first. All of them go
   // as one turn (a batch); the agent answers each in its own thread.
   sendDrafts(cx, id = null) {
-    cx.spawn(async (cx) => {
-      await this.mutate((d) => { sendDrafts(d, (c, a) => this.message(c, a.text, false, a.images), id ? [id] : null); }, cx);
-      cx.notify();
-    });
+    this.change((d) => { sendDrafts(d, (c, a) => this.message(c, a.text, false, a.images), id ? [id] : null); }, cx);
   }
 
   discard(id, cx) {
-    cx.spawn(async (cx) => {
-      if (await this.mutate((d) => { dropDraft(d, id); }, cx) && this.open === id) this.open = null;
-      cx.notify();
-    });
+    this.change((d) => { dropDraft(d, id); }, cx, (ok) => { if (ok && this.open === id) this.open = null; });
   }
 
   resolve(id, resolved, cx) {
     // Resolving the thread the agent is answering stops it too: its card is
     // gone. Decided on the file as written, so a comment the driver just
     // took is stopped too; the driver ignores a stop for a turn that ended.
-    cx.spawn(async (cx) => {
-      let stop = null;
-      if (await this.mutate((d) => { stop = setResolved(d, id, resolved); }, cx) && stop) this.tell({ type: "interrupt", turn: stop });
-      cx.notify();
-    });
+    let stop = null;
+    this.change((d) => { stop = setResolved(d, id, resolved); }, cx, (ok) => { if (ok && stop) this.tell({ type: "interrupt", turn: stop }); });
   }
 
   cancel(cx) {
