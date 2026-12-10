@@ -1198,7 +1198,8 @@ class Chat:
     def mouse_event(self, ev):
         button, col, row, pressed = ev
         if button & 64:
-            self.scroll_by(3 if button & 1 == 0 else -3)
+            if not button & 2:                    # 64 up, 65 down; 66 and 67 are sideways
+                self.scroll_by(3 if button & 1 == 0 else -3)
         elif pressed and button & 3 == 0 and not button & 32:
             self.click(col, row)
 

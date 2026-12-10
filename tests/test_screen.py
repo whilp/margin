@@ -332,6 +332,19 @@ class Frames(unittest.TestCase):
         self.assertEqual(self.frame(c)[0], top)
         self.assertIn("more lines", self.frame(c)[6])
 
+    def test_wheel_scrolls_and_a_sideways_wheel_does_not(self):
+        c = self.chat(40, 8)
+        for i in range(30):
+            c.note(f"line {i}", gap=False)
+        c.draw(["live"], None)
+        c.mouse_event((64, 0, 0, True))                 # wheel up: back
+        self.assertEqual(c.scroll, 3)
+        c.mouse_event((65, 0, 0, True))
+        self.assertEqual(c.scroll, 0)
+        for button in (66, 67):                         # left and right
+            c.mouse_event((button, 0, 0, True))
+            self.assertEqual(c.scroll, 0)
+
     def test_window_matches_a_full_layout_after_changes(self):
         c = self.chat(40, 10)
         c.you("hello")
