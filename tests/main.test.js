@@ -705,6 +705,10 @@ A last line here.
   key(v, cx, "w"); key(v, cx, "shift-l");
   key(v, cx, "c");
   eq("a quote fills the comment box", v.draft.value(), "> The cat\n\n");
+  eq("and holds nothing of yours: reopen and a rename go ahead", v.boxHolds(), false);
+  v.draft.set_value("> The cat\n\nwhy?");
+  eq("words typed under it do", v.boxHolds(), true);
+  v.draft.set_value("> The cat\n\n");
   v.draft.set_value("> The cat\n\nwhich cat?");
   v.submitComment(cx);
   await settle();

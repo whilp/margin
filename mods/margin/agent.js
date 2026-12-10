@@ -292,9 +292,11 @@ export class Agent {
     this.tell({ type: "rename_ready", name: want });
   }
 
-  // An open comment or reply box holds words or pictures the person hasn't sent.
+  // An open comment or reply box holds words or pictures the person hasn't
+  // sent. The quote a selection filled the comment box with is not theirs.
   boxHolds() {
-    return Boolean((this.composing && (this.draft.value().trim() || this.attach.draft.length))
+    const typed = this.draft.value().trim() && this.draft.value() !== this.autoQuote;
+    return Boolean((this.composing && (typed || this.attach.draft.length))
       || (this.replyTo && (this.reply.value().trim() || this.attach.reply.length)));
   }
 
