@@ -935,6 +935,7 @@ def main(argv):
         raise Stop()
     signal.signal(signal.SIGTERM, bye)
     signal.signal(signal.SIGHUP, bye)
+    again = False
     try:
         d.run()
         if d.moved:
@@ -943,11 +944,7 @@ def main(argv):
             d.write_state(d.state())          # run() ended with shutdown(), which removed it
             while True:
                 signal.pause()
-        if d.reload:
-            # Margin was installed again: the new code takes over this terminal
-            # (same process, so the mod sees no stop) and resumes the conversation.
-            lockf.close()
-            os.execv(sys.executable, [sys.executable, "-B", os.path.abspath(__file__)] + argv)
+        again = d.reload                      # Margin was installed again
     except (Stop, KeyboardInterrupt):
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGHUP, signal.SIG_IGN)
@@ -960,14 +957,17 @@ def main(argv):
         sys.stdout.write("\r\n\x1b[0m")
         traceback.print_exc()
         print("\nMargin's driver stopped. Press enter to close; Retry in the margin starts it again.")
-        if wait_for_retry(a.channel):
-            lockf.close()                       # the new driver takes it
-            os.execv(sys.executable, [sys.executable, "-B", os.path.abspath(__file__)] + argv)
-        try:
-            os.unlink(os.path.join(a.channel, "state.json"))
-        except OSError:
-            pass
-        return 1
+        again = wait_for_retry(a.channel)
+        if not again:
+            with contextlib.suppress(OSError):
+                os.unlink(os.path.join(a.channel, "state.json"))
+            return 1
+    if again:
+        # New code (an install), or Retry after a crash: the code takes over
+        # this terminal again (same process, so the mod sees no stop) and
+        # resumes the conversation. The new driver takes the lock.
+        lockf.close()
+        os.execv(sys.executable, [sys.executable, "-B", os.path.abspath(__file__)] + argv)
     return 0
 
 
