@@ -1114,10 +1114,7 @@ class Chat:
     def thinking_delta(self, text):
         """Streamed thinking: appended to the open Thinking block."""
         if self.thought is None:
-            if self.stream is not None:
-                self.end_stream()
-            self.add(Thinking(""))
-            self.thought = self.blocks[-1]
+            self.thought = self.add(Thinking(""))        # add() ends the stream
         if text:
             self.thought.text += plain(text)
             self.thought.touch()
@@ -1125,8 +1122,7 @@ class Chat:
     def thinking(self, text):
         """The finished thought; replaces what was streamed for it."""
         if self.thought is None:
-            self.add(Thinking(""))
-            self.thought = self.blocks[-1]
+            self.thought = self.add(Thinking(""))
         t, self.thought = self.thought, None
         t.finish(plain(text))
 
