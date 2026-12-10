@@ -551,6 +551,16 @@ class Loading(unittest.TestCase):
         self.assertEqual(c.label("claude-opus-5-5"), "Opus 5.5")
         self.assertEqual(c.resolve("claude-sonnet-5-5"), "claude-sonnet-5-5")
 
+    def test_claude_resolves_an_alias_past_a_transcript_that_is_gone(self):
+        conf = tempfile.mkdtemp()
+        proj = os.path.join(conf, "projects", "p")
+        os.makedirs(proj)
+        with open(os.path.join(proj, "a.jsonl"), "w") as f:
+            f.write('{"message": {"model": "claude-opus-5-5"}}\n')
+        os.symlink(os.path.join(proj, "gone"), os.path.join(proj, "b.jsonl"))   # a transcript removed under us
+        with unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": conf}):
+            self.assertEqual(backend.load("claude", cwd=conf).resolve("opus"), "claude-opus-5-5")
+
 
 class FakeBackend(backend.Backend):
     app, name = "fake-agent", "Fake"

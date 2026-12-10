@@ -171,8 +171,13 @@ class Claude(Process):
         alias = re.sub(r"\[.*\]$", "", model or "")
         if not re.fullmatch(r"opus|sonnet|haiku", alias):
             return model
-        files = sorted(glob.glob(os.path.join(config_dir(), "projects", "*", "*.jsonl")), key=lambda f: -os.path.getmtime(f))
-        for path in files[:20]:
+        files = []
+        for f in glob.glob(os.path.join(config_dir(), "projects", "*", "*.jsonl")):
+            try:
+                files.append((os.path.getmtime(f), f))
+            except OSError:          # gone since the glob, or a dangling link: start() must not fail on it
+                pass
+        for _, path in sorted(files, reverse=True)[:20]:
             try:
                 with open(path, "rb") as f:
                     f.seek(max(0, os.path.getsize(path) - 262144))
