@@ -109,6 +109,7 @@ export class Panels {
     if (!c || this.editing || this.fieldOpen()) return;
     this.open = c.id;
     const i = this.blockAt(c.start);
+    if (i < 0) return;
     this.reveal(i);
     this.go(i);
   }

@@ -536,5 +536,20 @@ A last line here.
   throwsNot("messages with no text draw", () => layout(v, cx));
 }
 
+// a reply box opened while a comment saves stays open
+{
+  const c1 = comment("c1", DOC, "cat sat", "answered", { thread: [{ who: "you", text: "hm", at: 1 }] });
+  const { v, cx } = await mount(DOC, { version: 1, comments: [c1] });
+  layout(v, cx);
+  v.cursor = 1;
+  key(v, cx, "v");
+  key(v, cx, "c");
+  v.draft.set_value("too hot?");
+  v.submitComment(cx);
+  v.openReply("c1");
+  await settle();
+  eq("the reply box opened meanwhile stays", v.replyTo, "c1");
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);

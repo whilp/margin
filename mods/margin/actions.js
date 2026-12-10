@@ -38,7 +38,8 @@ export class Actions {
       const ok = await this.mutate((d) => { id = addComment(d, sel, text, now ? (c) => this.message(c, text, false, images) : null, Date.now(), images); }, cx);
       // The new thread is the one you're working with: it sits beside its
       // passage and the others fold, so it never lands below the fold.
-      if (ok) { this.open = id; this.replyTo = null; }
+      // A reply box opened while it saved stays, with its thread.
+      if (ok) { if (!this.boxOpen()) this.open = id; }
       else if (!this.boxOpen()) this.openComposer(sel, text, images);   // not saved: the words come back
       cx.notify();
     });
