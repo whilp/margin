@@ -211,7 +211,8 @@ class Pane:
         elif self.perms:
             if k == "tab" and kind == "key":
                 self.perm_keys = not self.perm_keys
-                self.perm_at = time.time() if self.perm_keys else self.perm_at
+                if self.perm_keys:
+                    self.perm_at = time.time()
                 return
             if self.perm_keys and kind == "paste":
                 self.perm_keys = False          # a paste is meant for the draft: it takes the keyboard back
@@ -227,11 +228,11 @@ class Pane:
             self.ctrl_c = 0
         if k in ("escape", "ctrl-c") and self.turn:
             self.stop_turn()
-        elif k == "escape" and not self.editor.text:
-            pass
         elif k in ("escape", "ctrl-c") and self.editor.text:
             self.editor.snapshot("clear")       # ctrl-_ brings it back
             self.editor.set("")
+        elif k == "escape":
+            pass
         elif k in ("ctrl-c", "ctrl-d") and not self.editor.text:
             if time.time() - self.ctrl_c < 2:      # twice, so one stray key never stops the agent
                 self.quit = True
