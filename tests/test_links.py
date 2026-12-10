@@ -179,6 +179,11 @@ class Command(unittest.TestCase):
         for bad in (["--backend"], [doc, "--frob"], [doc, "other.md"]):
             self.assertEqual(self.margin("open", *bad).returncode, 2)
         self.assertIn("no backend 'nope'", self.margin("open", doc, "--backend", "nope", "--dry-run").stderr)
+        write(os.path.join(root, "lib", "backend_broken.py"), "def (\n")
+        r = subprocess.run([sys.executable, os.path.join(MOD, "margin.py"), "open", doc, "--backend", "broken", "--dry-run"],
+                           capture_output=True, text=True, env=dict(os.environ, PYTHONPATH=os.path.join(root, "lib")))
+        self.assertEqual(r.returncode, 1)
+        self.assertNotIn("Traceback", r.stderr)
         self.assertIn("isn't a Markdown file", self.margin("open", os.path.join(root, "a.txt"), "--dry-run").stderr)
         # A file: URL is decoded as a link is; localhost is this machine.
         spaced = os.path.join(root, "a b.md")

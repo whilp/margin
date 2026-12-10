@@ -659,7 +659,7 @@ def open_cmd(argv):
         import backend
         try:
             backend.find_class(opts["backend"])
-        except LookupError as e:
+        except Exception as e:          # none such, or a backend_<name>.py that won't load
             print(f"margin: {e}", file=sys.stderr)
             return 1
         props["backend"] = opts["backend"]
