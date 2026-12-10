@@ -734,9 +734,11 @@ def backends_cmd(argv):
 def link_cmd(argv):
     import links
     import stats
-    with stats.Timer("perf", "link", doc=os.path.abspath(argv[1]) if len(argv) > 1 and argv[1] else None) as t:
-        out = links.resolve(argv[0], argv[1] if len(argv) > 1 and argv[1] else None, argv[2] if len(argv) > 2 else None)
-        t.detail.update(url=argv[0], to="error" if "error" in out else "url" if "url" in out else out.get("backend") or "margin")
+    url, doc, rules = (argv + [None, None])[:3]
+    doc = os.path.abspath(doc) if doc else None
+    with stats.Timer("perf", "link", doc=doc) as t:
+        out = links.resolve(url, doc, rules)
+        t.detail.update(url=url, to="error" if "error" in out else "url" if "url" in out else out.get("backend") or "margin")
     print(json.dumps(out, ensure_ascii=False))
     return 1 if "error" in out else 0
 
