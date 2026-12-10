@@ -551,5 +551,17 @@ A last line here.
   eq("the reply box opened meanwhile stays", v.replyTo, "c1");
 }
 
+// jump labels over a block with a time: the time shows its label, not its tag
+{
+  const doc = 'Seen <time datetime="2026-12-09T15:00:00Z">Dec 9</time> was warm.\n';
+  const { v, cx } = await mount(doc);
+  layout(v, cx);
+  key(v, cx, "f");
+  key(v, cx, "w");
+  const blk = [...walk(v.render(cx))].find((x) => x.kind === "markdown" && String(x.args[0]).startsWith("hint-"));
+  const md = blk?.args[1] ?? "";
+  eq("a labelled block draws its time as a label, not raw", [md.includes("<time"), /\[\*[^*]+\*\]\(margin-time:5\)/.test(md), /[A-Z]as [A-Z]arm/.test(md)], [false, true, true]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);

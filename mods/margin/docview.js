@@ -318,14 +318,20 @@ export class DocView {
 
   // A block with jump labels written over the first letters of its words,
   // like the label was painted on; any selection being extended stays lit.
+  // Its times show their labels, as blockText draws them, so nothing shifts.
   hintedBlock(b, t) {
-    const h = this.hints, o = hintOverlay(this.src, b.start, b.end, h.list, h.typed);
+    const h = this.hints, { md, segs } = this.shown(b, b.text, 0, b);
+    // The source's [s, e) in the shown text (labels skip time tags, so a word is one stretch).
+    const toMd = (s, e) => { const r = srcToMd(segs, s - b.start, e - b.start); return r.length ? [r[0][0], r.at(-1)[1]] : null; };
+    const list = h.list.filter((w) => w.start >= b.start && w.end <= b.end).map((w) => { const [s, e] = toMd(w.start, w.end); return { ...w, start: s, end: e }; });
+    const o = hintOverlay(md, 0, md.length, list, h.typed);
     if (!o) return null;
     const { marks, at } = o;
     let text = TextView.markdown(`hint-${b.start}`, o.text).raw_html(false);
+    for (const g of segs) if (g.time) text = text.highlight_range(at(g.md), at(g.md + g.len), tintsOf(t).time);
     if (this.sel && h.mode === "extend") {
-      const s = Math.max(this.sel.start, b.start), e = Math.min(this.sel.end, b.end);
-      if (e > s) text = text.highlight_range(at(s), at(e), tintsOf(t).pending);
+      const r = toMd(Math.max(this.sel.start, b.start), Math.min(this.sel.end, b.end));
+      if (r && r[1] > r[0]) text = text.highlight_range(at(r[0]), at(r[1]), tintsOf(t).pending);
     }
     for (const [s, e] of marks) text = text.highlight_range(s, e, tintsOf(t).hint);
     return text;
