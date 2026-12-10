@@ -112,8 +112,10 @@ def tool_argv(inp):
 def render(ask):
     """A margin ask (backend.py documents its fields) as the message the agent
     reads. The bracketed header line tells it which document and
-    thread; the person's text follows whole, newlines and all. Quotes in
-    the passage are escaped, so unrender() reads it back exactly."""
+    thread; the person's text follows whole, newlines and all (less
+    blanks at either end). The passage is shortened (on one line, at most
+    400 characters) and its quotes escaped, so unrender() finds where it
+    ends and gives back that shortened passage, not the whole one."""
     at = f"[margin {ask.get('doc', '')} {ask.get('id', '')} · line {ask.get('line', 1)}]"
     text = str(ask.get("text", "")).strip()
     text += attached(ask.get("images"))
