@@ -357,6 +357,6 @@ in one file; `tests/test_remote.py` runs it against a fake agent.
   behind HTTP), not installed.
 - `tests/run.sh`: python tests (the driver, both backends, the remote
   example, the screen,
-  margin.py, the file contract) and the JS modules in Node (headless Chrome
-  without it). It fails when either side fails. No test starts a real
+  margin.py, the file contract) and the JS modules in Node, which it
+  needs. It fails when either side fails. No test starts a real
   agent by default; `--live` adds the live tests (`MARGIN_LIVE=1`).
