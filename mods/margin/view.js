@@ -66,15 +66,17 @@ export function tintsOf(t) {
   return tints;
 }
 
-// The Edit view's Markdown colours, close to iA Writer: words in body
-// colour, headings and strong text bold, emphasis italic, and the marks
-// that only carry structure (list bullets, link brackets, the URL) dim.
-// Herdr's editor gives a heading's #, a ** or a ` the colour of the text
-// it marks, so those can't dim yet.
+// The Edit view's Markdown colours, kept as quiet as Herdr's editor allows:
+// every word in body colour (code, a fence's language and its contents
+// too), headings and strong text bold, emphasis italic, a quote grey, and
+// the marks that only carry structure (list bullets, link brackets, the
+// URL) dim. Herdr's editor gives a heading's #, a ** or a ` the colour of
+// the text it marks, so those can't dim yet.
 export function editorSyntax(t) {
-  const { syntax, text } = tintsOf(t);
-  return { ...syntax, emphasis: text, comment: t.dim,
-    list: t.dim, punctuation: t.dim, link: t.dim };
+  const { text } = tintsOf(t);
+  const words = Object.fromEntries(["heading", "strong", "emphasis", "code", "keyword", "string", "string.escape", "function", "type",
+    "number", "constant", "boolean", "variable", "operator"].map((k) => [k, text]));
+  return { ...words, quote: t.muted, comment: t.dim, list: t.dim, punctuation: t.dim, link: t.dim };
 }
 
 // ------------------------------------------------------------ the gutter

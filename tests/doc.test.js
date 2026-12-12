@@ -589,7 +589,7 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
 {
   const t = { background: "#1e1e1e", accent: "#0088ff", dim: "#555555" };
   const s = editorSyntax(t);
-  eq("editorSyntax: structure marks dim, words don't", [s.list, s.punctuation, s.link, s.emphasis, s.heading], ["#555555", "#555555", "#555555", DARK.text, DARK.syntax.heading]);
+  eq("editorSyntax: structure marks dim, words (code too) in body colour", [s.list, s.punctuation, s.link, s.emphasis, s.heading, s.code, s.keyword], ["#555555", "#555555", "#555555", DARK.text, DARK.text, DARK.text, DARK.text]);
 }
 
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
