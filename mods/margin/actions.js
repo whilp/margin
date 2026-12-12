@@ -220,18 +220,24 @@ export class Actions {
   }
 
 
-  edit(on, cx) {
+  // ON: open the editor on the whole file, or with BLOCK (an index) on that
+  // block alone, in place in the rendered doc. Off: save and close.
+  edit(on, cx, block = null) {
     if (on === this.editing || this.src === null || (on && (this.moving || this.tooBig || this.making))) return;
     if (on) {
-      const t = theme();
-      this.editor = EditorState.new({ language: "markdown", value: this.src, line_numbers: false, folding: false, soft_wrap: true,
+      const t = theme(), b = block === null ? null : this.blocks[block];
+      // A block's own text, to the start of the next block (so blank lines typed at its end stay its own).
+      this.editSpan = b ? { start: b.start, end: b.end } : null;
+      const value = b ? this.src.slice(b.start, b.end) : this.src;
+      this.editor = EditorState.new({ language: "markdown", value, line_numbers: false, folding: false, soft_wrap: true,
         font_family: SANS, font_size: 17, syntax: editorSyntax(t) });
-      this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.base; this.editedAt = Date.now(); cx.notify(); });
+      this.editText = value;
+      this.editor.on("change", (_e, cx) => { this.editText = this.editor.value(); this.dirty = this.docText() !== this.base; this.editedAt = Date.now(); cx.notify(); });
       this.editor.on("paste_other", (_e, cx) => this.pasteIntoDoc(["paste"], cx));
       this.base = this.src;   // what the editor started from: saves expect the file to still say this
       this.editing = true;
-      // The caret starts where you were reading: the selection, else the block.
-      const at = this.sel?.start ?? this.blocks[this.cursor]?.start ?? 0;
+      // The caret starts where you were reading: the selection, else the block (its end, for a block).
+      const at = b ? value.length : this.sel?.start ?? this.blocks[this.cursor]?.start ?? 0;
       this.editor.set_selected_range({ start: at, end: at });
       this.closeComposer(); this.closeReply();
       this.editor.focus();
@@ -242,12 +248,34 @@ export class Actions {
     cx.notify();
   }
 
+  // The whole file as the editor has it: a block editor's text in its place.
+  docText(value = this.editor?.value() ?? "") {
+    const at = this.editSpan;
+    return at ? this.base.slice(0, at.start) + value + this.base.slice(at.end) : value;
+  }
+
+  // From one block's editor to its neighbour's (DIR -1 or 1), saving first.
+  editNext(dir, cx) {
+    const at = this.editSpan;
+    if (!at) return false;
+    this.save(cx, (cx) => {
+      if (!this.editSpan || this.dirty) return;
+      const { start, end } = this.editSpan;
+      const j = dir > 0 ? this.blocks.findIndex((b) => b.start >= end) : this.blocks.findLastIndex((b) => b.end <= start);
+      if (j < 0) return;
+      this.closeEditor(cx);
+      this.go(j); this.edit(true, cx, this.cursor);
+      if (dir > 0) this.editor.set_selected_range({ start: 0, end: 0 });
+    });
+    return true;
+  }
+
   // Leaves the editor. Its state is freed only once the doc view has
   // drawn in its place: a state freed while the last frame still holds the
   // editor can't be drawn, and the pane shows blank for a moment.
   closeEditor(cx) {
     const ed = this.editor;
-    this.editor = null; this.editing = false;
+    this.editor = null; this.editing = false; this.editSpan = null;
     if (!ed) return;
     ed.blur();
     cx.timer.after(500, () => ed.release());
@@ -257,7 +285,7 @@ export class Actions {
   // THEN gets the cx that is live when it runs (the save may finish later).
   save(cx, then) {
     if (!this.editor) { then?.(cx); return; }
-    const text = this.editor.value(), was = this.base;
+    const value = this.editor.value(), text = this.docText(value), was = this.base;
     if (text === was) { this.dirty = false; then?.(cx); cx.notify(); return; }
     if (this.saving) { cx.timer.after(150, (cx) => this.save(cx, then)); return; }
     this.saving = true;
@@ -265,7 +293,8 @@ export class Actions {
       try {
         await writeTextFile(this.file, text, was);
         this.base = text;
-        this.dirty = this.editor ? this.editor.value() !== text : false;
+        if (this.editSpan) this.editSpan.end = this.editSpan.start + value.length;
+        this.dirty = this.editor ? this.docText() !== text : false;
         this.setSource(text, cx);
         this.banner = null;
         then?.(cx);
@@ -285,6 +314,7 @@ export class Actions {
       if (src === null) { this.banner = `${this.name} is gone from disk; your edits are still here.`; return cx.notify(); }
       this.dirty = false; this.banner = null; this.conflict = false;
       this.src = null; this.setSource(src, cx);
+      if (this.editSpan) { this.closeEditor(cx); this.handle.focus(); return cx.notify(); }
       this.base = this.src; this.editor?.set_value(this.src ?? ""); this.editor?.focus();
       cx.notify();
     });

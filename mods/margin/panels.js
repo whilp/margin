@@ -6,14 +6,9 @@ import { GUTTER, MEASURE, columns, tintsOf, rgb, mix } from "./view.js";
 import { ORDER_NAMES } from "./nav.js";
 import { previewLines, drafts } from "./protocol.js";
 import { agentStatus } from "./panes.js";
-import { MONO, SANS, ringPath } from "./ui.js";
+import { MONO, SANS, EDITOR_INSET, ringPath } from "./ui.js";
 import { HELP } from "./keys.js";
 import { clicked } from "./stats.js";
-
-// Herdr's editor keeps room around its text: 6px on the left, about 40px on
-// the right. The Edit view widens by that much, so its text starts and wraps
-// where the reading view's does.
-const EDITOR_INSET = { left: 6, right: 40 };
 
 export class Panels {
   findBar(t) {

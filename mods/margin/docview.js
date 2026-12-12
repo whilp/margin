@@ -1,11 +1,11 @@
 // Margin's view, part: the document column: blocks, tables, tints, fold marks, jump labels, and drawing only what is near the view.
 // Its methods join the Margin class (main.js, mixin in ui.js).
 import { div, Background } from "gpui-kit";
-import { v_flex, h_flex, TextView } from "gpui-base";
+import { v_flex, h_flex, TextView, Editor } from "gpui-base";
 import { imageOf, nearest, markEnd, headingLevel, cellPrefix } from "./doc.js";
 import { MEASURE, TOP, LEADING, BLOCK_PAD, blockPadTop, columns, bgOf, tintsOf, focusIndex, stackCards, blockTops, rowTop, TABLE_TEXT, TABLE_ROW,
   TABLE_PAD_Y, CHAR_W, CELL_PAD, plainCell, tableAlign, columnWidths, columnMarkdown, tintRanges, hintOverlay, timesIn, shownText, mdToSrc, srcToMd } from "./view.js";
-import { SANS, fillPath, herdrZoom } from "./ui.js";
+import { SANS, EDITOR_INSET, fillPath, herdrZoom } from "./ui.js";
 import { carryBy, keepCursor } from "./nav.js";
 import { track } from "./stats.js";
 
@@ -159,7 +159,7 @@ export class DocView {
         .child(div().child("? lists every key.")) });
       pos.push(tops[0] ?? TOP);
     }
-    const rows = this.blocks.map((b, i) => {
+    const drawBlock = (b, i) => {
       if (by[i] >= 0) return null;
       if (!near(i)) return { spacer: this.bh[i] };
       const img = imageOf(b.text);
@@ -174,7 +174,20 @@ export class DocView {
       // A heading sits closer to the text it leads than to the text above it.
       return div().id(`bw-${i}`).w_full().pt(blockPadTop(i, headingLevel(b.text))).pb(BLOCK_PAD).line_height(LEADING)
         .on_size_change((size, cx) => this.measureBlock(b, i, size.height / zoom, cx)).child(text);
+    };
+    // A block being edited: the editor stands in the first block it covers; the rest it covers draw nothing.
+    const eb = this.editing && this.editSpan && this.editor ? this.editSpan : null;
+    const ei = eb ? this.blocks.findIndex((b) => b.end >= eb.start) : -1;
+    const covered = (b) => b.start < eb.end && b.end > eb.start;
+    const rows = this.blocks.map((b, i) => {
+      if (eb && i === ei) {
+        const ed = this.blockEditor(b, i, t, zoom), d = covered(b) ? null : drawBlock(b, i);
+        return !d || d.spacer !== undefined ? ed : v_flex().w_full().child(ed).child(d);
+      }
+      if (eb && covered(b)) return { spacer: 0 };
+      return drawBlock(b, i);
     });
+    if (eb && ei < 0) rows.push(this.blockEditor(null, rows.length, t, zoom));
     const cards = items.map((it, i) => {
       const top = pos[i];
       // Cards far from the view keep their measured room and aren't drawn.
@@ -188,9 +201,14 @@ export class DocView {
     const docRows = rows.map((r, i) => !r ? row(`row-${i}`, div().flex_1().h(0)) : r.spacer !== undefined ? div().h(r.spacer + (i === 0 ? TOP : 0)) : row(`row-${i}`, div().id(`bd-${i}`).relative().flex_1().min_w(0).max_w(MEASURE + 24).mx(-12).px(12).rounded(6)
       // The keyboard's block: a faint wash behind it, not a bar beside it.
       .when(this.kb && i === this.cursor && !this.editing, (el) => el.bg(t.surface))
+      // The block being edited gets the same wash, so you see which one it is.
+      .when(eb !== null && i === ei, (el) => el.bg(t.surface))
       .when(Boolean(span) && (i < span[0] || i > span[1]), (el) => el.opacity(0.3))
       // A click puts the keyboard's block where you clicked, so ⌘V, a drop or e acts there.
-      .on_mouse_down("left", (_e, cx) => { if (this.cursor !== i || this.kb) { track(this, "move", "mouse"); this.cursor = i; this.kb = false; cx.notify(); } })
+      .on_mouse_down("left", (_e, cx) => {
+        // A click on another block ends the block being edited (saved).
+        if (eb && i !== ei) this.edit(false, cx);
+        if (this.cursor !== i || this.kb) { track(this, "move", "mouse"); this.cursor = i; this.kb = false; cx.notify(); } })
       .when(Boolean(keys[i]), (el) => el.on_hover((h, cx) => this.hoverHeading(i, h, cx))
         .child(this.foldMark(i, t)))
       .child(r))
@@ -202,6 +220,19 @@ export class DocView {
       .children(docRows)
       .child(row("tail", div().flex_1().max_w(MEASURE).pb(Math.max(160, bottom - y + 40))))
       .child(div().absolute().top(0).left(gutterX).w(cols.gutter).h(Math.max(y, bottom)).children(cards));
+  }
+
+  // The editor that stands in block B (null past the last) while it is
+  // edited. Herdr's editor doesn't grow with its text, so an unseen copy of
+  // the text, wrapped the same way, gives the row its height.
+  blockEditor(b, i, t, zoom) {
+    const head = b ? headingLevel(b.text) : 0;
+    return div().id(`bw-${i}`).w_full().pt(blockPadTop(i, head)).pb(BLOCK_PAD)
+      .on_size_change((size, cx) => b && this.measureBlock(b, i, size.height / zoom, cx))
+      .child(div().relative().w_full()
+        .child(div().w_full().opacity(0).line_height(LEADING).font_family(SANS).text_size(17).child(`${this.editText}\u200b`))
+        .child(div().absolute().top(0).bottom(0).left(-EDITOR_INSET.left).right(-EDITOR_INSET.right)
+          .child(Editor.new(this.editor).font_family(SANS).text_size(17).size_full())));
   }
 
   // TEXT as drawn: shownText, its times worked out now. HOLDER keeps the
@@ -362,7 +393,7 @@ export class DocView {
 
   checkWindow(cx) {
     const w = this.win;
-    if (this.editing) return;
+    if (this.editing && !this.editSpan) return;
     if (this.aimTop !== undefined && this.aimTop !== null) {
       const i = this.aimTop; this.aimTop = null;
       this.go(i, "top"); cx.notify(); return;

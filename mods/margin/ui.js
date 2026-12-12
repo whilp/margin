@@ -10,6 +10,10 @@ export const SH_FILE = 'case $1 in "~/"*) set -- "$HOME/${1#"~/"}";; esac; test 
 // and the person's terminal font. Sans for the text, Mono for code and keys.
 export const SANS = "IBM Plex Sans";
 export const MONO = "IBM Plex Mono";
+// Herdr's editor keeps room around its text: 6px on the left, about 40px on
+// the right. An editor widens by that much, so its text starts and wraps
+// where the reading view's does.
+export const EDITOR_INSET = { left: 6, right: 40 };
 let FILL = null;
 // A path that fills its box (a table's fade), made once.
 export const fillPath = () => (FILL ??= PathBuilder.fill().move_to("0%", "0%").line_to("100%", "0%").line_to("100%", "100%").line_to("0%", "100%").close().build());

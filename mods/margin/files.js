@@ -96,7 +96,9 @@ export class Files {
     this.reanchor();
     if (this.editing && this.editor) {
       // Someone else (usually the agent) changed the file under the editor.
-      if (!this.dirty) { this.base = src; if (this.editor.value() !== src) this.editor.set_value(src); }
+      // A block's editor can't tell where its block went: it closes.
+      if (!this.dirty && this.editSpan) { if (src !== this.base) this.closeEditor(cx); }
+      else if (!this.dirty) { this.base = src; if (this.editor.value() !== src) this.editor.set_value(src); }
       else if (src !== this.base) { this.conflict = true; this.banner = "The file changed on disk while you were editing."; }
     }
   }

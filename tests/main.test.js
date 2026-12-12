@@ -819,5 +819,27 @@ A last line here.
   eq("and they wait no more", [stats.pending().length, fs.get(written[0]).trim().split("\n").every((l) => JSON.parse(l).kind)], [0, true]);
 }
 
+// e edits the keyboard's block in place: the rest of the doc stays drawn,
+// a save writes only that block, ⌥↓ goes on to the next block
+{
+  const { v, cx, file } = await mount(DOC);
+  layout(v, cx);
+  key(v, cx, "j");
+  key(v, cx, "e");
+  const b = v.blocks[1];
+  eq("e edits the block the keyboard is on", [v.editing, v.editSpan], [true, { start: b.start, end: b.end }]);
+  const tree = layout(v, cx);
+  eq("in place: the doc view stays, an editor stands in the block", [[...walk(tree)].some((x) => x.kind === "editor"), [...walk(tree)].some((x) => x.kind === "markdown" && /Numbers/.test(x.args[1]))], [true, true]);
+  v.editor.set_value("The dog sat.");
+  v.editor.emit("change", {}, cx);
+  eq("the whole file as edited", v.docText(), DOC.replace("The cat sat on the mat. It was warm.", "The dog sat."));
+  v.editNext(1, cx);
+  await settle();
+  eq("⌥↓ saves the block and edits the next", [fs.get(file).includes("The dog sat.\n\n## Numbers"), v.editing, v.src.slice(v.editSpan.start, v.editSpan.end)], [true, true, "## Numbers"]);
+  v.edit(false, cx);
+  await settle();
+  eq("esc ends it", [v.editing, v.editSpan], [false, null]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 console.log(out);

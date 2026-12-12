@@ -70,6 +70,8 @@ export default class Margin extends View {
     // on Linux), and a binding beats a key handler, so Margin binds them too,
     // for fields inside it only; the root's on_action does the edit.
     cx.bind_keys(READLINE_KEYS.map((k) => ({ keystroke: k, action: rlAction(k), context: "Margin > Input" })));
+    // ⌥↑ ⌥↓ in a block's editor go on to the block before or after it.
+    cx.bind_keys(["alt-up", "alt-down"].map((k) => ({ keystroke: k, action: `margin_block_${k.slice(4)}`, context: "Margin > Input" })));
     this.draft = TextareaState.new({ placeholder: "Comment…" });
     this.draft.set_auto_grow(1, 8);
     this.draft.on("submit", (e, cx) => { if (!e.shift) this.submitComment(cx, Boolean(e.secondary)); });
@@ -142,6 +144,7 @@ export default class Margin extends View {
       })
       .on_drop((e, cx) => { if (this.src !== null && e.paths?.length) { track(this, "drop", "mouse", { paths: e.paths }); this.drop(e.paths, cx); } });
     for (const k of READLINE_KEYS) root = root.on_action(rlAction(k), (_e, cx) => { if (this.readlineKey(k, true)) cx.notify(); });
+    for (const k of ["up", "down"]) root = root.on_action(`margin_block_${k}`, (_e, cx) => this.editNext(k === "up" ? -1 : 1, cx));
     if (!this.file) return root.items_center().justify_center().gap(10)
       .child(div().text_size(17).text_color(t.muted).child("Margin"))
       .child(div().id("pick").px(14).py(7).rounded(7).border_1().border_color(t.input).text_size(14).cursor_pointer()
@@ -149,7 +152,7 @@ export default class Margin extends View {
     if (this.missing) return root.items_center().justify_center().child(div().text_size(14).text_color(t.dim).child(`${this.file} isn’t there any more.`));
     if (this.src === null) return root;
     return root.relative().child(this.bar(t)).when(Boolean(this.banner), (el) => el.child(this.bannerRow(t)))
-      .child(this.editing ? this.editorView(t) : this.listing ? this.listView(t) : this.docView(t))
+      .child(this.editing && !this.editSpan ? this.editorView(t) : this.listing ? this.listView(t) : this.docView(t))
       .when(this.review && !this.editing && !this.listing, (el) => el.child(this.reviewBar(t)))
       .when(this.finding, (el) => el.child(this.findBar(t)))
       .when(Boolean(this.hints), (el) => el.child(this.hintBar(t)))
