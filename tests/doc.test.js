@@ -2,7 +2,7 @@
 // nothing from Herdr.
 import { splitBlocks, sentences, words, imageOf, visibleWords, hintLabels, lineOf, oneLine, anchor, shiftPoint, contextAt, markEnd, askContext, sentenceAround, plainMd, nearest, ownParagraph, headingLevel, headingKeys, foldedBy, sectionOf, headingsAbove, tableOf, cellPrefix, cells, rows, readline, asTyped, quoteOf, quoteParts, imagePathSpans, cutRanges } from "../mods/margin/doc.js";
 import { sidecarOf, parse, askOf, channelOf, fromAgent, authorOf, previewLines, nextId, addComment, drafts, sendDrafts, batchOf, dropDraft, editDraft, addToDraft, draftAsk, queueReply, resend, setResolved, unread, unanswered, markSeen } from "../mods/margin/protocol.js";
-import { columns, bgOf, tintsOf, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, plainCell, shownText, tintRanges, snapWords, hintOverlay, ownWords,
+import { columns, bgOf, tintsOf, editorSyntax, DARK, focusIndex, stackCards, blockTops, rowTop, landOn, tableAlign, columnWidths, columnMarkdown, plainCell, shownText, tintRanges, snapWords, hintOverlay, ownWords,
   threadFooter, newestAnswered, timesIn, timesAsWritten, relTime, timeMarkdown, mdToSrc, srcToMd, isFolded, openQuestion, pick, pickTyped, numberKey, blockPadTop } from "../mods/margin/view.js";
 import { blockAt, keepCursor, carryBy, threadsAt, fromHere, findText, pinNumbers, followFolds, walkOrder, groupOf, stepFrom, nextOrder, lastAt, ago, excerptOf } from "../mods/margin/nav.js";
 import { findSelf, findAgentPane, agentStatus, liveFiles } from "../mods/margin/panes.js";
@@ -585,5 +585,13 @@ const texts = (src, xs) => xs.map((x) => src.slice(x.start, x.end));
   eq("tintsOf: a new foreground or ansi colour is taken up", [a, b, c], ["#111111", "#222222", "#0000bb"]);
 }
 
+// The Edit view dims the marks it can (bullets, link brackets, the URL) and keeps the words in body colour
+{
+  const t = { background: "#1e1e1e", accent: "#0088ff", dim: "#555555" };
+  const s = editorSyntax(t);
+  eq("editorSyntax: structure marks dim, words don't", [s.list, s.punctuation, s.link, s.emphasis, s.heading], ["#555555", "#555555", "#555555", DARK.text, DARK.syntax.heading]);
+}
+
 const out = results.join("\n") + `\n${results.filter((r) => r.startsWith("FAIL")).length} failed of ${results.length}`;
 if (typeof document !== "undefined") document.body.textContent = out; else console.log(out);
+

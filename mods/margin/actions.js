@@ -3,7 +3,7 @@
 import { EditorState } from "gpui-base";
 import { readTextFile, writeTextFile, theme } from "herdr";
 import { ownParagraph, readline, quoteOf, contextAt, markEnd, sentenceAround, plainMd } from "./doc.js";
-import { tintsOf, snapWords, timesAsWritten } from "./view.js";
+import { editorSyntax, snapWords, timesAsWritten } from "./view.js";
 import { fromAgent, addComment, drafts, sendDrafts, dropDraft, editDraft, addToDraft, queueReply, canReply, resend, setResolved } from "./protocol.js";
 import { KEYS, FOLD_KEYS } from "./keys.js";
 import { REVIEW_KEYS, LIST_KEYS } from "./walk.js";
@@ -224,7 +224,7 @@ export class Actions {
     if (on) {
       const t = theme();
       this.editor = EditorState.new({ language: "markdown", value: this.src, line_numbers: false, folding: false, soft_wrap: true,
-        syntax: { ...tintsOf(t).syntax, comment: t.dim } });
+        syntax: editorSyntax(t) });
       this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.base; this.editedAt = Date.now(); cx.notify(); });
       this.editor.on("paste_other", (_e, cx) => this.pasteIntoDoc(["paste"], cx));
       this.base = this.src;   // what the editor started from: saves expect the file to still say this
