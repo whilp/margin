@@ -1,6 +1,7 @@
 // Margin's view, part: what the person does with threads (comment, reply, resend, resolve, drafts) and the Markdown editor.
 // Its methods join the Margin class (main.js, mixin in ui.js).
 import { EditorState } from "gpui-base";
+import { SANS } from "./ui.js";
 import { readTextFile, writeTextFile, theme } from "herdr";
 import { ownParagraph, readline, quoteOf, contextAt, markEnd, sentenceAround, plainMd } from "./doc.js";
 import { editorSyntax, snapWords, timesAsWritten } from "./view.js";
@@ -224,7 +225,7 @@ export class Actions {
     if (on) {
       const t = theme();
       this.editor = EditorState.new({ language: "markdown", value: this.src, line_numbers: false, folding: false, soft_wrap: true,
-        syntax: editorSyntax(t) });
+        font_family: SANS, font_size: 17, syntax: editorSyntax(t) });
       this.editor.on("change", (_e, cx) => { this.dirty = this.editor.value() !== this.base; this.editedAt = Date.now(); cx.notify(); });
       this.editor.on("paste_other", (_e, cx) => this.pasteIntoDoc(["paste"], cx));
       this.base = this.src;   // what the editor started from: saves expect the file to still say this
